@@ -4,7 +4,7 @@ import {
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
   Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send,
   Menu, Info, Trophy, Link as LinkIcon, Edit2, Share2, LayoutGrid, Check, CircleDot, Zap, Crown, ShieldCheck,
-  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History
+  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward
 } from "lucide-react";
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK, getCard } from "@/lib/deck";
@@ -19,6 +19,7 @@ import { getEquippedMarker, getOwnedItemIds } from "@/lib/loot";
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import { soundManager, playSfx } from "@/lib/soundManager";
 
 export const Route = createFileRoute("/mesa/$id/jugar")({
   component: JugarPage,
@@ -384,8 +385,6 @@ function JugarPage() {
     (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true") &&
     mesa?.host === userName
   );
-  const cardAudioRef = useRef<HTMLAudioElement | null>(null);
-  const audioPoolRef = useRef<Map<number, HTMLAudioElement>>(new Map());
 
   // Chunk active boards into pages of 4 (e.g. 8 tablas -> Page 1: 4, Page 2: 4)
   const pages = useMemo(() => {
@@ -656,79 +655,42 @@ function JugarPage() {
     }
   };
 
-  // Desbloqueo robusto del contexto de audio en Safari/iOS en la primera interacción táctil
-  useEffect(() => {
-    const unlock = () => {
-      try {
-        if (!cardAudioRef.current) {
-          cardAudioRef.current = new Audio();
-        }
-        cardAudioRef.current.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-        const p = cardAudioRef.current.play();
-        if (p !== undefined) {
-          p.then(() => {
-            if (cardAudioRef.current) {
-              cardAudioRef.current.pause();
-              cardAudioRef.current.currentTime = 0;
-            }
-          }).catch(() => {});
-        }
-      } catch {}
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("touchstart", unlock);
-    };
-    window.addEventListener("pointerdown", unlock, { passive: true });
-    window.addEventListener("touchstart", unlock, { passive: true });
-    return () => {
-      window.removeEventListener("pointerdown", unlock);
-      window.removeEventListener("touchstart", unlock);
-    };
-  }, []);
+  const handleNextCard = () => {
+    if (!isHost && !isCaller) return;
+    if (!mesa || !mesa.deck || mesa.deck.length === 0 || mesa.winner) return;
 
-  // Pre-carga anticipada de audios de las próximas 8 cartas para evitar desfase en iOS/móvil
+    if (drawnIdx < 0) {
+      handleStartGame();
+      return;
+    }
+
+    if (drawnIdx >= mesa.deck.length - 1) return;
+
+    const nextIdx = drawnIdx + 1;
+    setPaused(true);
+    playSfx("pop");
+    if (navigator.vibrate) navigator.vibrate(40);
+
+    // Avanza a la siguiente carta y pausa el avance automático para quedar en modo manual
+    update(ref(database, `mesas/${id}`), {
+      drawnIdx: nextIdx,
+      serverPaused: true,
+    }).catch(() => {});
+  };
+
+  // Pre-carga anticipada de audios en memoria con Web Audio API para cero latencia
   useEffect(() => {
     if (!deck || deck.length === 0 || !settings.audio) return;
     const start = Math.max(0, drawnIdx);
     const nextBatch = deck.slice(start, start + 8);
-    const basePath = settings.voice === "default" ? "/audio/cards" : `/audio/cards/${settings.voice}`;
-    nextBatch.forEach((c) => {
-      if (!audioPoolRef.current.has(c)) {
-        try {
-          const pre = new Audio(`${basePath}/b${c}.mp3`);
-          pre.preload = "auto";
-          audioPoolRef.current.set(c, pre);
-        } catch {}
-      }
-    });
+    soundManager.preloadCardVoices(nextBatch, settings.voice);
   }, [deck, drawnIdx, settings.audio, settings.voice]);
 
-  // Reproducción de audio en tiempo real y sincronizada (optimizada para iOS y baja latencia)
+  // Reproducción de voz en tiempo real con cero latencia y prevención de solapamiento
   const currentCard = deck[drawnIdx];
   useEffect(() => {
     if (currentCard !== undefined && settings.audio && drawnIdx >= 0) {
-      const basePath = settings.voice === "default" ? "/audio/cards" : `/audio/cards/${settings.voice}`;
-      const audioUrl = `${basePath}/b${currentCard}.mp3`;
-
-      let player = cardAudioRef.current;
-      if (!player) {
-        player = new Audio();
-        cardAudioRef.current = player;
-      }
-
-      try {
-        player.pause();
-      } catch {}
-      player.src = audioUrl;
-      player.currentTime = 0;
-      const playPromise = player.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(() => {
-          try {
-            const fallback = new Audio(audioUrl);
-            fallback.play().catch(() => {});
-          } catch {}
-        });
-      }
+      soundManager.playCardVoice(currentCard, settings.voice);
     }
   }, [currentCard, drawnIdx, settings.audio, settings.voice]);
 
@@ -822,7 +784,7 @@ function JugarPage() {
       }
 
       if (isHost) setPaused(true);
-      if (settings.effects) new Audio("/audio/effects/winner.mp3").play().catch(() => {});
+      if (settings.effects) playSfx("winner");
       if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
     }
   }, [marked, mesa, tablasActivas, settings, winDismissed, won, isHost, userName, id, isSpectator]);
@@ -845,7 +807,7 @@ function JugarPage() {
         marked: Array.from(next),
       }).catch(() => {});
 
-      if (settings.effects) new Audio("/audio/effects/pop.mp3").play().catch(() => {});
+      if (settings.effects) playSfx("pop");
       if (settings.vibration && navigator.vibrate) navigator.vibrate(50);
       return next;
     });
@@ -1162,10 +1124,10 @@ function JugarPage() {
         }
         return nextCoins;
       });
-      if (settings.effects) new Audio("/audio/effects/winner.mp3").play().catch(() => {});
+      if (settings.effects) playSfx("winner");
       if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
     } else if (currentWinner.name !== userName) {
-      if (settings.effects) new Audio("/audio/effects/winner.mp3").play().catch(() => {});
+      if (settings.effects) playSfx("winner");
     }
   }, [mesa?.winner, userName, won, awardedWinnerTimestamp, settings.effects, settings.vibration]);
 
@@ -2180,11 +2142,23 @@ function JugarPage() {
 
           {/* BARAJA A VOCEAR (ARRIBA A LA DERECHA - BARAJA VOLTEADA HASTA DARLE CLIC A CORRE Y SE VA) */}
           <div 
-            onClick={isHost && drawnIdx < 0 ? handleStartGame : undefined}
+            onClick={
+              isHost
+                ? drawnIdx < 0
+                  ? handleStartGame
+                  : handleNextCard
+                : undefined
+            }
             className={`w-[84px] sm:w-[94px] h-[116px] shrink-0 p-1 flex items-center justify-center relative select-none transition-transform ${
-              drawnIdx < 0 && isHost ? "cursor-pointer hover:scale-[1.03] active:scale-95" : ""
+              isHost ? "cursor-pointer hover:scale-[1.03] active:scale-95" : ""
             }`}
-            title={drawnIdx < 0 && isHost ? "Toca para iniciar partida (¡Corre y se va!)" : undefined}
+            title={
+              isHost
+                ? drawnIdx < 0
+                  ? "Toca para iniciar partida (¡Corre y se va!)"
+                  : "Toca para sacar la siguiente carta"
+                : undefined
+            }
           >
             {drawn ? (
               <div className="relative w-full h-full overflow-hidden border-2 border-amber-400 bg-gradient-to-b from-[#1d123d] via-[#120a2a] to-[#0a0518] shadow-[0_4px_20px_rgba(245,158,11,0.25)] rounded-none">
@@ -2494,28 +2468,40 @@ function JugarPage() {
                   update(ref(database, `mesas/${id}`), { serverPaused: nextPaused }).catch(() => {});
                 }
               }}
-              className="bg-[color:var(--brand-cyan)] w-[42px] h-[42px] shrink-0 rounded-full flex items-center justify-center shadow-inner border border-[color:var(--brand-cyan)] active:scale-95 transition-transform cursor-pointer"
-              title={paused || drawnIdx < 0 ? "Comenzar a vocear cartas" : "Pausar"}
+              className="bg-[#F25A2A] hover:bg-[#ff6838] w-[44px] h-[44px] shrink-0 rounded-full flex items-center justify-center shadow-lg border border-[#F25A2A] active:scale-95 transition-transform cursor-pointer"
+              title={paused || drawnIdx < 0 ? "Reanudar avance automático" : "Pausar avance automático"}
             >
               {paused || drawnIdx < 0 ? (
-                <Play className="w-5 h-5 text-[color:var(--brand-navy-deep)] fill-[color:var(--brand-navy-deep)] ml-1" />
+                <Play className="w-5 h-5 text-white fill-white ml-0.5" />
               ) : (
-                <Pause className="w-5 h-5 text-[color:var(--brand-navy-deep)] fill-[color:var(--brand-navy-deep)]" />
+                <Pause className="w-5 h-5 text-white fill-white" />
               )}
             </button>
 
-            <button 
-              type="button"
-              onClick={handleStartGame}
-              disabled={mesa?.status === "en-juego" && drawnIdx >= 0}
-              className={`flex-1 text-[color:var(--brand-navy-deep)] font-extrabold py-3 rounded-full shadow-md text-sm sm:text-base tracking-wide transition-transform ${
-                mesa?.status === "en-juego" && drawnIdx >= 0
-                  ? "bg-white/20 text-white/50 cursor-not-allowed"
-                  : "bg-[color:var(--brand-gold)] shadow-[0_0_20px_rgba(255,215,0,0.5)] animate-pulse active:scale-95 cursor-pointer"
-              }`}
-            >
-              {drawnIdx < 0 ? "¡CORRE Y SE VA CORRIENDO!" : "Corre y se va corriendo..."}
-            </button>
+            {drawnIdx < 0 ? (
+              <button 
+                type="button"
+                onClick={handleStartGame}
+                className="flex-1 bg-[color:var(--brand-gold)] text-[color:var(--brand-navy-deep)] font-extrabold py-3 rounded-full shadow-[0_0_20px_rgba(255,215,0,0.5)] animate-pulse active:scale-95 text-sm sm:text-base tracking-wide transition-transform cursor-pointer"
+              >
+                ¡CORRE Y SE VA CORRIENDO!
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleNextCard}
+                disabled={drawnIdx >= (mesa?.deck?.length || 54) - 1 || Boolean(mesa?.winner)}
+                className={`flex-1 py-2.5 px-4 rounded-full border-2 font-extrabold text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  drawnIdx >= (mesa?.deck?.length || 54) - 1 || Boolean(mesa?.winner)
+                    ? "border-white/10 bg-white/5 text-white/30 cursor-not-allowed"
+                    : "border-[#F25A2A] bg-[#F25A2A]/10 hover:bg-[#F25A2A]/20 active:scale-95 text-[#F25A2A] dark:text-orange-400 shadow-[0_0_15px_rgba(242,90,42,0.25)]"
+                }`}
+                title="Toca para sacar la siguiente carta manualmente (detiene el modo automático)"
+              >
+                <SkipForward className="w-4 h-4 fill-current shrink-0" />
+                <span>{drawnIdx >= (mesa?.deck?.length || 54) - 1 ? "Fin de baraja" : "Siguiente"}</span>
+              </button>
+            )}
           </div>
         )}
 

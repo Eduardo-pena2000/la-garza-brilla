@@ -58,17 +58,9 @@ import {
   getThemedCard,
   type DeckSkinConfig,
 } from "@/lib/deckSkins";
+import { playSfx } from "@/lib/soundManager";
 
 const SETTINGS_KEY = "garza:settings";
-
-// Audio trigger helper
-function playSfx(name: "pop" | "sacar" | "marcar" | "winner") {
-  try {
-    const audio = new Audio(`/audio/effects/${name}.mp3`);
-    audio.volume = 0.55;
-    audio.play().catch(() => {});
-  } catch {}
-}
 
 interface Settings {
   name: string;

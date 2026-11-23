@@ -38,3 +38,8 @@ dist-ssr
 *.sln
 *.sw?
 .vercel
+
+# Design, raw documents & duplicate artifacts
+*.pdf
+* 2.*
+

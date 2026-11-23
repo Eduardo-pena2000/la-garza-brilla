@@ -4,6 +4,7 @@ import { X, Sparkles, Trophy, Clock, Check, Crown, Zap, Flame, Gift, Coins, Pack
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestParticlesCanvas, type ChestParticlesHandle } from "@/components/ChestParticlesCanvas";
 import { recordLootClaim } from "@/lib/loot";
+import { playSfx } from "@/lib/soundManager";
 import type { RewardItem } from "@/lib/chests";
 
 import { CHESTS, openChest, addChestToInventory, type ChestId } from "@/lib/chests";
@@ -87,7 +88,6 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
   const [flashKey, setFlashKey] = useState(0);
 
   const particlesRef = useRef<ChestParticlesHandle>(null);
-  const tickAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Update countdown every second
   useEffect(() => {
@@ -109,14 +109,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
     const interval = setInterval(() => {
       count++;
       setNeedleTick(count % 2 === 0 ? -12 : 8);
-      try {
-        if (!tickAudioRef.current) {
-          tickAudioRef.current = new Audio("/audio/effects/pop.mp3");
-          tickAudioRef.current.volume = 0.25;
-        }
-        tickAudioRef.current.currentTime = 0;
-        tickAudioRef.current.play().catch(() => {});
-      } catch {}
+      playSfx("pop", 0.25);
     }, 110);
     return () => clearInterval(interval);
   }, [isSpinning]);
@@ -170,10 +163,8 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
       setWinningPrize(selected);
       setFlashKey((k) => k + 1);
 
+      playSfx("winner", 0.7);
       try {
-        const audio = new Audio("/audio/effects/winner.mp3");
-        audio.volume = 0.7;
-        audio.play().catch(() => {});
         navigator.vibrate?.([80, 40, 140]);
       } catch {}
 

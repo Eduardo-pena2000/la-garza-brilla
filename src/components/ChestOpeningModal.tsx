@@ -5,6 +5,7 @@ import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestParticlesCanvas, type ChestParticlesHandle } from "@/components/ChestParticlesCanvas";
 import type { ChestConfig, RewardItem, Rarity } from "@/lib/chests";
 import { recordLootClaim } from "@/lib/loot";
+import { playSfx } from "@/lib/soundManager";
 
 // Procedural Web Audio API sound synthesizer for immediate, punchy game audio
 class ProceduralChestAudio {
@@ -134,13 +135,9 @@ class ProceduralChestAudio {
 
 const soundSynth = new ProceduralChestAudio();
 
-// Audio trigger helper with safe fallback
+// Audio trigger helper with zero-latency Web Audio API
 function playOpeningSound(name: "pop" | "sacar" | "winner") {
-  try {
-    const audio = new Audio(`/audio/effects/${name}.mp3`);
-    audio.volume = 0.6;
-    audio.play().catch(() => {});
-  } catch {}
+  playSfx(name, 0.6);
 }
 
 // 4-point golden sparkle star
