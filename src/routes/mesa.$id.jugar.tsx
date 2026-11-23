@@ -624,6 +624,58 @@ function JugarPage() {
 
   const isCaller = userName === activeCallerName;
 
+  // --- TUTORIAL DE RASCAR CON LA MONEDA ---
+  const [showTutorial, setShowTutorial] = useState(true);
+  const [tutorialCountdown, setTutorialCountdown] = useState(3);
+  const lastTutorialRoundKeyRef = useRef<string | null>(null);
+
+  const dismissTutorial = useCallback(() => {
+    setShowTutorial(false);
+  }, []);
+
+  // Ronda o partida identificada de forma única
+  const roundKey = `${id}-${mesa?.currentRound || 1}-${mesa?.deck?.[0] ?? "init"}`;
+
+  useEffect(() => {
+    // Si la mesa entra a una nueva ronda o al inicializar la partida
+    if (mesa?.status === "en-juego" || mesa?.status === "abierta") {
+      if (lastTutorialRoundKeyRef.current !== roundKey) {
+        lastTutorialRoundKeyRef.current = roundKey;
+        setShowTutorial(true);
+        setTutorialCountdown(3);
+        try {
+          playSfx("pop", 0.5);
+          if (navigator.vibrate) navigator.vibrate(30);
+        } catch {}
+      }
+    }
+  }, [mesa?.status, roundKey]);
+
+  // Conteo regresivo y auto-cierre automático a los 3 segundos
+  useEffect(() => {
+    if (!showTutorial) return;
+
+    setTutorialCountdown(3);
+    const interval = setInterval(() => {
+      setTutorialCountdown((prev) => {
+        if (prev <= 1) {
+          setShowTutorial(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    const autoTimer = setTimeout(() => {
+      setShowTutorial(false);
+    }, 3000);
+
+    return () => {
+      clearInterval(interval);
+      clearTimeout(autoTimer);
+    };
+  }, [showTutorial]);
+
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const timeSecs = mesa?.speed && mesa.speed >= 1 ? mesa.speed : 4;
 
@@ -642,6 +694,7 @@ function JugarPage() {
   };
 
   const handleStartGame = () => {
+    dismissTutorial();
     if (!isHost && !isCaller) return;
     if (drawnIdx < 0) {
       const newDeck = mesa?.deck && mesa.deck.length > 0 ? mesa.deck : shuffle(DECK.map((c) => c.n));
@@ -915,6 +968,8 @@ function JugarPage() {
     setWinDismissed(false);
     setPaused(true);
     setActiveModal(null);
+    setShowTutorial(true);
+    setTutorialCountdown(3);
   }
 
   async function restart() {
@@ -1248,6 +1303,74 @@ function JugarPage() {
       <div className="flex flex-col min-h-[100dvh] font-sans relative overflow-hidden bg-white/5">
         
         {/* Modals & Overlays */}
+        {/* Tutorial / Ritual de Suerte con Moneda Overlay (desaparece a los 3s o al tocar la pantalla) */}
+        {showTutorial && (
+          <div
+            onClick={dismissTutorial}
+            className="fixed inset-0 z-[90] flex flex-col items-center justify-center bg-black/80 backdrop-blur-md animate-pop-in px-6 pb-12 select-none cursor-pointer"
+          >
+            {/* Visual representation: Mockup de carta con mano animada rascando con la moneda */}
+            <div className="relative mb-6 pointer-events-none">
+              <div className="w-28 h-40 bg-gradient-to-b from-amber-400/20 via-[#1d123d] to-[#0a0518] rounded-xl shadow-2xl border-2 border-amber-400/70 rotate-[-4deg] backdrop-blur-md flex flex-col items-center justify-between p-2.5">
+                <div className="w-full flex items-center justify-between text-[10px] font-black text-amber-300">
+                  <span>1</span>
+                  <span>EL GALLO</span>
+                </div>
+                <div className="w-16 h-20 bg-amber-400/10 rounded-lg border border-amber-400/30 flex items-center justify-center">
+                  <Sparkles className="w-8 h-8 text-amber-300 animate-pulse" />
+                </div>
+                <div className="text-[9px] font-bold text-amber-400/60 tracking-wider">
+                  RITUAL
+                </div>
+              </div>
+
+              {/* Mano sosteniendo moneda animada rascando */}
+              <div className="absolute inset-0 flex items-center justify-center">
+                <div className="relative animate-scratch-hand z-10 scale-125">
+                  <CoinAnimation className="w-14 h-14 drop-shadow-2xl" />
+                  <span className="text-[44px] absolute -top-3 -right-2 drop-shadow-[0_4px_6px_rgba(0,0,0,0.6)]">
+                    🤏🏽
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Badge de conteo regresivo de 3 segundos */}
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-xs font-black uppercase tracking-wider mb-2 pointer-events-none">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Iniciando en {tutorialCountdown}s...</span>
+            </div>
+
+            {/* Título */}
+            <h3 className="text-[color:var(--brand-gold)] font-black text-2xl uppercase tracking-widest mb-2 drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] pointer-events-none text-center">
+              Ritual de Suerte
+            </h3>
+
+            {/* Instrucción */}
+            <p className="text-white font-bold text-base leading-snug drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] text-center max-w-xs mb-6 pointer-events-none">
+              Para marcar, toca tu carta o <br />
+              <span className="text-[color:var(--brand-cyan)] text-xl mt-0.5 block font-black">
+                rasca con tu moneda de lado a lado
+              </span>
+            </p>
+
+            {/* Botón de acción rápida */}
+            <div className="flex flex-col items-center gap-2 w-full max-w-xs" onClick={(e) => { e.stopPropagation(); dismissTutorial(); }}>
+              <button
+                type="button"
+                onClick={dismissTutorial}
+                className="w-full py-3.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm uppercase tracking-wider shadow-[0_0_25px_rgba(245,158,11,0.5)] active:scale-95 transition-transform cursor-pointer flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-4 h-4 fill-current" />
+                <span>¡Entendido! ({tutorialCountdown}s)</span>
+              </button>
+              <span className="text-[11px] text-white/60 text-center pointer-events-none mt-1">
+                Toca en cualquier parte de la pantalla para cerrar
+              </span>
+            </div>
+          </div>
+        )}
+
           {activeModal === "exitConfirm" && (
             <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
               <div className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-6 ring-1 ring-white/10 shadow-2xl animate-modal-in border border-white/20 text-center">
