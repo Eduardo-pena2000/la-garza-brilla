@@ -47,7 +47,7 @@ function MiniTablaThumb() {
       {cards.map((n, i) => {
         const c = getThemedCard(n);
         return (
-          <div key={`${n}-${i}`} className="relative aspect-[1/1.55] bg-white overflow-hidden rounded-none border border-black/10">
+          <div key={`${n}-${i}`} className="relative aspect-[3/4] bg-white overflow-hidden rounded-none border border-black/10">
             {c?.image ? (
               <img
                 src={c.image}

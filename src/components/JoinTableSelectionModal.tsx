@@ -422,7 +422,7 @@ export function JoinTableSelectionModal({
                                     e.currentTarget.src = card.fallbackImage;
                                   }
                                 }}
-                                className="w-full h-full object-cover rounded-none"
+                                className="w-full h-full object-fill rounded-none"
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-[8px] font-bold text-white/40">

@@ -927,7 +927,7 @@ function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
                     e.currentTarget.src = card.fallbackImage;
                   }
                 }}
-                className="h-full w-full object-cover rounded-none"
+                className="h-full w-full object-fill rounded-none"
               />
             ) : (
               <div className="grid h-full w-full place-items-center bg-white/10 text-[8px] text-white/50">

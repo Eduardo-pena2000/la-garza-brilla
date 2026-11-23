@@ -1828,7 +1828,7 @@ function JugarPage() {
                                               e.currentTarget.src = card.fallbackImage;
                                             }
                                           }}
-                                          className="h-full w-full object-cover rounded-none"
+                                          className="h-full w-full object-fill rounded-none"
                                         />
                                       </div>
                                     );
@@ -2302,10 +2302,10 @@ function JugarPage() {
                    {pageTablas.map((tablaItem) => (
                      <div
                        key={tablaItem.id}
-                       className="bg-white/10 p-1.5 sm:p-2 shadow-2xl backdrop-blur-md w-full max-w-[360px] h-fit border-2 border-white/20 relative rounded-none"
+                       className="bg-black/40 p-1 sm:p-1.5 shadow-2xl backdrop-blur-md w-full max-w-[360px] h-fit border-2 border-white/20 relative rounded-none"
                      >
                        <div
-                         className="grid gap-[2px] bg-white/20 border-2 border-white/10 overflow-hidden mt-0.5 rounded-none"
+                         className="grid gap-[2px] bg-black/20 border border-white/10 overflow-hidden rounded-none"
                          style={{ gridTemplateColumns: `repeat(${tablaItem.size === "4x4" ? 4 : 5}, minmax(0, 1fr))` }}
                        >
                          {tablaItem.cards.map((c, idx) => {
@@ -2320,7 +2320,7 @@ function JugarPage() {
                                onPointerMove={(e) => handlePointerMove(e, tablaItem.id, c)}
                                onPointerUp={(e) => handlePointerUp(e, tablaItem.id, c)}
                                onPointerCancel={(e) => handlePointerUp(e, tablaItem.id, c)}
-                               className="relative aspect-[1/1.55] bg-white w-full overflow-hidden active:scale-95 transition-transform touch-none select-none rounded-none"
+                               className="relative aspect-[3/4] bg-transparent w-full overflow-hidden active:scale-95 transition-transform touch-none select-none rounded-none"
                              >
                                <img
                                  src={card?.image}

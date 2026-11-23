@@ -718,24 +718,18 @@ function StepSelectTablas({
                 key={t.id}
                 type="button"
                 onClick={() => onToggle(t.id)}
-                className={`relative overflow-hidden rounded-none border-2 border-white/30 p-2 text-left ring-1 transition ${
+                className={`relative overflow-hidden rounded-none border-2 text-left transition active:scale-[0.98] ${
                   active
-                    ? "ring-[color:var(--brand-cyan)] shadow-[0_18px_32px_-12px_rgba(0,0,0,0.55)]"
-                    : "ring-white/20 bg-white/95 hover:-translate-y-0.5"
-                }`}
-                style={active ? { background: "var(--gradient-brand)" } : undefined}
+                    ? "border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_20px_rgba(245,158,11,0.5)]"
+                    : "border-white/20 hover:border-white/40 shadow-md"
+                } p-1 bg-black/40`}
               >
                 <MiniGrid cards={t.cards} size={t.size} />
-                <div className="mt-2 flex items-center justify-between px-1 text-[11px] font-semibold">
-                  <span className={active ? "text-white" : "text-[color:var(--brand-navy-dark)]"}>
-                    {t.size}
+                {active && (
+                  <span className="absolute top-1.5 right-1.5 grid h-6 w-6 place-items-center rounded-full bg-amber-400 text-slate-950 font-black text-xs shadow-lg border border-white">
+                    {order}
                   </span>
-                  {active && (
-                    <span className="grid h-6 w-6 place-items-center rounded-full bg-white text-[color:var(--brand-navy-deep)]">
-                      {order}
-                    </span>
-                  )}
-                </div>
+                )}
               </button>
             );
           })}
@@ -749,7 +743,7 @@ function MiniGrid({ cards, size }: { cards: number[]; size: Size }) {
   const cols = size === "4x4" ? 4 : 5;
   return (
     <div
-      className="grid gap-[3px]"
+      className="grid gap-[2px] bg-black/20 overflow-hidden"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
     >
       {cards.map((n, i) => {
@@ -765,7 +759,7 @@ function MiniGrid({ cards, size }: { cards: number[]; size: Size }) {
                   e.currentTarget.src = card.fallbackImage;
                 }
               }}
-              className="h-full w-full object-cover rounded-none"
+              className="h-full w-full object-fill rounded-none"
             />
           </div>
         );
