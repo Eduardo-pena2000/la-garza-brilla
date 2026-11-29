@@ -19,7 +19,7 @@ import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
-import { DailyRouletteModal, getRouletteCooldown } from "@/components/DailyRouletteModal";
+import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { CHESTS, openChest, type ChestConfig, type RewardItem } from "@/lib/chests";
 import { getThemedCard } from "@/lib/deckSkins";
 
@@ -85,7 +85,8 @@ export function InicioView({
   const [showVipModal, setShowVipModal] = useState(false);
   const [showRouletteModal, setShowRouletteModal] = useState(false);
   const [rouletteCooldown, setRouletteCooldown] = useState({ canSpinFree: true, remainingMs: 0 });
-  const [isTutorial, setIsTutorial] = useState(false);
+  const [tutorialStep, setTutorialStep] = useState<"none" | "tabla" | "roulette">("none");
+  const isTutorial = tutorialStep !== "none";
   const [publicMesas, setPublicMesas] = useState<any[]>([]);
   const [pendingJoinMesa, setPendingJoinMesa] = useState<any>(null);
 
@@ -154,20 +155,31 @@ export function InicioView({
     const loadState = () => {
       try {
         const stored = localStorage.getItem("garza:name");
-        if (stored) setName(stored);
+        setName(stored || "Invitado");
 
         const storedCoins = localStorage.getItem("garza:coins");
-        if (storedCoins) setCoins(parseInt(storedCoins, 10));
-        else localStorage.setItem("garza:coins", "0");
+        if (storedCoins) setCoins(parseInt(storedCoins, 10) || 0);
+        else {
+          localStorage.setItem("garza:coins", "0");
+          setCoins(0);
+        }
 
         const storedVIP = localStorage.getItem("garza:vip");
         setIsVIP(storedVIP === "true");
-        
+
         const storedTablas = localStorage.getItem("garza:tablas");
-        if (!storedTablas || JSON.parse(storedTablas).length === 0) {
-          setIsTutorial(true);
+        const parsedTablas = storedTablas ? JSON.parse(storedTablas) : [];
+        const hasTablas = Array.isArray(parsedTablas) && parsedTablas.length > 0;
+        const roulettePending =
+          localStorage.getItem("garza:onboarding_roulette_pending") === "true" &&
+          getRouletteCooldown().canSpinFree;
+
+        if (!hasTablas) {
+          setTutorialStep("tabla");
+        } else if (roulettePending) {
+          setTutorialStep("roulette");
         } else {
-          setIsTutorial(false);
+          setTutorialStep("none");
         }
       } catch {
         /* ignore */
@@ -178,10 +190,14 @@ export function InicioView({
     window.addEventListener("garza:tablas-updated", loadState);
     window.addEventListener("garza:vip-updated", loadState);
     window.addEventListener("garza:coins-updated", loadState);
+    window.addEventListener("garza:roulette-updated", loadState);
+    window.addEventListener("garza:auth-updated", loadState);
     return () => {
       window.removeEventListener("garza:tablas-updated", loadState);
       window.removeEventListener("garza:vip-updated", loadState);
       window.removeEventListener("garza:coins-updated", loadState);
+      window.removeEventListener("garza:roulette-updated", loadState);
+      window.removeEventListener("garza:auth-updated", loadState);
     };
   }, []);
 
@@ -418,38 +434,59 @@ export function InicioView({
       {/* Overlay para el tutorial */}
       {isTutorial && (
         <div 
-          onClick={onNavigateTablas}
+          onClick={() => {
+            if (tutorialStep === "tabla") onNavigateTablas();
+            else if (tutorialStep === "roulette") setShowRouletteModal(true);
+          }}
           className="absolute inset-0 z-30 bg-black/80 backdrop-blur-sm cursor-pointer transition-opacity animate-fade-in"
-          title="Toca para ir a crear tu primera baraja"
+          title={tutorialStep === "tabla" ? "Toca para ir a crear tu primera baraja" : "Toca para girar la ruleta gratis"}
         />
       )}
 
       {/* Top bar */}
-      <header className="flex items-center justify-between px-4 relative z-10 shrink-0 gap-2">
+      <header className={`flex items-center justify-between px-4 relative shrink-0 gap-2 ${tutorialStep === "roulette" ? "z-50" : "z-10"}`}>
         {/* TOP LEFT: Ruleta Diaria de la Suerte */}
-        <button
-          onClick={() => setShowRouletteModal(true)}
-          className="relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-900/70 via-amber-900/50 to-black/80 border-2 border-amber-400/70 shadow-[0_4px_15px_rgba(245,158,11,0.35)] hover:scale-105 active:scale-95 transition-all group cursor-pointer"
-        >
-          <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
-            <img src="/roulette/wheel_disc.png" alt="Ruleta" className="w-full h-full object-contain drop-shadow" />
-          </div>
-          <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200">
-            Ruleta
-          </span>
-          {rouletteCooldown.canSpinFree ? (
-            <span className="px-2 py-0.5 rounded-full text-[9px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse">
-              ¡GRATIS!
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowRouletteModal(true)}
+            className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-900/70 via-amber-900/50 to-black/80 border-2 border-amber-400/70 shadow-[0_4px_15px_rgba(245,158,11,0.35)] hover:scale-105 active:scale-95 transition-all group cursor-pointer ${
+              tutorialStep === "roulette" ? "ring-4 ring-[color:var(--brand-cyan)] scale-105 shadow-[0_0_25px_rgba(0,255,255,0.6)]" : ""
+            }`}
+          >
+            <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
+              {tutorialStep === "roulette" ? (
+                <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
+              ) : (
+                <img src="/roulette/wheel_disc.png" alt="Ruleta" className="w-full h-full object-contain drop-shadow" />
+              )}
+            </div>
+            <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200">
+              Ruleta
             </span>
-          ) : (
-            <span className="text-[10px] font-mono text-white/50 flex items-center gap-0.5">
-              <Clock className="w-2.5 h-2.5" />
-            </span>
+            {rouletteCooldown.canSpinFree ? (
+              <span className="px-2 py-0.5 rounded-full text-[9px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse">
+                ¡GRATIS!
+              </span>
+            ) : (
+              <span className="text-[10px] font-mono text-white/50 flex items-center gap-0.5">
+                <Clock className="w-2.5 h-2.5" />
+              </span>
+            )}
+          </button>
+
+          {tutorialStep === "roulette" && (
+            <div className="absolute top-full mt-2 left-2 z-50 animate-bounce flex flex-col items-start gap-0.5 pointer-events-none">
+              <Pointer className="w-7 h-7 text-[color:var(--brand-cyan)] drop-shadow-[0_0_8px_rgba(0,255,255,0.8)] ml-4" />
+              <div className="bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)] text-[10px] font-black uppercase px-3 py-1 rounded-full shadow-lg whitespace-nowrap">
+                Paso 2: ¡Gira gratis!
+              </div>
+            </div>
           )}
-        </button>
+        </div>
 
         {/* TOP RIGHT: Monedas + Perfil con Marco de Videojuego y Corona VIP */}
-        <div className="flex items-center gap-2.5">
+        <div className={`flex items-center gap-2.5 ${tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""}`}>
           {/* Coins indicator */}
           <div className="surface-card flex items-center gap-1.5 rounded-full py-1 pr-1 pl-2.5 border border-amber-400/30 bg-black/40 shadow-inner">
             <CoinAnimation className="w-5 h-5 drop-shadow" />
@@ -524,7 +561,7 @@ export function InicioView({
           ¿Listo para cantar una partida?
         </p>
 
-        {isTutorial && (
+        {tutorialStep === "tabla" && (
           <button
             type="button"
             onClick={onNavigateTablas}
@@ -534,8 +571,24 @@ export function InicioView({
             CREAR MI PRIMERA BARAJA
           </button>
         )}
+
+        {tutorialStep === "roulette" && (
+          <div className="relative z-50 mt-6 mb-4">
+            <button
+              type="button"
+              onClick={() => setShowRouletteModal(true)}
+              className="btn-gold flex w-full sm:w-[80%] items-center justify-center gap-3 rounded-full py-4 px-6 text-base sm:text-lg font-black tracking-wide hover:scale-105 active:scale-95 transition shadow-[0_0_35px_rgba(255,215,0,0.6)] border-2 border-amber-300 animate-pop-in touch-manipulation cursor-pointer"
+            >
+              <Coins className="size-6" />
+              GIRAR RULETA GRATIS
+            </button>
+            <p className="mt-2 text-xs font-bold text-amber-200">
+              Paso 2: Gira la ruleta de monedas para empezar con oro.
+            </p>
+          </div>
+        )}
         
-        {!isTutorial && (
+        {tutorialStep === "none" && (
           <button 
             onClick={onOpenPlayModal}
             className="btn-gold relative mt-6 mb-4 flex w-[68%] items-center justify-center gap-3 rounded-full py-4 text-xl font-extrabold tracking-wide hover:scale-105 active:scale-95 transition"
@@ -547,9 +600,9 @@ export function InicioView({
       </section>
 
       {/* Features */}
-      <section className={`mt-4 grid grid-cols-4 gap-2 px-4 relative shrink-0 ${isTutorial ? "z-50" : "z-20"}`}>
+      <section className={`mt-4 grid grid-cols-4 gap-2 px-4 relative shrink-0 ${tutorialStep === "tabla" ? "z-50" : tutorialStep === "roulette" ? "z-10 opacity-30 pointer-events-none" : "z-20"}`}>
         {features.map((f) => {
-          const isTarget = isTutorial && (f.title === "Mis tablas" || f.title === "Mis barajas");
+          const isTarget = tutorialStep === "tabla" && (f.title === "Mis tablas" || f.title === "Mis barajas");
           return (
             <div key={f.title} className={`relative ${isTarget ? "z-50" : ""}`}>
               {isTarget && (
@@ -1109,6 +1162,7 @@ export function InicioView({
         onClose={() => setShowRouletteModal(false)}
         coins={coins}
         onNavigateTienda={onNavigateTienda}
+        isTutorial={tutorialStep === "roulette"}
       />
     </div>
   );

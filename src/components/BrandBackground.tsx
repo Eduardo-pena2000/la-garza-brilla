@@ -1,10 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getEquippedWallpaper, type WallpaperConfig } from "@/lib/wallpapers";
+import { cleanupStaleGuestDataIfNeeded } from "@/lib/auth";
 
 export function BrandBackground({ children, className = "" }: { children: ReactNode; className?: string }) {
-  const [wallpaper, setWallpaper] = useState<WallpaperConfig>(getEquippedWallpaper());
+  const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => {
+    cleanupStaleGuestDataIfNeeded();
+    return getEquippedWallpaper();
+  });
 
   useEffect(() => {
+    cleanupStaleGuestDataIfNeeded();
+    setWallpaper(getEquippedWallpaper());
+
     const handleUpdate = () => {
       setWallpaper(getEquippedWallpaper());
     };

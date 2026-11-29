@@ -80,6 +80,76 @@ export function isGuestSession(): boolean {
 }
 
 /**
+ * Limpia todos los datos efímeros de localStorage para garantizar una sesión de invitado limpia
+ */
+export function resetEphemeralLocalState(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keysToRemove = [
+      CURRENT_USER_KEY,
+      "garza:name",
+      "garza:coins",
+      "garza:vip",
+      "garza:tablas",
+      "garza:owned",
+      "garza:equipped_deck",
+      "garza:equipped_wallpaper",
+      "garza:equipped_marker",
+      "garza:settings",
+      "garza:chest_inventory",
+      "garza:roulette_cooldown",
+      "garza:loot_history",
+      "garza:last_free_chest",
+      "garza:onboarding_roulette_pending",
+      "garza:onboarding_roulette_done",
+      "garza:countdown_minimized",
+    ];
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+    Object.keys(localStorage).forEach((k) => {
+      if (
+        k.startsWith("garza:selectedTablas:") ||
+        k.startsWith("garza:host:") ||
+        k.startsWith("garza:registered:")
+      ) {
+        localStorage.removeItem(k);
+      }
+    });
+
+    localStorage.setItem("garza:coins", "0");
+    localStorage.setItem("garza:vip", "false");
+    localStorage.setItem("garza:owned", JSON.stringify(["wp_clasico", "deck_clasica", "marker_frijol"]));
+    localStorage.setItem("garza:equipped_deck", "deck_clasica");
+    localStorage.setItem("garza:equipped_wallpaper", "wp_clasico");
+
+    window.dispatchEvent(new Event("garza:auth-updated"));
+    window.dispatchEvent(new Event("garza:coins-updated"));
+    window.dispatchEvent(new Event("garza:vip-updated"));
+    window.dispatchEvent(new Event("garza:deck-updated"));
+    window.dispatchEvent(new Event("garza:wallpaper-updated"));
+    window.dispatchEvent(new Event("garza:marker-updated"));
+    window.dispatchEvent(new Event("garza:tablas-updated"));
+    window.dispatchEvent(new Event("garza:loot-updated"));
+    window.dispatchEvent(new Event("garza:roulette-updated"));
+  } catch {}
+}
+
+/**
+ * Si no hay cuenta registrada (garza:user) y la pestaña no tiene una sesión activa,
+ * limpia restos de sesiones anteriores de invitado para no heredar tapetes ni tablas.
+ */
+export function cleanupStaleGuestDataIfNeeded(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const hasCloudUser = Boolean(localStorage.getItem(CURRENT_USER_KEY));
+    const hasActiveSession = sessionStorage.getItem("garza:session_active") === "true";
+    if (!hasCloudUser && !hasActiveSession) {
+      resetEphemeralLocalState();
+    }
+  } catch {}
+}
+
+/**
  * Iniciar sesión como invitado (efímero, inicia con 0 monedas y datos limpios)
  */
 export function loginAsGuest(guestName: string): void {
@@ -89,12 +159,8 @@ export function loginAsGuest(guestName: string): void {
     // Autenticar anónimamente en Firebase para que tenga un UID seguro
     signInAnonymously(auth).catch(() => {});
 
-    // Limpiar restos de cuentas anteriores
-    localStorage.removeItem(CURRENT_USER_KEY);
-    localStorage.removeItem("garza:vip");
-    localStorage.removeItem("garza:chest_inventory");
-    localStorage.removeItem("garza:roulette_cooldown");
-    localStorage.removeItem("garza:loot_history");
+    // Limpiar cualquier resto anterior (tapetes, tablas, ruleta, ajustes)
+    resetEphemeralLocalState();
 
     // Marcar sesión de invitado activa
     sessionStorage.setItem("garza:session_active", "true");
@@ -102,18 +168,7 @@ export function loginAsGuest(guestName: string): void {
     sessionStorage.setItem("garza:name", cleanName);
 
     localStorage.setItem("garza:name", cleanName);
-    localStorage.setItem("garza:coins", "0");
-    localStorage.setItem("garza:vip", "false");
-    localStorage.setItem("garza:owned", JSON.stringify(["wp_clasico", "deck_clasica", "marker_frijol"]));
-    localStorage.setItem("garza:equipped_deck", "deck_clasica");
-    localStorage.setItem("garza:equipped_wallpaper", "wp_clasico");
-    localStorage.setItem("garza:equipped_marker", "marker_frijol");
-
     window.dispatchEvent(new Event("garza:auth-updated"));
-    window.dispatchEvent(new Event("garza:coins-updated"));
-    window.dispatchEvent(new Event("garza:vip-updated"));
-    window.dispatchEvent(new Event("garza:deck-updated"));
-    window.dispatchEvent(new Event("garza:wallpaper-updated"));
   } catch (e) {
     console.error("Error setting guest session", e);
   }
@@ -127,11 +182,7 @@ export function clearGuestSession(): void {
     sessionStorage.removeItem("garza:session_active");
     sessionStorage.removeItem("garza:is_guest");
     sessionStorage.removeItem("garza:name");
-    localStorage.removeItem("garza:name");
-    localStorage.setItem("garza:coins", "0");
-    localStorage.setItem("garza:vip", "false");
-    localStorage.removeItem("garza:tablas");
-    window.dispatchEvent(new Event("garza:tablas-updated"));
+    resetEphemeralLocalState();
   } catch {}
 }
 
@@ -145,19 +196,34 @@ export function applyUserSession(user: UserAccount): void {
       sessionStorage.removeItem("garza:is_guest");
     }
 
+    // Limpiar restos locales previos antes de aplicar la cuenta
+    [
+      "garza:tablas",
+      "garza:settings",
+      "garza:roulette_cooldown",
+      "garza:chest_inventory",
+      "garza:loot_history",
+      "garza:onboarding_roulette_pending",
+      "garza:onboarding_roulette_done",
+      "garza:equipped_marker",
+    ].forEach((k) => localStorage.removeItem(k));
+
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
     localStorage.setItem("garza:name", user.name);
     localStorage.setItem("garza:vip", user.isVip ? "true" : "false");
     localStorage.setItem("garza:coins", (user.coins || 0).toString());
     localStorage.setItem("garza:owned", JSON.stringify(user.owned || ["wp_clasico", "deck_clasica", "marker_frijol"]));
-    if (user.equippedDeck) localStorage.setItem("garza:equipped_deck", user.equippedDeck);
-    if (user.equippedWallpaper) localStorage.setItem("garza:equipped_wallpaper", user.equippedWallpaper);
-    if (user.equippedMarker) localStorage.setItem("garza:equipped_marker", user.equippedMarker);
+    localStorage.setItem("garza:equipped_deck", user.equippedDeck || "deck_clasica");
+    localStorage.setItem("garza:equipped_wallpaper", user.equippedWallpaper || "wp_clasico");
+
     if (user.tablas && Array.isArray(user.tablas) && user.tablas.length > 0) {
       localStorage.setItem("garza:tablas", JSON.stringify(user.tablas));
-      window.dispatchEvent(new Event("garza:tablas-updated"));
+      localStorage.setItem("garza:onboarding_roulette_done", "true");
     }
 
+    window.dispatchEvent(new Event("garza:tablas-updated"));
+    window.dispatchEvent(new Event("garza:marker-updated"));
+    window.dispatchEvent(new Event("garza:roulette-updated"));
     window.dispatchEvent(new Event("garza:vip-updated"));
     window.dispatchEvent(new Event("garza:coins-updated"));
     window.dispatchEvent(new Event("garza:deck-updated"));
@@ -376,15 +442,7 @@ export function logoutUser(): void {
     sessionStorage.removeItem("garza:session_active");
     sessionStorage.removeItem("garza:is_guest");
     sessionStorage.removeItem("garza:name");
-    localStorage.removeItem(CURRENT_USER_KEY);
-    localStorage.setItem("garza:name", "Invitado");
-    localStorage.setItem("garza:coins", "0");
-    localStorage.setItem("garza:vip", "false");
-    localStorage.removeItem("garza:tablas");
-    window.dispatchEvent(new Event("garza:tablas-updated"));
-    window.dispatchEvent(new Event("garza:auth-updated"));
-    window.dispatchEvent(new Event("garza:vip-updated"));
-    window.dispatchEvent(new Event("garza:coins-updated"));
+    resetEphemeralLocalState();
   } catch {}
 }
 

@@ -85,8 +85,14 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
     setTablas(updated);
     saveTablas(updated);
 
-    if (isFirst && navigateToMenu) {
-      setTimeout(() => navigateToMenu(), 100);
+    if (isFirst) {
+      try {
+        localStorage.setItem("garza:onboarding_roulette_pending", "true");
+        window.dispatchEvent(new Event("garza:roulette-updated"));
+      } catch {}
+      if (navigateToMenu) {
+        setTimeout(() => navigateToMenu(), 100);
+      }
     }
     window.dispatchEvent(new Event("garza:tablas-updated"));
   }

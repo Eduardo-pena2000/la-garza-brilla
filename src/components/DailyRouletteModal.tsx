@@ -1,24 +1,41 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { X, Sparkles, Trophy, Clock, Check, Crown, Zap, Flame, Gift, Coins, Package } from "lucide-react";
-import { CoinAnimation } from "@/components/CoinAnimation";
+import { X, Sparkles, Check, Coins, Package } from "lucide-react";
 import { ChestParticlesCanvas, type ChestParticlesHandle } from "@/components/ChestParticlesCanvas";
 import { recordLootClaim } from "@/lib/loot";
 import { playSfx } from "@/lib/soundManager";
-import type { RewardItem } from "@/lib/chests";
-
-import { CHESTS, openChest, addChestToInventory, type ChestId } from "@/lib/chests";
+import { addChestToInventory, type ChestId } from "@/lib/chests";
+import { ref, update } from "firebase/database";
+import { database } from "@/lib/firebase";
+import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 
 export interface RoulettePrize {
   id: string;
   type: "coins" | "chest" | "sticker" | "marker" | "card" | "emoji";
   label: string;
+  shortLabel?: string;
   sub: string;
   amount?: number;
   image: string;
   openImage?: string;
   chestId?: string;
+  color?: string;
 }
+
+export const WELCOME_COIN_PRIZES: RoulettePrize[] = [
+  { id: "w_100_a", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/imoneda.png", color: "#059669" },
+  { id: "w_250", type: "coins", label: "250 Monedas", shortLabel: "+250", sub: "Oro de Bienvenida", amount: 250, image: "/images/imoneda.png", color: "#7c3aed" },
+  { id: "w_150_a", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/imoneda.png", color: "#2563eb" },
+  { id: "w_500", type: "coins", label: "500 Monedas", shortLabel: "+500", sub: "¡Gran Premio de Oro!", amount: 500, image: "/images/imoneda.png", color: "#db2777" },
+  { id: "w_200", type: "coins", label: "200 Monedas", shortLabel: "+200", sub: "Oro de Bienvenida", amount: 200, image: "/images/imoneda.png", color: "#ea580c" },
+  { id: "w_750", type: "coins", label: "750 Monedas", shortLabel: "+750", sub: "¡Excelente Botín de Oro!", amount: 750, image: "/images/imoneda.png", color: "#0891b2" },
+  { id: "w_100_b", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/imoneda.png", color: "#ca8a04" },
+  { id: "w_400", type: "coins", label: "400 Monedas", shortLabel: "+400", sub: "Premio de Fortuna", amount: 400, image: "/images/imoneda.png", color: "#9333ea" },
+  { id: "w_150_b", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/imoneda.png", color: "#0d9488" },
+  { id: "w_600", type: "coins", label: "600 Monedas", shortLabel: "+600", sub: "¡Gran Premio de Oro!", amount: 600, image: "/images/imoneda.png", color: "#e11d48" },
+  { id: "w_300", type: "coins", label: "300 Monedas", shortLabel: "+300", sub: "Premio de Fortuna", amount: 300, image: "/images/imoneda.png", color: "#4f46e5" },
+  { id: "w_1200", type: "coins", label: "1,200 Monedas", shortLabel: "+1,200", sub: "★ ¡PREMIO MAYOR DE ORO! ★", amount: 1200, image: "/images/imoneda.png", color: "#d97706" },
+];
 
 export const ROULETTE_PRIZES: RoulettePrize[] = [
   // Slice 0: 100 Monedas
@@ -50,6 +67,34 @@ export const ROULETTE_PRIZES: RoulettePrize[] = [
 const SPIN_COST = 150;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+export function MiniCoinWheelIcon({ className = "w-6 h-6" }: { className?: string }) {
+  return (
+    <svg viewBox="-50 -50 100 100" className={className} aria-hidden>
+      <circle cx="0" cy="0" r="48" fill="#1e1b4b" stroke="#fbbf24" strokeWidth="4" />
+      {WELCOME_COIN_PRIZES.map((slice, i) => {
+        const startRad = ((i * 30) * Math.PI) / 180;
+        const endRad = (((i + 1) * 30) * Math.PI) / 180;
+        const r = 45;
+        const x1 = Math.cos(startRad) * r;
+        const y1 = Math.sin(startRad) * r;
+        const x2 = Math.cos(endRad) * r;
+        const y2 = Math.sin(endRad) * r;
+        return (
+          <path
+            key={slice.id}
+            d={`M 0 0 L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`}
+            fill={slice.color}
+            stroke="#fbbf24"
+            strokeWidth="1"
+          />
+        );
+      })}
+      <circle cx="0" cy="0" r="15" fill="#fbbf24" stroke="#78350f" strokeWidth="2.5" />
+      <circle cx="0" cy="0" r="9" fill="#fef08a" />
+    </svg>
+  );
+}
+
 export function getRouletteCooldown(): { canSpinFree: boolean; remainingMs: number } {
   try {
     const raw = localStorage.getItem("garza:roulette_cooldown");
@@ -77,17 +122,31 @@ interface DailyRouletteModalProps {
   onClose: () => void;
   coins: number;
   onNavigateTienda?: () => void;
+  isTutorial?: boolean;
 }
 
-export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: DailyRouletteModalProps) {
+export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isTutorial = false }: DailyRouletteModalProps) {
   const [cooldown, setCooldown] = useState({ canSpinFree: true, remainingMs: 0 });
   const [isSpinning, setIsSpinning] = useState(false);
   const [rotation, setRotation] = useState(0);
   const [needleTick, setNeedleTick] = useState(0);
   const [winningPrize, setWinningPrize] = useState<RoulettePrize | null>(null);
   const [flashKey, setFlashKey] = useState(0);
+  const [isWelcomeMode, setIsWelcomeMode] = useState(false);
 
   const particlesRef = useRef<ChestParticlesHandle>(null);
+
+  // Latch welcome coin-only mode when modal opens so it never switches mid-spin
+  useEffect(() => {
+    if (!open) return;
+    try {
+      const pending = localStorage.getItem("garza:onboarding_roulette_pending") === "true";
+      const done = localStorage.getItem("garza:onboarding_roulette_done") === "true";
+      setIsWelcomeMode(Boolean(isTutorial || (pending && !done)));
+    } catch {
+      setIsWelcomeMode(Boolean(isTutorial));
+    }
+  }, [open, isTutorial]);
 
   // Update countdown every second
   useEffect(() => {
@@ -116,12 +175,24 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
 
   if (!open || typeof document === "undefined") return null;
 
+  const activePrizes = isWelcomeMode ? WELCOME_COIN_PRIZES : ROULETTE_PRIZES;
+
   const formatTimer = (ms: number) => {
     const totalSec = Math.max(0, Math.floor(ms / 1000));
     const h = Math.floor(totalSec / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
     return `${h.toString().padStart(2, "0")}h ${m.toString().padStart(2, "0")}m ${s.toString().padStart(2, "0")}s`;
+  };
+
+  const syncCoinsToCloud = (nextAmount: number) => {
+    try {
+      const user = getCurrentUser();
+      if (user && user.email) {
+        const key = encodeEmailKey(user.email);
+        update(ref(database, `users/${key}`), { coins: nextAmount }).catch(() => {});
+      }
+    } catch {}
   };
 
   const handleSpin = (isFree: boolean) => {
@@ -132,6 +203,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
       const nextCoins = coins - SPIN_COST;
       localStorage.setItem("garza:coins", nextCoins.toString());
       window.dispatchEvent(new Event("garza:coins-updated"));
+      syncCoinsToCloud(nextCoins);
     } else {
       markRouletteFreeUsed();
       setCooldown(getRouletteCooldown());
@@ -141,13 +213,13 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
     setWinningPrize(null);
 
     // Pick random prize from 12 slices
-    const prizeIdx = Math.floor(Math.random() * ROULETTE_PRIZES.length);
-    const selected = ROULETTE_PRIZES[prizeIdx];
+    const prizeIdx = Math.floor(Math.random() * activePrizes.length);
+    const selected = activePrizes[prizeIdx];
 
     // Slices are at 30 deg each: center of slice i = i * 30 + 15
     // Top needle is at 270 deg (or -90 deg)
     // To land slice i at top needle: target = 255 - i * 30
-    const sliceAngle = 360 / ROULETTE_PRIZES.length;
+    const sliceAngle = 360 / activePrizes.length;
     const targetSliceMod = (255 - prizeIdx * sliceAngle + 360) % 360;
     const currentMod = rotation % 360;
     const diff = (targetSliceMod - currentMod + 360) % 360;
@@ -180,20 +252,21 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
       const updated = cur + winningPrize.amount;
       localStorage.setItem("garza:coins", updated.toString());
       window.dispatchEvent(new Event("garza:coins-updated"));
+      syncCoinsToCloud(updated);
 
       recordLootClaim(
         [
           {
             id: `coins_${Date.now()}`,
             type: "coins",
-            title: `${winningPrize.amount} Monedas`,
-            description: "Premio de la Ruleta Diaria",
+            title: `${winningPrize.amount.toLocaleString()} Monedas`,
+            description: isWelcomeMode ? "Premio de Bienvenida" : "Premio de la Ruleta Diaria",
             amount: winningPrize.amount,
-            rarity: "comun",
+            rarity: winningPrize.amount >= 750 ? "legendaria" : winningPrize.amount >= 400 ? "epica" : "comun",
             emoji: "🪙",
           },
         ],
-        "Ruleta Diaria"
+        isWelcomeMode ? "Ruleta de Bienvenida" : "Ruleta Diaria"
       );
     } else if (winningPrize.type === "chest" && winningPrize.chestId) {
       // Guardar el cofre en el inventario de la Tienda para que el jugador lo abra gratis
@@ -238,9 +311,17 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
       );
     }
 
+    if (isWelcomeMode) {
+      localStorage.removeItem("garza:onboarding_roulette_pending");
+      localStorage.setItem("garza:onboarding_roulette_done", "true");
+      window.dispatchEvent(new Event("garza:roulette-updated"));
+    }
+
     setWinningPrize(null);
     onClose();
   };
+
+  const lockCloseForOnboarding = Boolean(isWelcomeMode && cooldown.canSpinFree && !winningPrize);
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex flex-col items-center justify-between bg-[#060812]/98 backdrop-blur-2xl select-none overflow-hidden text-white font-sans p-4">
@@ -260,13 +341,14 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
         <div className="flex items-center gap-2 px-3.5 py-1 rounded-full bg-black/75 border border-amber-400/50 shadow-md">
           <Sparkles className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
           <span className="text-xs font-game text-amber-300 uppercase tracking-wider">
-            Recompensas Diarias
+            {isWelcomeMode ? "Ruleta de Bienvenida • Monedas" : "Recompensas Diarias"}
           </span>
         </div>
 
         <button
+          type="button"
           onClick={onClose}
-          disabled={isSpinning}
+          disabled={isSpinning || lockCloseForOnboarding}
           className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white transition active:scale-95 border border-white/15 backdrop-blur-md shadow-md disabled:opacity-30 cursor-pointer"
         >
           <X className="w-4 h-4" />
@@ -279,20 +361,22 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
           RULETA DE LA SUERTE
         </h2>
         <p className="text-[11px] sm:text-xs text-amber-200/80 font-bold uppercase tracking-wider mt-0.5">
-          {cooldown.canSpinFree
-            ? "¡TIENES 1 TIRO GRATIS DISPONIBLE!"
-            : `Próximo tiro gratis en: ${formatTimer(cooldown.remainingMs)}`}
+          {lockCloseForOnboarding
+            ? "¡GIRO GRATIS DE BIENVENIDA! PURAS MONEDAS PARA JUGAR"
+            : cooldown.canSpinFree
+              ? "¡TIENES 1 TIRO GRATIS DISPONIBLE!"
+              : `Próximo tiro gratis en: ${formatTimer(cooldown.remainingMs)}`}
         </p>
       </div>
 
       {/* ======================================================== */}
-      {/* 3D VIDEO GAME FORTUNE WHEEL (Real 3D Artwork Disc + Bezel + Needle) */}
+      {/* 3D VIDEO GAME FORTUNE WHEEL */}
       {/* ======================================================== */}
       <div className="relative my-auto flex items-center justify-center w-72 h-72 sm:w-84 sm:h-84 z-20">
         {/* Glowing background aura */}
         <div className="absolute w-76 h-76 sm:w-88 sm:h-88 rounded-full blur-3xl opacity-75 bg-amber-500/35 animate-pulse pointer-events-none" />
 
-        {/* 1. ROTATING 3D WHEEL DISC */}
+        {/* 1. ROTATING WHEEL DISC (Welcome = Pure Coins SVG; Normal = Full Prizes PNG) */}
         <div
           className="w-full h-full relative flex items-center justify-center select-none"
           style={{
@@ -301,11 +385,74 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
             transitionTimingFunction: "cubic-bezier(0.12, 0.95, 0.2, 1)",
           }}
         >
-          <img
-            src="/roulette/wheel_disc.png"
-            alt="Ruleta de la Suerte"
-            className="w-full h-full object-contain pointer-events-none drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)]"
-          />
+          {isWelcomeMode ? (
+            <svg
+              viewBox="-150 -150 300 300"
+              className="w-[84%] h-[84%] drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)] pointer-events-none"
+            >
+              <defs>
+                <radialGradient id="coinWheelHighlight" cx="50%" cy="50%" r="50%">
+                  <stop offset="35%" stopColor="#ffffff" stopOpacity="0.16" />
+                  <stop offset="100%" stopColor="#000000" stopOpacity="0.18" />
+                </radialGradient>
+              </defs>
+
+              {WELCOME_COIN_PRIZES.map((slice, i) => {
+                const startDeg = i * 30;
+                const endDeg = (i + 1) * 30;
+                const startRad = (startDeg * Math.PI) / 180;
+                const endRad = (endDeg * Math.PI) / 180;
+                const r = 148;
+                const x1 = Math.cos(startRad) * r;
+                const y1 = Math.sin(startRad) * r;
+                const x2 = Math.cos(endRad) * r;
+                const y2 = Math.sin(endRad) * r;
+                const midDeg = startDeg + 15;
+
+                return (
+                  <g key={slice.id}>
+                    <path
+                      d={`M 0 0 L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`}
+                      fill={slice.color}
+                      stroke="#fbbf24"
+                      strokeWidth="2"
+                    />
+                    <g transform={`rotate(${midDeg})`}>
+                      <image
+                        href="/images/imoneda.png"
+                        x="88"
+                        y="-14"
+                        width="28"
+                        height="28"
+                      />
+                      <text
+                        x="64"
+                        y="5"
+                        textAnchor="middle"
+                        fill="#ffffff"
+                        stroke="#0f172a"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                        fontSize={(slice.amount ?? 0) >= 1000 ? "13" : "14"}
+                        fontWeight="900"
+                        fontFamily="system-ui, sans-serif"
+                      >
+                        {slice.shortLabel}
+                      </text>
+                    </g>
+                  </g>
+                );
+              })}
+
+              <circle cx="0" cy="0" r="148" fill="url(#coinWheelHighlight)" />
+            </svg>
+          ) : (
+            <img
+              src="/roulette/wheel_disc.png"
+              alt="Ruleta de la Suerte"
+              className="w-full h-full object-contain pointer-events-none drop-shadow-[0_12px_24px_rgba(0,0,0,0.8)]"
+            />
+          )}
         </div>
 
         {/* 2. STATIC 3D GOLDEN BEZEL WITH GLOWING CASINO STUDS */}
@@ -369,6 +516,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
             {winningPrize.type === "chest" ? (
               <div className="flex flex-col gap-2 w-full mt-1">
                 <button
+                  type="button"
                   onClick={() => {
                     handleClaim();
                     if (onNavigateTienda) {
@@ -382,6 +530,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
                   <span>¡IR A LA TIENDA A ABRIRLO!</span>
                 </button>
                 <button
+                  type="button"
                   onClick={handleClaim}
                   className="btn-clash-yellow px-5 py-1.5 rounded-full text-xs font-game inline-flex items-center justify-center gap-1 cursor-pointer max-w-[120px] mx-auto active:translate-y-[2px]"
                 >
@@ -391,19 +540,21 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
               </div>
             ) : (
               <button
+                type="button"
                 onClick={handleClaim}
-                className="btn-clash-yellow px-6 py-2 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[140px] mx-auto active:translate-y-[2px]"
+                className="btn-clash-yellow px-6 py-2 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px]"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
-                <span>¡LISTO!</span>
+                <span>{isWelcomeMode ? "¡RECLAMAR!" : "¡LISTO!"}</span>
               </button>
             )}
           </div>
         ) : cooldown.canSpinFree ? (
           <button
+            type="button"
             onClick={() => handleSpin(true)}
             disabled={isSpinning}
-            className="btn-clash-green px-6 py-2.5 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[140px] mx-auto active:translate-y-[2px] disabled:opacity-50"
+            className="btn-clash-green px-6 py-2.5 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
           >
             <Sparkles className="w-3.5 h-3.5 fill-current" />
             <span>{isSpinning ? "GIRANDO..." : "¡GIRAR!"}</span>
@@ -412,9 +563,10 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda }: D
         ) : (
           <div className="flex flex-col items-center gap-1.5 w-full">
             <button
+              type="button"
               onClick={() => handleSpin(false)}
               disabled={isSpinning || coins < SPIN_COST}
-              className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[150px] mx-auto active:translate-y-[2px] disabled:opacity-50"
+              className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
             >
               <Coins className="w-3.5 h-3.5" />
               <span>
