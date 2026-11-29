@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   Mail,
   Lock,
@@ -23,10 +24,11 @@ interface EmailAuthModalProps {
   open: boolean;
   onClose: () => void;
   onSuccess: (user: UserAccount) => void;
+  initialTab?: "login" | "register";
 }
 
-export function EmailAuthModal({ open, onClose, onSuccess }: EmailAuthModalProps) {
-  const [tab, setTab] = useState<"login" | "register">("login");
+export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" }: EmailAuthModalProps) {
+  const [tab, setTab] = useState<"login" | "register">(initialTab);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -35,7 +37,15 @@ export function EmailAuthModal({ open, onClose, onSuccess }: EmailAuthModalProps
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+      setErrorMessage(null);
+      setSuccessMessage(null);
+    }
+  }, [open, initialTab]);
+
+  if (!open || typeof document === "undefined") return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,9 +74,16 @@ export function EmailAuthModal({ open, onClose, onSuccess }: EmailAuthModalProps
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in">
+  return createPortal(
+    <div
+      onClick={(e) => {
+        e.stopPropagation();
+        if (e.target === e.currentTarget && !isLoading) onClose();
+      }}
+      className="fixed inset-0 z-[200] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-fade-in"
+    >
       <div
+        onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-[color:var(--brand-navy-dark)] to-slate-950 border border-white/20 shadow-2xl p-6 text-white animate-pop-in overflow-hidden"
         style={{
           boxShadow: "0 20px 50px rgba(0,0,0,0.8), 0 0 40px rgba(6,182,212,0.15)",
@@ -262,7 +279,7 @@ export function EmailAuthModal({ open, onClose, onSuccess }: EmailAuthModalProps
                   setTab("login");
                   setErrorMessage(null);
                 }}
-                className="text-amber-400 font-bold underline hover:text-amber-300"
+                className="text-amber-400 font-bold underline hover:text-amber-300 cursor-pointer"
               >
                 Iniciar sesión
               </button>
@@ -270,6 +287,7 @@ export function EmailAuthModal({ open, onClose, onSuccess }: EmailAuthModalProps
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

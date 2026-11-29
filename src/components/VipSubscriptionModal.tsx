@@ -179,11 +179,13 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
     },
   ];
 
-  return createPortal(
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-0 sm:p-4 animate-fade-in"
-    >
+  return (
+    <>
+      {createPortal(
+        <div
+          onClick={onClose}
+          className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-md p-0 sm:p-4 animate-fade-in"
+        >
       <div
         onClick={(e) => e.stopPropagation()}
         className="relative w-full max-w-md max-h-[92dvh] sm:max-h-[88vh] rounded-t-[32px] sm:rounded-3xl bg-gradient-to-b from-[#181335] via-[#0f0b22] to-[#07050f] text-white shadow-[0_0_60px_rgba(234,179,8,0.35)] border-t sm:border-2 border-amber-400/40 flex flex-col overflow-hidden animate-slide-up-soft"
@@ -379,17 +381,22 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
           )}
         </div>
       </div>
+    </div>,
+        document.body
+      )}
 
-      {/* Modal de autenticación obligatoria si es invitado */}
+      {/* Modal de autenticación obligatoria si es invitado (renderizado fuera del backdrop para no cerrarse al hacer clic) */}
       <EmailAuthModal
         open={showAuthModal}
+        initialTab="register"
         onClose={() => setShowAuthModal(false)}
         onSuccess={() => {
           setShowAuthModal(false);
-          handleSubscribe();
+          setTimeout(() => {
+            handleSubscribe();
+          }, 50);
         }}
       />
-    </div>,
-    document.body
+    </>
   );
 }

@@ -20,6 +20,8 @@ import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
+import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { getCurrentUser } from "@/lib/auth";
 import { CHESTS, openChest, type ChestConfig, type RewardItem } from "@/lib/chests";
 import { getThemedCard } from "@/lib/deckSkins";
 
@@ -82,6 +84,8 @@ export function InicioView({
   const [name, setName] = useState("Invitado");
   const [coins, setCoins] = useState(500);
   const [isVIP, setIsVIP] = useState(false);
+  const [hasAccount, setHasAccount] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [showVipModal, setShowVipModal] = useState(false);
   const [showRouletteModal, setShowRouletteModal] = useState(false);
   const [rouletteCooldown, setRouletteCooldown] = useState({ canSpinFree: true, remainingMs: 0 });
@@ -166,6 +170,7 @@ export function InicioView({
 
         const storedVIP = localStorage.getItem("garza:vip");
         setIsVIP(storedVIP === "true");
+        setHasAccount(Boolean(getCurrentUser()?.email));
 
         const storedTablas = localStorage.getItem("garza:tablas");
         const parsedTablas = storedTablas ? JSON.parse(storedTablas) : [];
@@ -645,6 +650,25 @@ export function InicioView({
 
       {/* VIP Administrative Room Highlight Banner */}
       <section className={`mx-4 mt-4 relative z-10 shrink-0 ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
+        {!hasAccount && (
+          <div className="mb-3 rounded-2xl p-3 bg-gradient-to-r from-cyan-500/15 via-blue-500/10 to-transparent border border-cyan-400/35 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                Modo Invitado
+              </div>
+              <p className="text-[11px] text-white/85 font-semibold leading-snug">
+                Crea tu cuenta gratis para guardar monedas y tablas.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAuthModal(true)}
+              className="shrink-0 px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs active:scale-95 transition cursor-pointer shadow-md"
+            >
+              Crear cuenta
+            </button>
+          </div>
+        )}
         <div 
           onClick={() => {
             navigate({ to: "/crear-sala-vip" });
@@ -1163,6 +1187,16 @@ export function InicioView({
         coins={coins}
         onNavigateTienda={onNavigateTienda}
         isTutorial={tutorialStep === "roulette"}
+      />
+
+      {/* Account Creation / Login Modal */}
+      <EmailAuthModal
+        open={showAuthModal}
+        initialTab="register"
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={() => {
+          setShowAuthModal(false);
+        }}
       />
     </div>
   );

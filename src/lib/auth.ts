@@ -314,6 +314,10 @@ export async function loginWithEmail(email: string, password: string): Promise<U
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 
+  if (!auth.currentUser) {
+    await signInAnonymously(auth).catch(() => {});
+  }
+
   let fbAuthSuccess = false;
   try {
     await signInWithEmailAndPassword(auth, cleanEmail, password);
@@ -384,6 +388,10 @@ export async function registerWithEmail(
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 
+  if (!auth.currentUser) {
+    await signInAnonymously(auth).catch(() => {});
+  }
+
   // Verificar si ya existe en la base de datos
   const snapshot = await get(userRef);
   if (snapshot.exists()) {
@@ -408,18 +416,38 @@ export async function registerWithEmail(
     console.warn("[Auth] Firebase Auth creation notice (fallback active):", authErr?.message || authErr);
   }
 
-  // Nueva cuenta: inicia con 0 monedas y datos limpios.
+  // Si viene de sesión de invitado activa, conservar sus tablas y monedas ganadas en el onboarding
+  let guestTablas: any[] | undefined;
+  let guestCoins = 0;
+  if (isGuestSession()) {
+    try {
+      const rawTablas = localStorage.getItem("garza:tablas");
+      if (rawTablas) {
+        const parsed = JSON.parse(rawTablas);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          guestTablas = parsed;
+        }
+      }
+      const rawCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+      if (Number.isFinite(rawCoins) && rawCoins > 0) {
+        guestCoins = rawCoins;
+      }
+    } catch {}
+  }
+
+  // Nueva cuenta: inicia con 0 monedas (o saldo de invitado si acaba de jugar el onboarding).
   // IMPORTANTE: NUNCA se guarda la contraseña en texto plano en la base de datos.
   const newAccount: UserAccount = {
     id: firebaseUid || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     email: cleanEmail,
     name: cleanName,
     isVip: false,
-    coins: 0,
+    coins: guestCoins,
     owned: ["wp_clasico", "deck_clasica", "marker_frijol"],
     equippedDeck: "deck_clasica",
     equippedWallpaper: "wp_clasico",
     equippedMarker: "marker_frijol",
+    ...(guestTablas ? { tablas: guestTablas } : {}),
     authProvider: "email",
     createdAt: Date.now(),
     lastLogin: Date.now(),

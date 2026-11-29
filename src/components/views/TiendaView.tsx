@@ -58,6 +58,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
   const [iapError, setIapError] = useState<string | null>(null);
   const [iapSuccess, setIapSuccess] = useState<string | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [isGuestAccount, setIsGuestAccount] = useState(false);
   const [pendingPackageToBuy, setPendingPackageToBuy] = useState<{ productId: string; pkg?: PurchasesPackage } | null>(null);
 
   // Chest System State
@@ -92,6 +93,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
 
         setEquippedDeckId(getEquippedDeckSkin().id);
         setChestInventory(getChestInventory());
+        setIsGuestAccount(!getCurrentUser()?.email);
       } catch {
         /* ignore */
       }
@@ -102,11 +104,13 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     window.addEventListener("garza:vip-updated", loadData);
     window.addEventListener("garza:deck-updated", loadData);
     window.addEventListener("garza:chest-inventory-updated", loadData);
+    window.addEventListener("garza:auth-updated", loadData);
     return () => {
       window.removeEventListener("garza:coins-updated", loadData);
       window.removeEventListener("garza:vip-updated", loadData);
       window.removeEventListener("garza:deck-updated", loadData);
       window.removeEventListener("garza:chest-inventory-updated", loadData);
+      window.removeEventListener("garza:auth-updated", loadData);
     };
   }, []);
 
@@ -295,6 +299,25 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
 
       {/* Main Content con Scroll */}
       <main className="flex-1 px-4 pb-36 pt-4 space-y-7 max-w-md mx-auto w-full scroll-touch-y">
+        {isGuestAccount && (
+          <div className="rounded-2xl p-3.5 bg-gradient-to-r from-cyan-500/15 via-blue-500/10 to-transparent border border-cyan-400/35 flex items-center justify-between gap-2.5">
+            <div className="min-w-0">
+              <div className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                Cuenta requerida para compras
+              </div>
+              <p className="text-[11px] text-white/85 font-semibold leading-snug">
+                Inicia sesión o crea tu cuenta para comprar monedas y activar VIP.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAuthModal(true)}
+              className="shrink-0 px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs active:scale-95 transition cursor-pointer shadow-md"
+            >
+              Crear cuenta
+            </button>
+          </div>
+        )}
         {/* ======================================================== */}
         {/* SECTION: SISTEMA DE COFRES CLASH ROYALE */}
         {/* ======================================================== */}
@@ -875,6 +898,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
       {/* Modal de inicio de sesión obligatorio para compras */}
       <EmailAuthModal
         open={showAuthModal}
+        initialTab="register"
         onClose={() => {
           setShowAuthModal(false);
           setPendingPackageToBuy(null);

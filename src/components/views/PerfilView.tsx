@@ -32,6 +32,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { getCurrentUser, logoutUser, deleteUserAccount, type UserAccount } from "@/lib/auth";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
+import { EmailAuthModal } from "@/components/EmailAuthModal";
 import {
   WALLPAPERS,
   getEquippedWallpaper,
@@ -320,6 +321,8 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authInitialTab, setAuthInitialTab] = useState<"login" | "register">("register");
 
   useEffect(() => {
     const loadState = () => {
@@ -1191,6 +1194,31 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                   {isVip ? "⭐ Rango VIP Activo" : "Estándar"}
                 </span>
               </div>
+
+              {!currentUser?.email && (
+                <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthInitialTab("register");
+                      setShowAuthModal(true);
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs active:scale-95 transition cursor-pointer shadow-md"
+                  >
+                    Crear cuenta gratis
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthInitialTab("login");
+                      setShowAuthModal(true);
+                    }}
+                    className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs active:scale-95 transition cursor-pointer"
+                  >
+                    Iniciar sesión
+                  </button>
+                </div>
+              )}
             </section>
 
             {/* VIP Section */}
@@ -1450,6 +1478,19 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
         open={Boolean(legalModalTab)}
         initialTab={legalModalTab || "privacidad"}
         onClose={() => setLegalModalTab(null)}
+      />
+
+      {/* Modal de Registro / Inicio de Sesión */}
+      <EmailAuthModal
+        open={showAuthModal}
+        initialTab={authInitialTab}
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={(user) => {
+          setCurrentUser(user);
+          setSettings((prev) => ({ ...prev, name: user.name }));
+          setIsVip(Boolean(user.isVip));
+          setShowAuthModal(false);
+        }}
       />
 
       {/* Modal de Confirmación para Eliminar Cuenta */}

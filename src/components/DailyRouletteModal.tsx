@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Sparkles, Check, Coins, Package } from "lucide-react";
-import { ChestParticlesCanvas, type ChestParticlesHandle } from "@/components/ChestParticlesCanvas";
 import { recordLootClaim } from "@/lib/loot";
-import { playSfx } from "@/lib/soundManager";
+import { playWheelTick, playRewardChime } from "@/lib/soundManager";
 import { addChestToInventory, type ChestId } from "@/lib/chests";
 import { ref, update } from "firebase/database";
 import { database } from "@/lib/firebase";
@@ -66,6 +65,7 @@ export const ROULETTE_PRIZES: RoulettePrize[] = [
 
 const SPIN_COST = 150;
 const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SPIN_DURATION_MS = 4600;
 
 export function MiniCoinWheelIcon({ className = "w-6 h-6" }: { className?: string }) {
   return (
@@ -128,13 +128,14 @@ interface DailyRouletteModalProps {
 export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isTutorial = false }: DailyRouletteModalProps) {
   const [cooldown, setCooldown] = useState({ canSpinFree: true, remainingMs: 0 });
   const [isSpinning, setIsSpinning] = useState(false);
-  const [rotation, setRotation] = useState(0);
-  const [needleTick, setNeedleTick] = useState(0);
   const [winningPrize, setWinningPrize] = useState<RoulettePrize | null>(null);
-  const [flashKey, setFlashKey] = useState(0);
   const [isWelcomeMode, setIsWelcomeMode] = useState(false);
 
-  const particlesRef = useRef<ChestParticlesHandle>(null);
+  const wheelDiscRef = useRef<HTMLDivElement>(null);
+  const needleRef = useRef<HTMLDivElement>(null);
+  const rotationRef = useRef(0);
+  const spinRafRef = useRef<number | null>(null);
+  const needleResetTimeoutRef = useRef<number | null>(null);
 
   // Latch welcome coin-only mode when modal opens so it never switches mid-spin
   useEffect(() => {
@@ -158,20 +159,30 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     return () => clearInterval(t);
   }, [open]);
 
-  // Needle oscillation tick during spin
+  // Cleanup animation frame and timers on unmount or close
   useEffect(() => {
-    if (!isSpinning) {
-      setNeedleTick(0);
-      return;
+    if (!open) {
+      if (spinRafRef.current !== null) {
+        cancelAnimationFrame(spinRafRef.current);
+        spinRafRef.current = null;
+      }
+      if (needleResetTimeoutRef.current !== null) {
+        clearTimeout(needleResetTimeoutRef.current);
+        needleResetTimeoutRef.current = null;
+      }
+      setIsSpinning(false);
     }
-    let count = 0;
-    const interval = setInterval(() => {
-      count++;
-      setNeedleTick(count % 2 === 0 ? -12 : 8);
-      playSfx("pop", 0.25);
-    }, 110);
-    return () => clearInterval(interval);
-  }, [isSpinning]);
+    return () => {
+      if (spinRafRef.current !== null) {
+        cancelAnimationFrame(spinRafRef.current);
+        spinRafRef.current = null;
+      }
+      if (needleResetTimeoutRef.current !== null) {
+        clearTimeout(needleResetTimeoutRef.current);
+        needleResetTimeoutRef.current = null;
+      }
+    };
+  }, [open]);
 
   if (!open || typeof document === "undefined") return null;
 
@@ -217,31 +228,75 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     const selected = activePrizes[prizeIdx];
 
     // Slices are at 30 deg each: center of slice i = i * 30 + 15
-    // Top needle is at 270 deg (or -90 deg)
-    // To land slice i at top needle: target = 255 - i * 30
+    // Top needle is at 270 deg (-90 deg)
     const sliceAngle = 360 / activePrizes.length;
     const targetSliceMod = (255 - prizeIdx * sliceAngle + 360) % 360;
-    const currentMod = rotation % 360;
+    const startRot = rotationRef.current;
+    const currentMod = startRot % 360;
     const diff = (targetSliceMod - currentMod + 360) % 360;
-    const extraSpins = 360 * 6; // 6 full revolutions
-    const finalRot = rotation + extraSpins + diff;
+    const extraSpins = 360 * 6;
+    const finalRot = startRot + extraSpins + diff;
+    const totalDelta = finalRot - startRot;
 
-    setRotation(finalRot);
+    let lastPegIndex = Math.floor(startRot / sliceAngle);
+    let prevDeg = startRot;
+    const startTime = performance.now();
 
-    // When spin completes (4.5s)
-    setTimeout(() => {
-      setIsSpinning(false);
-      setNeedleTick(0);
-      setWinningPrize(selected);
-      setFlashKey((k) => k + 1);
+    const step = (now: number) => {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / SPIN_DURATION_MS);
+      // Smooth physical deceleration curve
+      const eased = 1 - Math.pow(1 - t, 4.2);
+      const currentDeg = startRot + totalDelta * eased;
 
-      playSfx("winner", 0.7);
-      try {
-        navigator.vibrate?.([80, 40, 140]);
-      } catch {}
+      if (wheelDiscRef.current) {
+        wheelDiscRef.current.style.transform = `rotate(${currentDeg}deg)`;
+      }
 
-      particlesRef.current?.celebrate(90);
-    }, 4500);
+      const pegIndex = Math.floor(currentDeg / sliceAngle);
+      if (pegIndex > lastPegIndex) {
+        lastPegIndex = pegIndex;
+        const deltaDeg = currentDeg - prevDeg;
+        const velocity01 = Math.min(1, Math.max(0.15, deltaDeg / 12));
+        playWheelTick(velocity01);
+
+        if (needleRef.current) {
+          needleRef.current.style.transform = "translateX(-50%) rotate(-18deg)";
+          if (needleResetTimeoutRef.current !== null) {
+            clearTimeout(needleResetTimeoutRef.current);
+          }
+          needleResetTimeoutRef.current = window.setTimeout(() => {
+            if (needleRef.current) {
+              needleRef.current.style.transform = "translateX(-50%) rotate(0deg)";
+            }
+          }, 55);
+        }
+      }
+
+      prevDeg = currentDeg;
+
+      if (t < 1) {
+        spinRafRef.current = requestAnimationFrame(step);
+      } else {
+        spinRafRef.current = null;
+        rotationRef.current = finalRot;
+        if (wheelDiscRef.current) {
+          wheelDiscRef.current.style.transform = `rotate(${finalRot}deg)`;
+        }
+        if (needleRef.current) {
+          needleRef.current.style.transform = "translateX(-50%) rotate(0deg)";
+        }
+
+        setIsSpinning(false);
+        setWinningPrize(selected);
+        playRewardChime();
+        try {
+          navigator.vibrate?.(60);
+        } catch {}
+      }
+    };
+
+    spinRafRef.current = requestAnimationFrame(step);
   };
 
   const handleClaim = () => {
@@ -269,7 +324,6 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
         isWelcomeMode ? "Ruleta de Bienvenida" : "Ruleta Diaria"
       );
     } else if (winningPrize.type === "chest" && winningPrize.chestId) {
-      // Guardar el cofre en el inventario de la Tienda para que el jugador lo abra gratis
       addChestToInventory(winningPrize.chestId as ChestId, 1);
       recordLootClaim(
         [
@@ -325,17 +379,6 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
 
   return createPortal(
     <div className="fixed inset-0 z-[100] flex flex-col items-center justify-between bg-[#060812]/98 backdrop-blur-2xl select-none overflow-hidden text-white font-sans p-4">
-      {/* 60 FPS Canvas Particle Physics Engine */}
-      <ChestParticlesCanvas ref={particlesRef} />
-
-      {/* Screen Flash on Win */}
-      {flashKey > 0 && (
-        <div
-          key={`flash-${flashKey}`}
-          className="pointer-events-none absolute inset-0 z-50 bg-white animate-screen-flash"
-        />
-      )}
-
       {/* Top Header */}
       <div className="w-full max-w-md flex items-center justify-between pt-2 px-2 relative z-30">
         <div className="flex items-center gap-2 px-3.5 py-1 rounded-full bg-black/75 border border-amber-400/50 shadow-md">
@@ -376,13 +419,12 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
         {/* Glowing background aura */}
         <div className="absolute w-76 h-76 sm:w-88 sm:h-88 rounded-full blur-3xl opacity-75 bg-amber-500/35 animate-pulse pointer-events-none" />
 
-        {/* 1. ROTATING WHEEL DISC (Welcome = Pure Coins SVG; Normal = Full Prizes PNG) */}
+        {/* 1. ROTATING WHEEL DISC (Driven at 60/120fps via rAF) */}
         <div
-          className="w-full h-full relative flex items-center justify-center select-none"
+          ref={wheelDiscRef}
+          className="w-full h-full relative flex items-center justify-center select-none will-change-transform"
           style={{
-            transform: `rotate(${rotation}deg)`,
-            transitionDuration: isSpinning ? "4.5s" : "0s",
-            transitionTimingFunction: "cubic-bezier(0.12, 0.95, 0.2, 1)",
+            transform: `rotate(${rotationRef.current}deg)`,
           }}
         >
           {isWelcomeMode ? (
@@ -469,11 +511,12 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
           className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 sm:w-24 sm:h-24 object-contain pointer-events-none drop-shadow-[0_6px_16px_rgba(0,0,0,0.85)] z-30"
         />
 
-        {/* 4. 3D GOLDEN TICKER NEEDLE (With physical wobble when spinning) */}
+        {/* 4. 3D GOLDEN TICKER NEEDLE (Synchronized peg deflection) */}
         <div
-          className="absolute -top-5 left-1/2 -translate-x-1/2 z-35 pointer-events-none transition-transform duration-75 origin-top"
+          ref={needleRef}
+          className="absolute -top-5 left-1/2 z-35 pointer-events-none transition-transform duration-75 origin-top"
           style={{
-            transform: `translateX(-50%) rotate(${needleTick}deg)`,
+            transform: "translateX(-50%) rotate(0deg)",
           }}
         >
           <img
@@ -485,36 +528,77 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
       </div>
 
       {/* ======================================================== */}
-      {/* ACTION BUTTONS & REWARDS MODAL (Short, Compact, Centered) */}
+      {/* ACTION BUTTONS */}
       {/* ======================================================== */}
       <div className="w-full max-w-md pb-4 px-2 relative z-30 flex flex-col items-center">
-        {winningPrize ? (
-          <div className="flex flex-col items-center animate-reward-emerge bg-black/85 border-2 border-amber-400/80 rounded-3xl p-4 shadow-[0_10px_35px_rgba(0,0,0,0.95)] backdrop-blur-xl w-full max-w-[250px] mx-auto">
-            <span className="text-[10px] font-game uppercase tracking-widest text-amber-400">
+        {!winningPrize && (
+          cooldown.canSpinFree ? (
+            <button
+              type="button"
+              onClick={() => handleSpin(true)}
+              disabled={isSpinning}
+              className="btn-clash-green px-6 py-2.5 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
+            >
+              <Sparkles className="w-3.5 h-3.5 fill-current" />
+              <span>{isSpinning ? "GIRANDO..." : "¡GIRAR!"}</span>
+              <Sparkles className="w-3.5 h-3.5 fill-current" />
+            </button>
+          ) : (
+            <div className="flex flex-col items-center gap-1.5 w-full">
+              <button
+                type="button"
+                onClick={() => handleSpin(false)}
+                disabled={isSpinning || coins < SPIN_COST}
+                className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
+              >
+                <Coins className="w-3.5 h-3.5" />
+                <span>
+                  {isSpinning
+                    ? "GIRANDO..."
+                    : coins >= SPIN_COST
+                    ? `GIRAR (${SPIN_COST})`
+                    : `SIN MONEDAS`}
+                </span>
+              </button>
+              <p className="text-center text-[10px] text-white/50 font-medium">
+                Tiro gratis en {formatTimer(cooldown.remainingMs)}
+              </p>
+            </div>
+          )
+        )}
+      </div>
+
+      {/* ======================================================== */}
+      {/* BIG CLEAN REWARD REVEAL OVERLAY (NO CONFETTI) */}
+      {/* ======================================================== */}
+      {winningPrize && (
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-black/75 backdrop-blur-md px-6 animate-fade-in">
+          <div className="flex flex-col items-center text-center max-w-xs w-full animate-pop-in">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-xs font-game uppercase tracking-widest mb-4">
               ★ ¡PREMIO GANADO! ★
             </span>
-            
-            {/* Real 3D prize graphic */}
-            <div className="w-20 h-20 my-1 relative flex items-center justify-center">
-              <div className="absolute inset-0 bg-amber-400/25 rounded-full blur-xl pointer-events-none" />
+
+            {/* Large floating reward graphic with soft pulsing halo */}
+            <div className="relative w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center mb-4">
+              <div className="absolute inset-2 rounded-full bg-amber-400/30 blur-2xl animate-pulse-halo pointer-events-none" />
               <img
                 src={winningPrize.image}
                 alt={winningPrize.label}
-                className="w-full h-full object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.9)] animate-bounce-gentle"
+                className="relative w-36 h-36 sm:w-44 sm:h-44 object-contain drop-shadow-[0_14px_28px_rgba(0,0,0,0.85)] animate-float"
               />
             </div>
 
-            <h3 className="text-lg font-game game-title-gold text-white text-center leading-tight">
+            <h3 className="text-3xl sm:text-4xl font-game game-title-gold text-center leading-tight">
               {winningPrize.label}
             </h3>
-            <p className="text-[11px] text-amber-200/80 font-bold mb-3 text-center">
+            <p className="text-xs sm:text-sm text-amber-200/85 font-bold mt-1.5 mb-6">
               {winningPrize.type === "chest"
                 ? "¡Se guardó en tu Tienda para abrirlo gratis!"
                 : winningPrize.sub}
             </p>
 
             {winningPrize.type === "chest" ? (
-              <div className="flex flex-col gap-2 w-full mt-1">
+              <div className="flex flex-col gap-2.5 w-full max-w-[240px]">
                 <button
                   type="button"
                   onClick={() => {
@@ -524,17 +608,17 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
                       onNavigateTienda();
                     }
                   }}
-                  className="btn-clash-green px-4 py-2 rounded-full text-xs font-game inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl w-full active:translate-y-[2px]"
+                  className="btn-clash-green px-5 py-3 rounded-full text-xs sm:text-sm font-game inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl w-full active:translate-y-[2px]"
                 >
-                  <Package className="w-3.5 h-3.5" />
+                  <Package className="w-4 h-4" />
                   <span>¡IR A LA TIENDA A ABRIRLO!</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleClaim}
-                  className="btn-clash-yellow px-5 py-1.5 rounded-full text-xs font-game inline-flex items-center justify-center gap-1 cursor-pointer max-w-[120px] mx-auto active:translate-y-[2px]"
+                  className="btn-clash-yellow px-6 py-2.5 rounded-full text-xs sm:text-sm font-game inline-flex items-center justify-center gap-1.5 cursor-pointer w-full active:translate-y-[2px]"
                 >
-                  <Check className="w-3.5 h-3.5" />
+                  <Check className="w-4 h-4 stroke-[3]" />
                   <span>¡LISTO!</span>
                 </button>
               </div>
@@ -542,47 +626,15 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
               <button
                 type="button"
                 onClick={handleClaim}
-                className="btn-clash-yellow px-6 py-2 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px]"
+                className="btn-clash-yellow px-8 py-3 rounded-full text-sm sm:text-base inline-flex items-center justify-center gap-2 cursor-pointer shadow-xl min-w-[180px] active:translate-y-[2px]"
               >
-                <Check className="w-4 h-4 stroke-[3]" />
+                <Check className="w-5 h-5 stroke-[3]" />
                 <span>{isWelcomeMode ? "¡RECLAMAR!" : "¡LISTO!"}</span>
               </button>
             )}
           </div>
-        ) : cooldown.canSpinFree ? (
-          <button
-            type="button"
-            onClick={() => handleSpin(true)}
-            disabled={isSpinning}
-            className="btn-clash-green px-6 py-2.5 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
-          >
-            <Sparkles className="w-3.5 h-3.5 fill-current" />
-            <span>{isSpinning ? "GIRANDO..." : "¡GIRAR!"}</span>
-            <Sparkles className="w-3.5 h-3.5 fill-current" />
-          </button>
-        ) : (
-          <div className="flex flex-col items-center gap-1.5 w-full">
-            <button
-              type="button"
-              onClick={() => handleSpin(false)}
-              disabled={isSpinning || coins < SPIN_COST}
-              className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
-            >
-              <Coins className="w-3.5 h-3.5" />
-              <span>
-                {isSpinning
-                  ? "GIRANDO..."
-                  : coins >= SPIN_COST
-                  ? `GIRAR (${SPIN_COST})`
-                  : `SIN MONEDAS`}
-              </span>
-            </button>
-            <p className="text-center text-[10px] text-white/50 font-medium">
-              Tiro gratis en {formatTimer(cooldown.remainingMs)}
-            </p>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>,
     document.body
   );
