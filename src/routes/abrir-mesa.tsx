@@ -722,7 +722,7 @@ function StepSelectTablas({
                   active
                     ? "border-amber-400 ring-2 ring-amber-400/80 shadow-[0_0_20px_rgba(245,158,11,0.5)]"
                     : "border-white/20 hover:border-white/40 shadow-md"
-                } p-1 bg-black/40`}
+                } p-0 bg-black/40`}
               >
                 <MiniGrid cards={t.cards} size={t.size} />
                 {active && (
@@ -743,7 +743,7 @@ function MiniGrid({ cards, size }: { cards: number[]; size: Size }) {
   const cols = size === "4x4" ? 4 : 5;
   return (
     <div
-      className="grid gap-[2px] bg-black/20 overflow-hidden"
+      className="grid gap-0 bg-black/20 overflow-hidden"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
     >
       {cards.map((n, i) => {
@@ -759,7 +759,7 @@ function MiniGrid({ cards, size }: { cards: number[]; size: Size }) {
                   e.currentTarget.src = card.fallbackImage;
                 }
               }}
-              className="h-full w-full object-fill rounded-none"
+              className="block h-full w-full object-fill rounded-none"
             />
           </div>
         );

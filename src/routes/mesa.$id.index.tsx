@@ -910,13 +910,13 @@ function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
   const cols = size === "4x4" ? 4 : 5;
   return (
     <div
-      className="grid gap-1"
+      className="grid gap-0 overflow-hidden"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
     >
       {cards.map((c, i) => {
         const card = getThemedCard(c);
         return (
-          <div key={i} className="relative aspect-[3/4] overflow-hidden rounded-none ring-1 ring-white/10">
+          <div key={i} className="relative aspect-[3/4] overflow-hidden rounded-none">
             {card ? (
               <img
                 src={card.image}
@@ -927,7 +927,7 @@ function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
                     e.currentTarget.src = card.fallbackImage;
                   }
                 }}
-                className="h-full w-full object-fill rounded-none"
+                className="block h-full w-full object-fill rounded-none"
               />
             ) : (
               <div className="grid h-full w-full place-items-center bg-white/10 text-[8px] text-white/50">

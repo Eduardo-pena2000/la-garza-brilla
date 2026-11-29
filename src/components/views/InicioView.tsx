@@ -43,16 +43,16 @@ function MiniTablaThumb() {
   }, []);
 
   return (
-    <div className="size-14 bg-[#fef3c7] p-0.5 border-2 border-amber-400 shadow-md grid grid-cols-2 gap-0.5 rounded-none overflow-hidden shrink-0">
+    <div className="size-14 bg-[#fef3c7] p-0 border-2 border-amber-400 shadow-md grid grid-cols-2 gap-0 rounded-none overflow-hidden shrink-0">
       {cards.map((n, i) => {
         const c = getThemedCard(n);
         return (
-          <div key={`${n}-${i}`} className="relative aspect-[3/4] bg-white overflow-hidden rounded-none border border-black/10">
+          <div key={`${n}-${i}`} className="relative aspect-[3/4] bg-white overflow-hidden rounded-none">
             {c?.image ? (
               <img
                 src={c.image}
                 alt={c.name}
-                className="w-full h-full object-fill pointer-events-none select-none rounded-none"
+                className="block w-full h-full object-fill pointer-events-none select-none rounded-none"
                 loading="lazy"
               />
             ) : (

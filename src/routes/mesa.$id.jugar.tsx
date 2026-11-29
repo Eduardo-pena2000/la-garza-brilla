@@ -1943,13 +1943,13 @@ function JugarPage() {
                                   </div>
                                 </div>
                                 <div
-                                  className="grid gap-1 w-full"
+                                  className="grid gap-0 w-full overflow-hidden"
                                   style={{ gridTemplateColumns: `repeat(${t.size === "4x4" ? 4 : 5}, minmax(0, 1fr))` }}
                                 >
                                   {t.cards.map((c, i) => {
                                     const card = getThemedCard(c, deckSkin.id);
                                     return (
-                                      <div key={i} className="relative aspect-[3/4] ring-1 ring-white/10 rounded-none overflow-hidden">
+                                      <div key={i} className="relative aspect-[3/4] rounded-none overflow-hidden">
                                         <img
                                           src={card?.image}
                                           alt={card?.name ?? `Carta ${c}`}
@@ -1959,7 +1959,7 @@ function JugarPage() {
                                               e.currentTarget.src = card.fallbackImage;
                                             }
                                           }}
-                                          className="h-full w-full object-fill rounded-none"
+                                          className="block h-full w-full object-fill rounded-none"
                                         />
                                       </div>
                                     );
@@ -2433,10 +2433,10 @@ function JugarPage() {
                    {pageTablas.map((tablaItem) => (
                      <div
                        key={tablaItem.id}
-                       className="bg-black/40 p-1 sm:p-1.5 shadow-2xl backdrop-blur-md w-full max-w-[360px] h-fit border-2 border-white/20 relative rounded-none"
+                       className="bg-black/40 p-0 shadow-2xl backdrop-blur-md w-full max-w-[360px] h-fit border-2 border-white/25 relative rounded-none overflow-hidden"
                      >
                        <div
-                         className="grid gap-[2px] bg-black/20 border border-white/10 overflow-hidden rounded-none"
+                         className="grid gap-0 bg-black/20 overflow-hidden rounded-none"
                          style={{ gridTemplateColumns: `repeat(${tablaItem.size === "4x4" ? 4 : 5}, minmax(0, 1fr))` }}
                        >
                          {tablaItem.cards.map((c, idx) => {
@@ -2451,7 +2451,7 @@ function JugarPage() {
                                onPointerMove={(e) => handlePointerMove(e, tablaItem.id, c)}
                                onPointerUp={(e) => handlePointerUp(e, tablaItem.id, c)}
                                onPointerCancel={(e) => handlePointerUp(e, tablaItem.id, c)}
-                               className="relative aspect-[3/4] bg-transparent w-full overflow-hidden active:scale-95 transition-transform touch-none select-none rounded-none"
+                               className="relative block p-0 border-0 aspect-[3/4] bg-transparent w-full overflow-hidden active:scale-95 transition-transform touch-none select-none rounded-none"
                              >
                                <img
                                  src={card?.image}
@@ -2462,7 +2462,7 @@ function JugarPage() {
                                      e.currentTarget.src = card.fallbackImage;
                                    }
                                  }}
-                                 className="w-full h-full object-fill pointer-events-none rounded-none"
+                                 className="block w-full h-full object-fill pointer-events-none rounded-none"
                                  draggable={false}
                                />
                                {isMarked && (

@@ -404,13 +404,13 @@ export function JoinTableSelectionModal({
                     </div>
 
                     {/* Mini board preview (2x2 cards sample) */}
-                    <div className="grid grid-cols-2 gap-1 w-full bg-black/40 p-1.5 rounded-none border border-white/5">
+                    <div className="grid grid-cols-2 gap-0 w-full bg-black/40 p-0 rounded-none border border-white/15 overflow-hidden">
                       {previewCards.map((cn, ci) => {
                         const card = getThemedCard(cn);
                         return (
                           <div
                             key={ci}
-                            className="aspect-[3/4] rounded-none overflow-hidden relative bg-white/5 border border-white/10"
+                            className="aspect-[3/4] rounded-none overflow-hidden relative bg-white/5"
                           >
                             {card?.image ? (
                               <img
@@ -422,7 +422,7 @@ export function JoinTableSelectionModal({
                                     e.currentTarget.src = card.fallbackImage;
                                   }
                                 }}
-                                className="w-full h-full object-fill rounded-none"
+                                className="block w-full h-full object-fill rounded-none"
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center text-[8px] font-bold text-white/40">

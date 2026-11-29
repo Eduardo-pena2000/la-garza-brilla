@@ -169,7 +169,7 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
                   key={t.id}
                   type="button"
                   onClick={() => setSelected(t.id)}
-                  className="group relative overflow-hidden rounded-none border-2 border-white/20 hover:border-amber-400/80 bg-black/40 p-1 text-left shadow-lg transition duration-200 active:scale-[0.98] animate-slide-up-soft"
+                  className="group relative overflow-hidden rounded-none border-2 border-white/20 hover:border-amber-400/80 bg-black/40 p-0 text-left shadow-lg transition duration-200 active:scale-[0.98] animate-slide-up-soft"
                   style={{ animationDelay: `${0.05 * idx}s` }}
                 >
                   <TablaPreview cards={t.cards} size={t.size} />
@@ -306,7 +306,7 @@ function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
   const cols = size === "4x4" ? 4 : 5;
   return (
     <div
-      className="grid gap-[2px] bg-black/20 overflow-hidden"
+      className="grid gap-0 bg-black/20 overflow-hidden"
       style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
     >
       {cards.map((n, i) => (
@@ -329,7 +329,7 @@ function CardTile({ n }: { n: number }) {
             e.currentTarget.src = card.fallbackImage;
           }
         }}
-        className="h-full w-full object-fill rounded-none"
+        className="block h-full w-full object-fill rounded-none"
       />
     </div>
   );
@@ -485,12 +485,12 @@ function CustomTablaModal({ onClose, onSave, initialCards = [] }: { onClose: () 
       {/* THE BOARD (Main View) */}
       <div className="flex-1 flex flex-col items-center justify-center p-4 overflow-y-auto">
         <p className="text-white/80 font-bold mb-6 text-center text-lg">Toca un cuadro vacío para elegir una carta</p>
-        <div className="grid grid-cols-4 gap-1.5 w-full max-w-[400px]">
+        <div className="grid grid-cols-4 gap-0 w-full max-w-[400px] border-2 border-white/25 bg-black/30 overflow-hidden">
           {selected.map((cardNum, i) => (
             <button 
               key={i} 
               onClick={() => setActiveSlot(i)}
-              className={`aspect-[3/4] rounded-none transition-all relative group flex items-center justify-center ${cardNum ? 'bg-white/5 border border-white/10' : 'bg-black/30 border-2 border-dashed border-white/20 hover:border-white/50 active:scale-95'}`}
+              className={`aspect-[3/4] rounded-none transition-all relative group flex items-center justify-center ${cardNum ? 'bg-transparent border-0 p-0' : 'bg-black/30 border border-dashed border-white/20 hover:border-white/50 active:scale-95'}`}
             >
               {cardNum ? (
                 <>
