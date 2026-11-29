@@ -55,7 +55,7 @@ interface Mesa {
   speed?: number;
   winner?: MesaWinner;
   nextRoundAt?: number;
-  isVip?: boolean; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
+  isVip?: boolean; hostVip?: boolean; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
   rounds?: any[]; currentRound?: number;
   whitelistOnly?: boolean; registeredPlayers?: { name: string }[];
   hostLeft?: boolean;
@@ -502,6 +502,7 @@ function JugarPage() {
   const drawnIdx = mesa?.drawnIdx ?? -1;
   const isGameStarted = drawnIdx >= 0;
   const isGameActive = Boolean(mesa && mesa.status === "en-juego" && drawnIdx >= 0 && !mesa.winner);
+  const isAdFreeRoom = Boolean(mesa?.isVip || mesa?.hostVip);
 
   // Determinar si entra como espectador:
   // 1. Si no ha iniciado la baraja o ya hay ganador, nadie es espectador (todos juegan)
@@ -515,7 +516,7 @@ function JugarPage() {
     }
     if (isHost) return false;
 
-    if (mesa.whitelistOnly && mesa.registeredPlayers) {
+    if (mesa.whitelistOnly && mesa.registeredPlayers && mesa.registeredPlayers.length > 0) {
       const allowed = mesa.registeredPlayers.some(
         (p) => p.name.trim().toLowerCase() === userName.trim().toLowerCase()
       );
@@ -945,11 +946,14 @@ function JugarPage() {
     // Avanzar de ronda si es torneo/sala VIP con varias rondas
     let nextRound = mesa.currentRound || 1;
     let nextMode = mesa.mode;
-    if (mesa.rounds && Array.isArray(mesa.rounds)) {
-      if (nextRound < mesa.rounds.length) {
-        nextRound += 1;
-        nextMode = mesa.rounds[nextRound - 1]?.mode || mesa.mode;
-      }
+    const roundsList = Array.isArray(mesa.rounds)
+      ? mesa.rounds
+      : mesa.rounds
+        ? Object.values(mesa.rounds)
+        : [];
+    if (roundsList.length > 0 && nextRound < roundsList.length) {
+      nextRound += 1;
+      nextMode = roundsList[nextRound - 1]?.mode || mesa.mode;
     }
 
     const newDeck = shuffle(DECK.map((c) => c.n));
@@ -976,7 +980,7 @@ function JugarPage() {
     if (!mesa) return;
     if (!isHost && !isCaller) return;
     // VIP rooms have 0 ads for EVERYONE in the room
-    if (mesa.isVip) {
+    if (isAdFreeRoom) {
       await doRestart();
     } else {
       if (showAd) {
@@ -1189,7 +1193,11 @@ function JugarPage() {
   // Mostrar anuncio entre rondas automáticamente en salas regulares (cero anuncios en VIP)
   const lastAdTimestampRef = useRef<number>(0);
   useEffect(() => {
-    if (!mesa?.winner || mesa?.isVip) return;
+    if (isAdFreeRoom) {
+      setShowAd(false);
+      return;
+    }
+    if (!mesa?.winner) return;
     const ts = mesa.winner.timestamp || 1;
     if (lastAdTimestampRef.current !== ts) {
       lastAdTimestampRef.current = ts;
@@ -1198,7 +1206,7 @@ function JugarPage() {
       }, 2500);
       return () => clearTimeout(timer);
     }
-  }, [mesa?.winner, mesa?.isVip]);
+  }, [mesa?.winner, isAdFreeRoom]);
 
   // Contador de 60s para iniciar la siguiente ronda automáticamente
   const [secondsLeft, setSecondsLeft] = useState<number>(60);
@@ -2629,7 +2637,7 @@ function JugarPage() {
         )}
 
         {/* Ad Interstitial Modal (ONLY shown for regular rooms, strictly bypassed for VIP rooms) */}
-        {!mesa?.isVip && (
+        {!isAdFreeRoom && (
           <AdInterstitialModal
             open={showAd}
             onFinished={() => {

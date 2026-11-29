@@ -245,7 +245,7 @@ function MesaPage() {
       if (mesa.status === "abierta") {
         discRef = onDisconnect(playerRef);
         discRef.remove();
-        if (isHostInLobby) {
+        if (isHostInLobby && !mesa.isVip) {
           roomDiscRef = onDisconnect(ref(database, `mesas/${id}`));
           roomDiscRef.remove();
         }

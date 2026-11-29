@@ -109,79 +109,81 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
   const selectedTabla = tablas.find((t) => t.id === selected) ?? null;
 
   return (
-    <div className="flex flex-col h-full font-sans relative overflow-x-hidden text-white pt-5 pb-36 scroll-touch-y">
-      {isTutorial && (
-        <div className="absolute inset-0 z-30 bg-black/80 backdrop-blur-sm pointer-events-none transition-all duration-500" />
-      )}
+    <div className="relative h-full w-full font-sans text-white overflow-hidden">
+      <div className="relative z-10 flex flex-col h-full w-full overflow-x-hidden pt-5 pb-44 scroll-touch-y">
+        {isTutorial && (
+          <div className="absolute inset-0 z-30 bg-black/80 backdrop-blur-sm pointer-events-none transition-all duration-500" />
+        )}
 
-      {/* Header */}
-      <header className="relative z-10 flex items-center justify-between gap-3 px-4">
-        {!isTutorial && onBack ? (
+        {/* Header */}
+        <header className="relative z-10 flex items-center justify-between gap-3 px-4">
+          {!isTutorial && onBack ? (
+            <button
+              type="button"
+              aria-label="Volver"
+              onClick={onBack}
+              className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95"
+            >
+              <ArrowLeft className="h-5 w-5" />
+            </button>
+          ) : (
+            <div className="w-11 h-11" />
+          )}
+          <div className="flex flex-col items-center leading-tight">
+            <span className="text-[11px] uppercase tracking-[0.22em] text-white/60">Colección</span>
+            <h1 className="text-lg font-extrabold">
+              Mis tablas <span className="text-[color:var(--brand-cyan)]">({filtered.length})</span>
+            </h1>
+          </div>
           <button
             type="button"
-            aria-label="Volver"
-            onClick={onBack}
-            className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/15 backdrop-blur transition hover:bg-white/20 active:scale-95"
+            aria-label="Agregar tabla"
+            onClick={() => setCreationMode("choose")}
+            className="grid h-11 w-11 place-items-center rounded-2xl text-white shadow-[var(--shadow-card)] ring-1 ring-white/25 transition hover:-translate-y-0.5 active:scale-95"
+            style={{ background: "var(--gradient-card-pink)" }}
           >
-            <ArrowLeft className="h-5 w-5" />
+            <Plus className="h-5 w-5" />
           </button>
-        ) : (
-          <div className="w-11 h-11" />
-        )}
-        <div className="flex flex-col items-center leading-tight">
-          <span className="text-[11px] uppercase tracking-[0.22em] text-white/60">Colección</span>
-          <h1 className="text-lg font-extrabold">
-            Mis tablas <span className="text-[color:var(--brand-cyan)]">({filtered.length})</span>
-          </h1>
-        </div>
-        <button
-          type="button"
-          aria-label="Agregar tabla"
-          onClick={() => setCreationMode("choose")}
-          className="grid h-11 w-11 place-items-center rounded-2xl text-white shadow-[var(--shadow-card)] ring-1 ring-white/25 transition hover:-translate-y-0.5 active:scale-95"
-          style={{ background: "var(--gradient-card-pink)" }}
-        >
-          <Plus className="h-5 w-5" />
-        </button>
-      </header>
+        </header>
 
-      <main className="relative z-40 mx-auto w-full max-w-md px-4 pb-8 pt-5">
-        {/* Hint */}
-        <div className={`mt-4 flex items-center gap-2 rounded-2xl bg-white/10 px-4 py-3 text-xs text-white/85 ring-1 ring-white/15 backdrop-blur animate-slide-up-soft ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
-          <Sparkles className="h-4 w-4 text-[color:var(--brand-cyan)]" />
-          Toca una tabla para editarla o eliminarla.
-        </div>
-
-        {/* Grid */}
-        {filtered.length === 0 ? (
-          <EmptyState onAdd={() => setCreationMode("choose")} isTutorial={isTutorial && creationMode === "none"} />
-        ) : (
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            {filtered.map((t, idx) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelected(t.id)}
-                className="group relative overflow-hidden rounded-none border-2 border-white/20 hover:border-amber-400/80 bg-black/40 p-1 text-left shadow-lg transition duration-200 active:scale-[0.98] animate-slide-up-soft"
-                style={{ animationDelay: `${0.05 * idx}s` }}
-              >
-                <TablaPreview cards={t.cards} size={t.size} />
-                <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-white/20 text-[9px] font-black text-amber-300">
-                  #{filtered.length - idx}
-                </div>
-              </button>
-            ))}
+        <main className={`relative ${isTutorial ? "z-40" : "z-10"} mx-auto w-full max-w-md px-4 pb-8 pt-5`}>
+          {/* Hint */}
+          <div className={`mt-4 flex items-center gap-2 rounded-2xl bg-white/10 px-4 py-3 text-xs text-white/85 ring-1 ring-white/15 backdrop-blur animate-slide-up-soft ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
+            <Sparkles className="h-4 w-4 text-[color:var(--brand-cyan)]" />
+            Toca una tabla para editarla o eliminarla.
           </div>
-        )}
-      </main>
+
+          {/* Grid */}
+          {filtered.length === 0 ? (
+            <EmptyState onAdd={() => setCreationMode("choose")} isTutorial={isTutorial && creationMode === "none"} />
+          ) : (
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              {filtered.map((t, idx) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setSelected(t.id)}
+                  className="group relative overflow-hidden rounded-none border-2 border-white/20 hover:border-amber-400/80 bg-black/40 p-1 text-left shadow-lg transition duration-200 active:scale-[0.98] animate-slide-up-soft"
+                  style={{ animationDelay: `${0.05 * idx}s` }}
+                >
+                  <TablaPreview cards={t.cards} size={t.size} />
+                  <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-white/20 text-[9px] font-black text-amber-300">
+                    #{filtered.length - idx}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </main>
+      </div>
 
       {/* Floating add button */}
       {!isTutorial && (
-        <div className="sticky bottom-24 left-0 right-0 z-20 flex justify-center pointer-events-none pb-4 shrink-0">
+        <div className="absolute bottom-24 left-0 right-0 z-40 flex justify-center pointer-events-none">
           <button
             type="button"
             onClick={() => setCreationMode("choose")}
-            className="flex h-14 items-center gap-2 rounded-full px-6 text-sm font-bold text-white shadow-[0_20px_35px_-12px_rgba(0,0,0,0.55)] ring-1 ring-white/25 transition hover:-translate-y-1 active:scale-[0.98] pointer-events-auto"
+            className="flex h-14 items-center gap-2 rounded-full px-6 text-sm font-bold text-white shadow-[0_20px_35px_-12px_rgba(0,0,0,0.55)] ring-1 ring-white/25 transition hover:-translate-y-1 active:scale-[0.98] pointer-events-auto cursor-pointer"
             style={{ background: "var(--gradient-brand)" }}
           >
             <Plus className="h-5 w-5" /> Nueva tabla
@@ -311,7 +313,7 @@ function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
 function CardTile({ n }: { n: number }) {
   const card = getThemedCard(n);
   return (
-    <div className="relative aspect-[3/4] bg-black/20 rounded-none overflow-hidden">
+    <div className="relative w-full h-full aspect-[3/4] bg-black/20 rounded-none overflow-hidden">
       <img
         src={card?.image}
         alt={card?.name ?? `Carta ${n}`}
@@ -377,8 +379,9 @@ function TablaSheet({
   onDelete: () => void;
   onEdit: () => void;
 }) {
-  return (
-    <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-sm">
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 backdrop-blur-sm">
       <button
         type="button"
         aria-label="Cerrar"
@@ -418,7 +421,8 @@ function TablaSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -459,7 +463,7 @@ function CustomTablaModal({ onClose, onSave, initialCards = [] }: { onClose: () 
 
   return createPortal(
     <div className="fixed inset-0 z-[9999] flex flex-col bg-[color:var(--brand-navy-deep)] animate-slide-up-soft">
-      <header className="flex items-center justify-between px-4 py-4 bg-black/20 border-b border-white/10 shrink-0">
+      <header className="flex items-center justify-between px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] bg-black/20 border-b border-white/10 shrink-0">
         <button onClick={onClose} className="p-2 text-white/70 hover:text-white"><ArrowLeft className="w-6 h-6" /></button>
         <h2 className="text-white font-bold text-lg">Personalizada</h2>
         <button 
@@ -473,7 +477,7 @@ function CustomTablaModal({ onClose, onSave, initialCards = [] }: { onClose: () 
       </header>
 
       {/* THE BOARD (Main View) */}
-      <div className="flex-1 flex flex-col items-center justify-center p-4">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 overflow-y-auto">
         <p className="text-white/80 font-bold mb-6 text-center text-lg">Toca un cuadro vacío para elegir una carta</p>
         <div className="grid grid-cols-4 gap-1.5 w-full max-w-[400px]">
           {selected.map((cardNum, i) => (
@@ -503,7 +507,7 @@ function CustomTablaModal({ onClose, onSave, initialCards = [] }: { onClose: () 
       {/* FULL SCREEN DECK PICKER MODAL */}
       {activeSlot !== null && (
         <div className="fixed inset-0 z-[10000] bg-[color:var(--brand-navy-deep)] flex flex-col animate-slide-up-soft">
-          <header className="flex items-center justify-between px-4 py-4 bg-black/30 border-b border-white/10 shrink-0">
+          <header className="flex items-center justify-between px-4 py-4 pt-[max(1rem,env(safe-area-inset-top))] bg-black/30 border-b border-white/10 shrink-0">
             <button onClick={() => setActiveSlot(null)} className="p-2 text-white/70 hover:text-white"><X className="w-6 h-6" /></button>
             <h3 className="text-white font-bold">Elige una carta</h3>
             <div className="w-10"></div>

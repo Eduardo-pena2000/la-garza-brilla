@@ -1,5 +1,5 @@
-import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useState, useEffect, useMemo } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState, useEffect } from "react";
 import {
   Crown,
   Calendar,
@@ -13,22 +13,25 @@ import {
   ArrowLeft,
   Share2,
   Check,
-  Shield,
   CircleDot,
   LayoutGrid,
   Zap,
   X,
   UserPlus,
-  ExternalLink,
   ChevronRight,
+  ChevronLeft,
   Sliders,
-  DollarSign,
   Info,
-  ShieldCheck
+  ShieldCheck,
+  Copy,
+  Pencil,
+  CheckCircle2,
+  Flame,
+  AlertCircle,
 } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
-import { ref, push, set, onValue, remove, update } from "firebase/database";
+import { ref, push, set, onValue, remove } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
@@ -45,6 +48,7 @@ export const Route = createFileRoute("/crear-sala-vip")({
 
 type Size = "4x4" | "5x5";
 type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
+type WizardStep = 0 | 1 | 2 | 3;
 
 interface VipRound {
   id: string;
@@ -62,7 +66,7 @@ interface RegisteredPlayer {
 }
 
 const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "normal", label: "Normal", hint: "Tradicional: línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
+  { id: "normal", label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
   { id: "pozo", label: "Pozo", hint: "Centro de la tabla", icon: CircleDot },
   { id: "esquinas", label: "4 Esquinas", hint: "Las 4 esquinas", icon: LayoutGrid },
   { id: "sieteLoco", label: "7 Loco", hint: "7 cartas marcadas", icon: Zap },
@@ -71,11 +75,110 @@ const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<
 
 const QUICK_PRIZES = ["$500 MXN", "$1,000 MXN", "$2,500 MXN", "1,000 Monedas", "5,000 Monedas", "Trofeo Especial"];
 
+const QUICK_ROOM_NAMES = [
+  "Torneo Estelar VIP",
+  "Noche de Lotería",
+  "Copa La Garza",
+  "Reunión Familiar",
+];
+
+const QUICK_TIMES = ["18:00", "19:00", "20:00", "21:00", "22:00"];
+
+interface TournamentPreset {
+  id: string;
+  label: string;
+  badge: string;
+  rounds: Omit<VipRound, "id">[];
+}
+
+const TOURNAMENT_PRESETS: TournamentPreset[] = [
+  {
+    id: "relampago",
+    label: "Relámpago",
+    badge: "3 rondas",
+    rounds: [
+      { roundNum: 1, title: "Ronda 1: Apertura", mode: "normal", prize: "$500 MXN" },
+      { roundNum: 2, title: "Ronda 2: Desafío Pozo", mode: "pozo", prize: "$1,000 MXN" },
+      { roundNum: 3, title: "Gran Final VIP", mode: "esquinas", prize: "$2,000 MXN" },
+    ],
+  },
+  {
+    id: "clasico",
+    label: "Torneo Clásico",
+    badge: "5 rondas",
+    rounds: [
+      { roundNum: 1, title: "Ronda 1: Calentamiento", mode: "normal", prize: "$300 MXN" },
+      { roundNum: 2, title: "Ronda 2: Cuatro Esquinas", mode: "esquinas", prize: "$500 MXN" },
+      { roundNum: 3, title: "Ronda 3: Modo X", mode: "modoX", prize: "$800 MXN" },
+      { roundNum: 4, title: "Ronda 4: Pozo Central", mode: "pozo", prize: "$1,000 MXN" },
+      { roundNum: 5, title: "Gran Final VIP", mode: "normal", prize: "$2,500 MXN" },
+    ],
+  },
+  {
+    id: "rapida",
+    label: "Partida Única",
+    badge: "1 ronda",
+    rounds: [
+      { roundNum: 1, title: "Ronda Estelar", mode: "normal", prize: "$1,000 MXN" },
+    ],
+  },
+];
+
+const WIZARD_STEPS: { id: WizardStep; label: string }[] = [
+  { id: 0, label: "Sala" },
+  { id: 1, label: "Rondas" },
+  { id: 2, label: "Invitados" },
+  { id: 3, label: "Revisar" },
+];
+
+function VipToggle({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none ${
+        checked
+          ? "bg-amber-400 border-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.45)]"
+          : "bg-white/10 border-white/15"
+      }`}
+    >
+      <span
+        className={`inline-block h-5 w-5 transform rounded-full transition-transform duration-200 ${
+          checked
+            ? "translate-x-6 bg-slate-950"
+            : "translate-x-1 bg-white/70"
+        }`}
+      />
+    </button>
+  );
+}
+
+function getModeMeta(modeId: Mode) {
+  return MODES.find((m) => m.id === modeId) ?? MODES[0];
+}
+
 function CrearSalaVipPage() {
   const navigate = useNavigate();
   const [isVip, setIsVip] = useState(false);
   const [showVipModal, setShowVipModal] = useState(false);
   const [activeTab, setActiveTab] = useState<"crear" | "mis-salas">("crear");
+
+  // Wizard UI state
+  const [wizardStep, setWizardStep] = useState<WizardStep>(0);
+  const [activeRoundIdx, setActiveRoundIdx] = useState(0);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [prizeAppliedFeedback, setPrizeAppliedFeedback] = useState(false);
 
   // Host info
   const [hostName, setHostName] = useState("Anfitrión VIP");
@@ -90,10 +193,10 @@ function CrearSalaVipPage() {
   });
   const [scheduledTime, setScheduledTime] = useState("20:00");
   const [maxPlayers, setMaxPlayers] = useState(16);
-  const [whitelistOnly, setWhitelistOnly] = useState(true);
+  const [whitelistOnly, setWhitelistOnly] = useState(false);
   const [hasPassword, setHasPassword] = useState(false);
   const [password, setPassword] = useState("");
-  const [size, setSize] = useState<Size>("4x4");
+  const size: Size = "4x4";
   const [perPlayer, setPerPlayer] = useState(2);
 
   // Registered players list
@@ -110,6 +213,10 @@ function CrearSalaVipPage() {
   // Loading & Submission
   const [submitting, setSubmitting] = useState(false);
   const [successModal, setSuccessModal] = useState<{ id: string; name: string } | null>(null);
+
+  // Derived active round for Round Studio
+  const safeRoundIdx = Math.min(activeRoundIdx, Math.max(0, rounds.length - 1));
+  const activeRound = rounds[safeRoundIdx] ?? rounds[0];
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -128,18 +235,20 @@ function CrearSalaVipPage() {
   // Check VIP status (Firebase RTDB como fuente de verdad, localStorage como cache offline)
   useEffect(() => {
     const checkStatus = () => {
+      const currentUser = getCurrentUser();
+      let nameStored: string | null = null;
       try {
         const vipStored = localStorage.getItem("garza:vip");
-        const nameStored = localStorage.getItem("garza:name");
+        nameStored = localStorage.getItem("garza:name");
         setIsVip(vipStored === "true");
-        if (nameStored) setHostName(nameStored);
       } catch {
         /* ignore */
       }
 
-      // Re-verificar contra Firebase RTDB / RevenueCat
-      const user = getCurrentUser();
-      const userId = user?.email ? encodeEmailKey(user.email) : undefined;
+      const resolvedName = (currentUser?.name || nameStored || "Anfitrión VIP").trim();
+      setHostName(resolvedName);
+
+      const userId = currentUser?.email ? encodeEmailKey(currentUser.email) : undefined;
       checkVipStatus(userId).then((active) => {
         setIsVip(active);
       }).catch(() => {});
@@ -168,29 +277,53 @@ function CrearSalaVipPage() {
     return () => unsubscribe();
   }, [hostName]);
 
-  // Add registered player
+  // Add registered player(s) - supports comma-separated bulk input
   const handleAddPlayer = () => {
-    const trimmed = newPlayerName.trim();
-    if (!trimmed) return;
-    if (registeredPlayers.some((p) => p.name.toLowerCase() === trimmed.toLowerCase())) {
-      alert("Este jugador ya está registrado.");
-      return;
-    }
-    if (registeredPlayers.length >= maxPlayers) {
-      alert(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
-      return;
-    }
+    setFormError(null);
+    const raw = newPlayerName.trim();
+    if (!raw) return;
 
-    setRegisteredPlayers((prev) => [
-      ...prev,
-      {
+    const candidates = raw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    if (candidates.length === 0) return;
+
+    const existingNames = new Set(registeredPlayers.map((p) => p.name.toLowerCase()));
+    const toAdd: RegisteredPlayer[] = [];
+    let skippedDuplicate = false;
+    let reachedLimit = false;
+
+    for (const candidate of candidates) {
+      if (registeredPlayers.length + toAdd.length >= maxPlayers) {
+        reachedLimit = true;
+        break;
+      }
+      const lower = candidate.toLowerCase();
+      if (existingNames.has(lower)) {
+        skippedDuplicate = true;
+        continue;
+      }
+      existingNames.add(lower);
+      toAdd.push({
         id: Math.random().toString(36).substring(2, 9),
-        name: trimmed,
+        name: candidate,
         status: "registrado",
         addedAt: Date.now(),
-      },
-    ]);
-    setNewPlayerName("");
+      });
+    }
+
+    if (toAdd.length > 0) {
+      setRegisteredPlayers((prev) => [...prev, ...toAdd]);
+      setNewPlayerName("");
+    }
+
+    if (reachedLimit) {
+      setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
+    } else if (skippedDuplicate && toAdd.length === 0) {
+      setFormError("Este jugador ya está registrado en la lista.");
+    }
   };
 
   const handleRemovePlayer = (id: string) => {
@@ -199,44 +332,110 @@ function CrearSalaVipPage() {
 
   // Rounds management
   const handleAddRound = () => {
+    setFormError(null);
     const nextNum = rounds.length + 1;
-    setRounds((prev) => [
-      ...prev,
-      {
-        id: Math.random().toString(36).substring(2, 9),
-        roundNum: nextNum,
-        title: `Ronda ${nextNum}`,
-        mode: "normal",
-        prize: "$500 MXN",
-      },
-    ]);
+    const newRound: VipRound = {
+      id: Math.random().toString(36).substring(2, 9),
+      roundNum: nextNum,
+      title: `Ronda ${nextNum}`,
+      mode: "normal",
+      prize: "$500 MXN",
+    };
+    setRounds((prev) => [...prev, newRound]);
+    setActiveRoundIdx(rounds.length);
+  };
+
+  const handleDuplicateRound = (idx: number) => {
+    setFormError(null);
+    const source = rounds[idx];
+    if (!source) return;
+    const copy: VipRound = {
+      ...source,
+      id: Math.random().toString(36).substring(2, 9),
+      title: source.title.startsWith("Ronda") ? `Ronda ${idx + 2}` : `${source.title} (copia)`,
+    };
+    setRounds((prev) => {
+      const next = [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
+      return next.map((r, i) => ({
+        ...r,
+        roundNum: i + 1,
+        title: r.title.startsWith("Ronda ") && !r.title.includes(":") ? `Ronda ${i + 1}` : r.title,
+      }));
+    });
+    setActiveRoundIdx(idx + 1);
   };
 
   const handleRemoveRound = (id: string) => {
     if (rounds.length <= 1) {
-      alert("Debe haber al menos 1 ronda en la sala.");
+      setFormError("Debe haber al menos 1 ronda configurada en la sala.");
       return;
     }
-    setRounds((prev) =>
-      prev
-        .filter((r) => r.id !== id)
-        .map((r, idx) => ({ ...r, roundNum: idx + 1, title: r.title.startsWith("Ronda") ? `Ronda ${idx + 1}` : r.title }))
-    );
+    setFormError(null);
+    const next = rounds
+      .filter((r) => r.id !== id)
+      .map((r, idx) => ({
+        ...r,
+        roundNum: idx + 1,
+        title: r.title.startsWith("Ronda ") && !r.title.includes(":") ? `Ronda ${idx + 1}` : r.title,
+      }));
+    setRounds(next);
+    setActiveRoundIdx((prevIdx) => Math.min(prevIdx, next.length - 1));
   };
 
   const handleUpdateRound = (id: string, field: keyof VipRound, value: any) => {
     setRounds((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   };
 
+  const handleApplyPreset = (preset: TournamentPreset) => {
+    setFormError(null);
+    const cloned = preset.rounds.map((r) => ({
+      ...r,
+      id: Math.random().toString(36).substring(2, 9),
+    }));
+    setRounds(cloned);
+    setActiveRoundIdx(0);
+  };
+
+  const handleApplyPrizeToAll = (prize: string) => {
+    setRounds((prev) => prev.map((r) => ({ ...r, prize })));
+    setPrizeAppliedFeedback(true);
+    setTimeout(() => setPrizeAppliedFeedback(false), 1800);
+  };
+
+  // Wizard navigation
+  const goToStep = (targetStep: WizardStep) => {
+    setFormError(null);
+    if (wizardStep === 0 && targetStep > 0 && !roomName.trim()) {
+      setFormError("Escribe un nombre para tu Sala VIP antes de continuar.");
+      return;
+    }
+    setWizardStep(targetStep);
+  };
+
+  const handleNextStep = () => {
+    if (wizardStep < 3) {
+      goToStep((wizardStep + 1) as WizardStep);
+    }
+  };
+
+  const handlePrevStep = () => {
+    setFormError(null);
+    if (wizardStep > 0) {
+      setWizardStep((wizardStep - 1) as WizardStep);
+    }
+  };
+
   // Submit VIP Room Creation
-  const handleCreateVipRoom = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateVipRoom = async () => {
+    setFormError(null);
     if (!roomName.trim()) {
-      alert("Por favor ingresa un nombre para la Sala VIP.");
+      setFormError("Por favor ingresa un nombre para la Sala VIP.");
+      setWizardStep(0);
       return;
     }
     if (rounds.length === 0) {
-      alert("Debes configurar al menos una ronda.");
+      setFormError("Debes configurar al menos una ronda.");
+      setWizardStep(1);
       return;
     }
 
@@ -291,7 +490,7 @@ function CrearSalaVipPage() {
       setSuccessModal({ id: mesaId, name: roomName.trim() });
     } catch (err) {
       console.error(err);
-      alert("Error al crear la sala VIP. Inténtalo de nuevo.");
+      setFormError("Error al crear la sala VIP. Inténtalo de nuevo.");
     } finally {
       setSubmitting(false);
     }
@@ -307,13 +506,17 @@ function CrearSalaVipPage() {
     }
   };
 
+  const ActiveModeMeta = activeRound ? getModeMeta(activeRound.mode) : MODES[0];
+  const ActiveModeIcon = ActiveModeMeta.icon;
+
   return (
     <BrandBackground>
-      <div className="flex min-h-[100dvh] flex-col font-sans relative z-10 text-white pb-28">
+      <div className="flex min-h-[100dvh] flex-col font-sans relative z-10 text-white pb-32">
         {/* Top Navbar */}
         <header className="sticky top-0 z-30 flex items-center justify-between bg-[#0a0718]/90 px-4 pt-12 pb-4 backdrop-blur-md border-b border-amber-400/20">
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={() => navigate({ to: "/menu" })}
               className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white/10 text-white/80 ring-1 ring-white/20 transition hover:bg-white/20 hover:text-white active:scale-95"
             >
@@ -335,6 +538,7 @@ function CrearSalaVipPage() {
             </div>
           ) : (
             <button
+              type="button"
               onClick={() => setShowVipModal(true)}
               className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-[0_0_15px_rgba(251,191,36,0.5)] active:scale-95 transition"
             >
@@ -364,6 +568,7 @@ function CrearSalaVipPage() {
             </p>
 
             <button
+              type="button"
               onClick={() => setShowVipModal(true)}
               className="mt-8 w-full max-w-xs py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-base shadow-[0_0_30px_rgba(245,158,11,0.6)] active:scale-95 transition flex items-center justify-center gap-2"
             >
@@ -373,12 +578,13 @@ function CrearSalaVipPage() {
           </div>
         ) : (
           /* VIP Admin Dashboard */
-          <main className="flex-1 px-4 pt-4 max-w-2xl mx-auto w-full">
+          <main className="flex-1 px-4 pt-4 pb-8 max-w-2xl mx-auto w-full">
             {/* Tabs Selector */}
-            <div className="flex rounded-2xl bg-white/[0.06] p-1.5 border border-white/10 mb-6">
+            <div className="flex rounded-2xl bg-white/[0.06] p-1.5 border border-white/10 mb-4">
               <button
+                type="button"
                 onClick={() => setActiveTab("crear")}
-                className={`flex-1 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 ${
+                className={`flex-1 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
                   activeTab === "crear"
                     ? "bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg"
                     : "text-white/70 hover:text-white"
@@ -388,424 +594,774 @@ function CrearSalaVipPage() {
                 Nueva Sala VIP
               </button>
               <button
+                type="button"
                 onClick={() => setActiveTab("mis-salas")}
-                className={`flex-1 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 ${
+                className={`flex-1 py-2.5 rounded-xl font-black text-xs transition flex items-center justify-center gap-2 cursor-pointer ${
                   activeTab === "mis-salas"
                     ? "bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg"
                     : "text-white/70 hover:text-white"
                 }`}
               >
                 <Trophy className="w-4 h-4" />
-                Mis Salas Programadas ({myVipRooms.length})
+                Mis Salas ({myVipRooms.length})
               </button>
             </div>
 
-            {/* TAB 1: CREAR SALA VIP */}
+            {/* TAB 1: WIZARD DE 4 PASOS */}
             {activeTab === "crear" && (
-              <form onSubmit={handleCreateVipRoom} className="space-y-6">
-                {/* VIP Ad-Free Guarantee Banner */}
-                <div className="rounded-2xl bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-transparent border border-emerald-400/40 p-3.5 flex items-center gap-3 shadow-md">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-400/20 text-emerald-300 flex items-center justify-center shrink-0">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 block">
-                      Garantía Sala VIP • 0 Anuncios
-                    </span>
-                    <span className="text-xs font-bold text-white">
-                      Partidas 100% libres de publicidad para ti y para todos los invitados de tu sala.
-                    </span>
-                  </div>
+              <div className="space-y-4">
+                {/* Clickable 4-Step Progress Strip */}
+                <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-white/[0.04] p-1.5 border border-white/10">
+                  {WIZARD_STEPS.map((s) => {
+                    const isCurrent = wizardStep === s.id;
+                    const isCompleted = wizardStep > s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => goToStep(s.id)}
+                        className={`flex items-center justify-center gap-1.5 py-2 px-1.5 rounded-xl text-[11px] font-black transition cursor-pointer ${
+                          isCurrent
+                            ? "bg-amber-400 text-slate-950 shadow-md"
+                            : isCompleted
+                              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-400/30"
+                              : "text-white/55 hover:text-white hover:bg-white/5"
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
+                            isCurrent
+                              ? "bg-slate-950 text-amber-400"
+                              : isCompleted
+                                ? "bg-emerald-400 text-slate-950"
+                                : "bg-white/10 text-white/70"
+                          }`}
+                        >
+                          {isCompleted ? <Check className="w-2.5 h-2.5 stroke-[3]" /> : s.id + 1}
+                        </span>
+                        <span className="truncate">{s.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Section 1: Info General */}
-                <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-32 h-32 bg-amber-400/5 rounded-full blur-2xl pointer-events-none" />
+                {/* Inline Error Banner */}
+                {formError && (
+                  <div className="rounded-2xl bg-red-500/15 border border-red-400/40 px-4 py-3 text-xs font-bold text-red-200 flex items-center justify-between gap-2 animate-fade-in">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{formError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFormError(null)}
+                      className="text-red-300 hover:text-white p-0.5"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
 
-                  <h3 className="text-sm font-black uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
-                    <Sparkles className="w-4 h-4" /> 1. Nombre y Configuración General
-                  </h3>
+                {/* STEP 0: SALA Y HORARIO */}
+                {wizardStep === 0 && (
+                  <div className="space-y-4 animate-fade-in">
+                    {/* Compact VIP Ad-Free Badge */}
+                    <div className="rounded-2xl bg-emerald-500/15 border border-emerald-400/35 px-3.5 py-2.5 flex items-center gap-2.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <span className="text-[11px] font-bold text-emerald-100">
+                        <strong className="text-emerald-300 uppercase">0 Anuncios garantizados</strong> para ti y tus invitados.
+                      </span>
+                    </div>
 
-                  <div className="space-y-4">
-                    <div>
-                      <label className="block text-xs font-bold text-white/70 mb-1.5">
-                        Nombre de la Sala / Torneo VIP
-                      </label>
+                    {/* Room Name Card */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
+                      <div className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-amber-300">
+                        <Sparkles className="w-4 h-4" /> Nombre de la Sala VIP
+                      </div>
+
                       <input
                         type="text"
                         value={roomName}
-                        onChange={(e) => setRoomName(e.target.value)}
+                        onChange={(e) => {
+                          setRoomName(e.target.value);
+                          if (formError) setFormError(null);
+                        }}
                         placeholder="Ej. Torneo Estelar La Garza 2026"
-                        required
-                        className="w-full rounded-2xl bg-white/10 px-4 py-3 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"
+                        className="w-full rounded-2xl bg-white/10 px-4 py-3 text-sm font-bold text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"
                       />
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold text-white/70 mb-1.5">Tamaño de Tabla</label>
-                        <div className="flex gap-2">
-                          {(["4x4", "5x5"] as Size[]).map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setSize(s)}
-                              className={`flex-1 py-2.5 rounded-xl font-black text-xs border transition ${
-                                size === s
-                                  ? "bg-amber-400 text-slate-950 border-amber-300"
-                                  : "bg-white/5 border-white/10 text-white/70"
-                              }`}
-                            >
-                              {s}
-                            </button>
-                          ))}
-                        </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_ROOM_NAMES.map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => {
+                              setRoomName(suggestion);
+                              if (formError) setFormError(null);
+                            }}
+                            className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                              roomName === suggestion
+                                ? "bg-amber-400/20 border-amber-400 text-amber-200"
+                                : "bg-white/5 border-white/10 text-white/65 hover:text-white hover:border-white/25"
+                            }`}
+                          >
+                            {suggestion}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+
+                    {/* Schedule Selector */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3.5">
+                      <div className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-amber-300">
+                        <Calendar className="w-4 h-4" /> ¿Cuándo comienza?
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-bold text-white/70 mb-1.5">Tablas por Jugador</label>
-                        <div className="flex gap-1.5">
-                          {[1, 2, 4, 8].map((n) => (
-                            <button
-                              key={n}
-                              type="button"
-                              onClick={() => setPerPlayer(n)}
-                              className={`flex-1 py-2.5 rounded-xl font-black text-xs border transition ${
-                                perPlayer === n
-                                  ? "bg-amber-400 text-slate-950 border-amber-300"
-                                  : "bg-white/5 border-white/10 text-white/70"
-                              }`}
-                            >
-                              {n}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </section>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setIsScheduled(false)}
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            !isScheduled
+                              ? "bg-amber-400/15 border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+                              : "bg-white/[0.03] border-white/10 hover:border-white/25"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <Flame className={`w-4 h-4 ${!isScheduled ? "text-amber-400" : "text-white/50"}`} />
+                            {!isScheduled && <CheckCircle2 className="w-4 h-4 text-amber-400" />}
+                          </div>
+                          <div className="text-xs font-black text-white">Abrir ahora</div>
+                          <div className="text-[10px] text-white/60 mt-0.5">Lista al instante</div>
+                        </button>
 
-                {/* Section 2: Programación (Día y Hora) */}
-                <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl relative">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
-                      <Calendar className="w-4 h-4" /> 2. Programación (Día y Hora)
-                    </h3>
-                    <label className="flex items-center gap-2 text-xs font-bold text-white/80 cursor-pointer">
-                      <span>Programada</span>
-                      <input
-                        type="checkbox"
-                        checked={isScheduled}
-                        onChange={(e) => setIsScheduled(e.target.checked)}
-                        className="rounded accent-amber-400 h-4 w-4"
-                      />
-                    </label>
-                  </div>
-
-                  {isScheduled ? (
-                    <div className="space-y-3">
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-bold text-white/70 mb-1.5 flex items-center gap-1">
-                            <Calendar className="w-3.5 h-3.5 text-amber-400" /> Fecha del Evento
-                          </label>
-                          <input
-                            type="date"
-                            value={scheduledDate}
-                            onChange={(e) => setScheduledDate(e.target.value)}
-                            min={new Date().toISOString().split("T")[0]}
-                            required={isScheduled}
-                            className="w-full rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white border border-white/15 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-xs font-bold text-white/70 mb-1.5 flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-amber-400" /> Hora de Inicio
-                          </label>
-                          <input
-                            type="time"
-                            value={scheduledTime}
-                            onChange={(e) => setScheduledTime(e.target.value)}
-                            required={isScheduled}
-                            className="w-full rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white border border-white/15 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
-                          />
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsScheduled(true)}
+                          className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            isScheduled
+                              ? "bg-amber-400/15 border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.2)]"
+                              : "bg-white/[0.03] border-white/10 hover:border-white/25"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-1">
+                            <Calendar className={`w-4 h-4 ${isScheduled ? "text-amber-400" : "text-white/50"}`} />
+                            {isScheduled && <CheckCircle2 className="w-4 h-4 text-amber-400" />}
+                          </div>
+                          <div className="text-xs font-black text-white">Programar fecha</div>
+                          <div className="text-[10px] text-white/60 mt-0.5">Con cuenta regresiva</div>
+                        </button>
                       </div>
 
-                      <div className="rounded-2xl bg-amber-400/10 border border-amber-400/20 p-3 text-xs text-amber-200 flex items-center gap-2">
-                        <Info className="w-4 h-4 shrink-0 text-amber-400" />
-                        <span>
-                          La sala estará en espera hasta el <strong>{scheduledDate}</strong> a las <strong>{scheduledTime} hrs</strong>. Los jugadores podrán pre-registrarse y ver la cuenta regresiva.
+                      {isScheduled && (
+                        <div className="space-y-3 pt-1">
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-bold text-white/65 mb-1 flex items-center gap-1">
+                                <Calendar className="w-3 h-3 text-amber-400" /> Fecha
+                              </label>
+                              <input
+                                type="date"
+                                value={scheduledDate}
+                                onChange={(e) => setScheduledDate(e.target.value)}
+                                min={new Date().toISOString().split("T")[0]}
+                                className="w-full rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold text-white border border-white/15 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-bold text-white/65 mb-1 flex items-center gap-1">
+                                <Clock className="w-3 h-3 text-amber-400" /> Hora
+                              </label>
+                              <input
+                                type="time"
+                                value={scheduledTime}
+                                onChange={(e) => setScheduledTime(e.target.value)}
+                                className="w-full rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold text-white border border-white/15 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-bold text-white/50 mr-1">Horario rápido:</span>
+                            {QUICK_TIMES.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => setScheduledTime(t)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                  scheduledTime === t
+                                    ? "bg-amber-400 text-slate-950 border-amber-300"
+                                    : "bg-white/5 border-white/10 text-white/70 hover:text-white"
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </section>
+
+                    {/* Table Config */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-bold text-white/70">Tablas por Jugador</label>
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-black text-amber-300">
+                          4x4 tradicional
                         </span>
                       </div>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-white/60">
-                      La sala se abrirá inmediatamente al crearla.
-                    </p>
-                  )}
-                </section>
-
-                {/* Section 3: Registro de Jugadores & Capacidad */}
-                <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl relative">
-                  <h3 className="text-sm font-black uppercase tracking-wider text-amber-300 mb-3 flex items-center gap-2">
-                    <Users className="w-4 h-4" /> 3. Jugadores & Registro de Invitados
-                  </h3>
-
-                  <div className="space-y-4">
-                    {/* Capacidad máxima */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs font-bold text-white/70">
-                          Número máximo de jugadores en la sala
-                        </label>
-                        <span className="text-sm font-black text-amber-300">{maxPlayers} Jugadores</span>
+                      <div className="grid grid-cols-4 gap-2">
+                        {[1, 2, 4, 8].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => setPerPlayer(n)}
+                            className={`py-2.5 rounded-xl font-black text-xs border transition cursor-pointer ${
+                              perPlayer === n
+                                ? "bg-amber-400 text-slate-950 border-amber-300"
+                                : "bg-white/5 border-white/10 text-white/70 hover:text-white"
+                            }`}
+                          >
+                            {n} {n === 1 ? "tabla" : "tablas"}
+                          </button>
+                        ))}
                       </div>
-                      <div className="flex gap-2">
+                    </section>
+                  </div>
+                )}
+
+                {/* STEP 1: ESTUDIO DE RONDAS */}
+                {wizardStep === 1 && activeRound && (
+                  <div className="space-y-4 animate-fade-in">
+                    {/* Quick Tournament Presets */}
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-black uppercase tracking-wider text-white/55 px-1">
+                        Plantillas rápidas de torneo
+                      </span>
+                      <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-hide">
+                        {TOURNAMENT_PRESETS.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleApplyPreset(preset)}
+                            className="shrink-0 flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/[0.06] hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/40 text-left transition active:scale-95 cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            <div>
+                              <div className="text-xs font-black text-white leading-tight">{preset.label}</div>
+                              <div className="text-[10px] text-amber-300/80 font-bold">{preset.badge}</div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Horizontal Round Strip Header */}
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                        <Trophy className="w-4 h-4" />
+                        Ronda {activeRound.roundNum} de {rounds.length}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={safeRoundIdx <= 0}
+                          onClick={() => setActiveRoundIdx(Math.max(0, safeRoundIdx - 1))}
+                          className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-white/80 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                          aria-label="Ronda anterior"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={safeRoundIdx >= rounds.length - 1}
+                          onClick={() => setActiveRoundIdx(Math.min(rounds.length - 1, safeRoundIdx + 1))}
+                          className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center text-white/80 hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                          aria-label="Siguiente ronda"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Horizontal Round Selector Strip */}
+                    <div className="flex gap-2 overflow-x-auto pb-1.5 scrollbar-hide">
+                      {rounds.map((r, idx) => {
+                        const isSelected = idx === safeRoundIdx;
+                        const modeInfo = getModeMeta(r.mode);
+                        const ModeIcon = modeInfo.icon;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => setActiveRoundIdx(idx)}
+                            className={`shrink-0 min-w-[116px] max-w-[140px] rounded-2xl p-2.5 border text-left transition active:scale-95 cursor-pointer ${
+                              isSelected
+                                ? "border-amber-400 bg-amber-400/15 shadow-[0_0_18px_rgba(245,158,11,0.25)]"
+                                : "border-white/10 bg-white/[0.04] hover:border-white/25"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5 mb-1">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                                  isSelected
+                                    ? "bg-amber-400 text-slate-950"
+                                    : "bg-white/10 text-white/75"
+                                }`}
+                              >
+                                R{r.roundNum}
+                              </span>
+                              <ModeIcon className={`w-3.5 h-3.5 ${isSelected ? "text-amber-300" : "text-white/50"}`} />
+                            </div>
+                            <div className="text-[11px] font-black text-white truncate">{modeInfo.label}</div>
+                            <div className="text-[10px] font-bold text-amber-300/90 truncate mt-0.5">
+                              {r.prize || "Sin premio"}
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        onClick={handleAddRound}
+                        className="shrink-0 min-w-[92px] rounded-2xl border-2 border-dashed border-amber-400/40 hover:border-amber-400 bg-amber-400/5 hover:bg-amber-400/10 p-2.5 flex flex-col items-center justify-center gap-1 text-amber-300 transition active:scale-95 cursor-pointer"
+                      >
+                        <Plus className="w-5 h-5" />
+                        <span className="text-[11px] font-black">Ronda</span>
+                      </button>
+                    </div>
+
+                    {/* Single Focused Round Editor Card */}
+                    <section className="rounded-3xl bg-white/[0.05] p-5 border border-amber-400/30 shadow-xl space-y-4">
+                      {/* Card Top Bar */}
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-7 h-7 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center text-xs font-black shrink-0">
+                            {activeRound.roundNum}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-black text-white truncate">
+                              {activeRound.title || `Ronda ${activeRound.roundNum}`}
+                            </div>
+                            <div className="text-[10px] text-amber-300/80 font-bold flex items-center gap-1">
+                              <ActiveModeIcon className="w-3 h-3" />
+                              {ActiveModeMeta.label} • {activeRound.prize || "Sin premio"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateRound(safeRoundIdx)}
+                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white/85 transition cursor-pointer"
+                            title="Duplicar esta ronda"
+                          >
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Duplicar</span>
+                          </button>
+                          {rounds.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveRound(activeRound.id)}
+                              className="p-1.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 text-red-400 transition cursor-pointer"
+                              title="Eliminar esta ronda"
+                              aria-label="Eliminar ronda"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Visual Mode Picker Grid */}
+                      <div>
+                        <label className="block text-[11px] font-black uppercase tracking-wider text-white/65 mb-2">
+                          Modo de juego
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                          {MODES.map((m) => {
+                            const Icon = m.icon;
+                            const isSelected = activeRound.mode === m.id;
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => handleUpdateRound(activeRound.id, "mode", m.id)}
+                                className={`p-2.5 rounded-2xl border text-left transition active:scale-[0.98] cursor-pointer ${
+                                  isSelected
+                                    ? "bg-amber-400 text-slate-950 border-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.35)]"
+                                    : "bg-white/[0.04] border-white/10 text-white hover:border-white/25"
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5 mb-0.5">
+                                  <Icon className={`w-4 h-4 shrink-0 ${isSelected ? "text-slate-950" : "text-amber-300"}`} />
+                                  <span className="text-xs font-black truncate">{m.label}</span>
+                                </div>
+                                <p className={`text-[10px] leading-tight line-clamp-2 ${isSelected ? "text-slate-900/80 font-bold" : "text-white/55"}`}>
+                                  {m.hint}
+                                </p>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Round Prize */}
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label className="text-[11px] font-black uppercase tracking-wider text-white/65">
+                            Premio de la ronda
+                          </label>
+                          {rounds.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleApplyPrizeToAll(activeRound.prize)}
+                              className="text-[11px] font-bold text-amber-300 hover:text-amber-200 flex items-center gap-1 cursor-pointer"
+                            >
+                              {prizeAppliedFeedback ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  <span className="text-emerald-300">¡Aplicado a todas!</span>
+                                </>
+                              ) : (
+                                <span>Aplicar a todas ({rounds.length})</span>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={activeRound.prize}
+                          onChange={(e) => handleUpdateRound(activeRound.id, "prize", e.target.value)}
+                          placeholder="Ej. $1,000 MXN o 2,000 Monedas"
+                          className="w-full rounded-2xl bg-white/10 px-3.5 py-2.5 text-sm font-bold text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400 mb-2"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
+                          {QUICK_PRIZES.map((qp) => {
+                            const active = activeRound.prize === qp;
+                            return (
+                              <button
+                                key={qp}
+                                type="button"
+                                onClick={() => handleUpdateRound(activeRound.id, "prize", qp)}
+                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+                                  active
+                                    ? "bg-amber-400 text-slate-950 border-amber-300"
+                                    : "bg-white/5 border-white/10 text-white/70 hover:text-amber-300 hover:border-amber-400/30"
+                                }`}
+                              >
+                                {qp}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Round Title */}
+                      <div>
+                        <label className="block text-[11px] font-black uppercase tracking-wider text-white/65 mb-1.5">
+                          Título de la ronda
+                        </label>
+                        <input
+                          type="text"
+                          value={activeRound.title}
+                          onChange={(e) => handleUpdateRound(activeRound.id, "title", e.target.value)}
+                          placeholder={`Ej. Ronda ${activeRound.roundNum}`}
+                          className="w-full rounded-2xl bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
+                        />
+                      </div>
+                    </section>
+                  </div>
+                )}
+
+                {/* STEP 2: INVITADOS Y ACCESO */}
+                {wizardStep === 2 && (
+                  <div className="space-y-4 animate-fade-in">
+                    {/* Capacity */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                          <Users className="w-4 h-4" /> Capacidad máxima
+                        </span>
+                        <span className="text-sm font-black text-white bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
+                          {maxPlayers} Jugadores
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1.5">
                         {[4, 8, 12, 16, 24, 32].map((num) => (
                           <button
                             key={num}
                             type="button"
                             onClick={() => setMaxPlayers(num)}
-                            className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                            className={`py-2.5 rounded-xl text-xs font-black border transition cursor-pointer ${
                               maxPlayers === num
-                                ? "bg-amber-400 text-slate-950 border-amber-300 font-black"
-                                : "bg-white/5 border-white/10 text-white/70"
+                                ? "bg-amber-400 text-slate-950 border-amber-300"
+                                : "bg-white/5 border-white/10 text-white/70 hover:text-white"
                             }`}
                           >
                             {num}
                           </button>
                         ))}
                       </div>
-                    </div>
+                    </section>
 
-                    {/* Whitelist toggle */}
-                    <div className="flex items-center justify-between rounded-2xl bg-white/[0.03] p-3 border border-white/10">
-                      <div>
-                        <div className="text-xs font-black text-white">Restringir solo a pre-registrados</div>
-                        <div className="text-[11px] text-white/60">Solo las personas anotadas en la lista podrán ingresar.</div>
+                    {/* Access & Security Toggles */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
+                      <div className="flex items-center justify-between rounded-2xl bg-white/[0.03] p-3.5 border border-white/10 gap-3">
+                        <div>
+                          <div className="text-xs font-black text-white">Solo invitados pre-registrados</div>
+                          <div className="text-[11px] text-white/60">Solo quienes estén en tu lista podrán entrar.</div>
+                        </div>
+                        <VipToggle
+                          checked={whitelistOnly}
+                          onChange={setWhitelistOnly}
+                          label="Restringir solo a pre-registrados"
+                        />
                       </div>
-                      <input
-                        type="checkbox"
-                        checked={whitelistOnly}
-                        onChange={(e) => setWhitelistOnly(e.target.checked)}
-                        className="rounded accent-amber-400 h-5 w-5"
-                      />
-                    </div>
 
-                    {/* Add Player Input */}
-                    <div>
-                      <label className="block text-xs font-bold text-white/70 mb-1.5">
-                        Registrar Jugador (Nombre o Apodo)
-                      </label>
+                      <div className="rounded-2xl bg-white/[0.03] p-3.5 border border-white/10 space-y-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <div className="text-xs font-black text-white">Contraseña de acceso</div>
+                            <div className="text-[11px] text-white/60">Protege la entrada con una clave secreta.</div>
+                          </div>
+                          <VipToggle
+                            checked={hasPassword}
+                            onChange={setHasPassword}
+                            label="Contraseña de acceso"
+                          />
+                        </div>
+
+                        {hasPassword && (
+                          <input
+                            type="text"
+                            value={password}
+                            onChange={(e) => setPassword(e.target.value)}
+                            placeholder="Ingresa la contraseña..."
+                            className="w-full rounded-xl bg-white/10 px-3.5 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
+                          />
+                        )}
+                      </div>
+                    </section>
+
+                    {/* Registered Players */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-black uppercase tracking-wider text-amber-300">
+                          Lista de invitados ({registeredPlayers.length}/{maxPlayers})
+                        </span>
+                        {registeredPlayers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setRegisteredPlayers([])}
+                            className="text-[11px] font-bold text-red-400 hover:underline cursor-pointer"
+                          >
+                            Limpiar
+                          </button>
+                        )}
+                      </div>
+
                       <div className="flex gap-2">
                         <input
                           type="text"
                           value={newPlayerName}
-                          onChange={(e) => setNewPlayerName(e.target.value)}
+                          onChange={(e) => {
+                            setNewPlayerName(e.target.value);
+                            if (formError) setFormError(null);
+                          }}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
                               e.preventDefault();
                               handleAddPlayer();
                             }
                           }}
-                          placeholder="Nombre del jugador invitado..."
+                          placeholder="Ej. Ana, Luis, Sofía..."
                           className="flex-1 rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
                         />
                         <button
                           type="button"
                           onClick={handleAddPlayer}
-                          className="px-4 py-2.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 active:scale-95 transition"
+                          className="px-4 py-2.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 active:scale-95 transition cursor-pointer shrink-0"
                         >
                           <UserPlus className="w-4 h-4" />
                           <span>Añadir</span>
                         </button>
                       </div>
-                    </div>
+                      <p className="text-[10px] text-white/50">
+                        Tip: puedes añadir varios nombres a la vez separándolos por comas.
+                      </p>
 
-                    {/* Registered Players List */}
-                    {registeredPlayers.length > 0 && (
-                      <div className="space-y-2 mt-3">
-                        <div className="flex justify-between items-center text-[11px] font-bold text-white/60">
-                          <span>Invitados Registrados ({registeredPlayers.length} de {maxPlayers})</span>
-                          <button
-                            type="button"
-                            onClick={() => setRegisteredPlayers([])}
-                            className="text-red-400 hover:underline"
-                          >
-                            Limpiar lista
-                          </button>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                      {registeredPlayers.length > 0 && (
+                        <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pt-1">
                           {registeredPlayers.map((player) => (
                             <div
                               key={player.id}
-                              className="flex items-center justify-between rounded-xl bg-white/[0.06] px-3 py-2 border border-white/10 text-xs"
+                              className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] pl-1.5 pr-2.5 py-1 border border-white/15 text-xs"
                             >
-                              <div className="flex items-center gap-2 truncate">
-                                <div className="w-6 h-6 rounded-full bg-amber-400/20 text-amber-300 font-black flex items-center justify-center text-[10px] shrink-0">
-                                  {player.name.charAt(0).toUpperCase()}
-                                </div>
-                                <span className="font-bold text-white truncate">{player.name}</span>
-                              </div>
+                              <span className="w-5 h-5 rounded-full bg-amber-400/25 text-amber-300 font-black flex items-center justify-center text-[10px]">
+                                {player.name.charAt(0).toUpperCase()}
+                              </span>
+                              <span className="font-bold text-white max-w-[130px] truncate">{player.name}</span>
                               <button
                                 type="button"
                                 onClick={() => handleRemovePlayer(player.id)}
-                                className="text-white/40 hover:text-red-400 transition ml-2"
+                                className="text-white/45 hover:text-red-400 transition cursor-pointer"
+                                aria-label={`Quitar a ${player.name}`}
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           ))}
                         </div>
+                      )}
+                    </section>
+                  </div>
+                )}
+
+                {/* STEP 3: RESUMEN VIP (TICKET PREVIEW) */}
+                {wizardStep === 3 && (
+                  <div className="space-y-4 animate-fade-in">
+                    {/* VIP Event Ticket */}
+                    <section className="rounded-3xl bg-gradient-to-br from-[#23194a] via-[#151031] to-[#1e140c] p-5 border-2 border-amber-400/50 shadow-[0_12px_35px_rgba(245,158,11,0.2)] space-y-4">
+                      {/* Header */}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase">
+                              <Crown className="w-3 h-3 fill-current" /> Boleto Sala VIP
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-black">
+                              0 Anuncios
+                            </span>
+                          </div>
+                          <h2 className="text-xl font-black text-white truncate">
+                            {roomName.trim() || "Sala VIP sin nombre"}
+                          </h2>
+                          <p className="text-xs text-amber-200/85 mt-0.5 flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                            {isScheduled
+                              ? `Programada: ${scheduledDate} · ${scheduledTime} hrs`
+                              : "Apertura inmediata al publicar"}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setWizardStep(0)}
+                          className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white/85 cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" /> Editar
+                        </button>
                       </div>
-                    )}
-                  </div>
-                </section>
 
-                {/* Section 4: Rondas y Premios */}
-                <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl relative">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
-                      <Trophy className="w-4 h-4" /> 4. Rondas y Premios
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={handleAddRound}
-                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-300 text-xs font-bold hover:bg-amber-400/20 transition active:scale-95"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Añadir Ronda
-                    </button>
-                  </div>
+                      {/* Compact 3-Stat Bar */}
+                      <div className="grid grid-cols-3 gap-2 text-center">
+                        <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-white/50">Capacidad</div>
+                          <div className="text-xs font-black text-white mt-0.5">{maxPlayers} jugadores</div>
+                        </div>
+                        <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-white/50">Tablas</div>
+                          <div className="text-xs font-black text-amber-300 mt-0.5">{perPlayer} × {size}</div>
+                        </div>
+                        <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
+                          <div className="text-[10px] font-bold uppercase text-white/50">Acceso</div>
+                          <div className="text-xs font-black text-white mt-0.5">
+                            {hasPassword ? "Con clave" : whitelistOnly ? "Lista VIP" : "Abierta"}
+                          </div>
+                        </div>
+                      </div>
 
-                  <p className="text-xs text-white/60 mb-4">
-                    Configura cada ronda con su modo de juego y el premio que ganará quien cante lotería.
-                  </p>
-
-                  <div className="space-y-3">
-                    {rounds.map((round, idx) => (
-                      <div
-                        key={round.id}
-                        className="rounded-2xl bg-white/[0.03] p-4 border border-white/10 space-y-3 relative group"
-                      >
+                      {/* Clickable Rounds Itinerary */}
+                      <div className="space-y-2 pt-1 border-t border-white/10">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                            <span className="w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center text-[10px] font-black">
-                              {round.roundNum}
-                            </span>
-                            Ronda {round.roundNum}
+                            <Trophy className="w-3.5 h-3.5" /> Itinerario ({rounds.length} {rounds.length === 1 ? "ronda" : "rondas"})
                           </span>
-                          {rounds.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveRound(round.id)}
-                              className="text-white/40 hover:text-red-400 transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setWizardStep(1)}
+                            className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                          >
+                            Editar rondas
+                          </button>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          {/* Round Title */}
-                          <div>
-                            <label className="block text-[11px] font-bold text-white/60 mb-1">Título de la Ronda</label>
-                            <input
-                              type="text"
-                              value={round.title}
-                              onChange={(e) => handleUpdateRound(round.id, "title", e.target.value)}
-                              placeholder={`Ej. Ronda ${round.roundNum}`}
-                              className="w-full rounded-xl bg-white/10 px-3 py-2 text-xs text-white border border-white/10 focus:outline-none focus:border-amber-400"
-                            />
-                          </div>
-
-                          {/* Round Mode */}
-                          <div>
-                            <label className="block text-[11px] font-bold text-white/60 mb-1">Modo de Juego</label>
-                            <select
-                              value={round.mode}
-                              onChange={(e) => handleUpdateRound(round.id, "mode", e.target.value as Mode)}
-                              className="w-full rounded-xl bg-[#140f2b] px-3 py-2 text-xs text-white border border-white/10 focus:outline-none focus:border-amber-400"
-                            >
-                              {MODES.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.label} ({m.hint})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </div>
-
-                        {/* Round Prize */}
-                        <div>
-                          <label className="block text-[11px] font-bold text-white/60 mb-1">
-                            Premio de esta Ronda
-                          </label>
-                          <input
-                            type="text"
-                            value={round.prize}
-                            onChange={(e) => handleUpdateRound(round.id, "prize", e.target.value)}
-                            placeholder="Ej. $1,000 MXN o 2,000 Monedas"
-                            className="w-full rounded-xl bg-white/10 px-3 py-2 text-xs text-white border border-white/10 focus:outline-none focus:border-amber-400 mb-2"
-                          />
-                          {/* Quick prize suggestions */}
-                          <div className="flex flex-wrap gap-1.5">
-                            {QUICK_PRIZES.map((qp) => (
+                        <div className="space-y-1.5">
+                          {rounds.map((r, idx) => {
+                            const meta = getModeMeta(r.mode);
+                            const Icon = meta.icon;
+                            return (
                               <button
-                                key={qp}
+                                key={r.id}
                                 type="button"
-                                onClick={() => handleUpdateRound(round.id, "prize", qp)}
-                                className="px-2 py-0.5 rounded-lg bg-white/5 border border-white/10 text-[10px] text-white/70 hover:text-amber-300 hover:border-amber-400/30 transition"
+                                onClick={() => {
+                                  setActiveRoundIdx(idx);
+                                  setWizardStep(1);
+                                }}
+                                className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 px-3 py-2 text-left transition cursor-pointer"
                               >
-                                {qp}
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="w-5 h-5 rounded-md bg-amber-400/20 text-amber-300 text-[10px] font-black flex items-center justify-center shrink-0">
+                                    #{r.roundNum}
+                                  </span>
+                                  <span className="text-xs font-bold text-white truncate">{r.title || `Ronda ${r.roundNum}`}</span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                                  <span className="inline-flex items-center gap-1 text-white/70 font-semibold">
+                                    <Icon className="w-3 h-3 text-amber-300" />
+                                    {meta.label}
+                                  </span>
+                                  <span className="font-black text-amber-300">{r.prize || "—"}</span>
+                                </div>
                               </button>
-                            ))}
-                          </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    ))}
+
+                      {/* Guests Preview */}
+                      <div className="space-y-2 pt-1 border-t border-white/10">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-black uppercase tracking-wider text-white/75 flex items-center gap-1.5">
+                            <Users className="w-3.5 h-3.5 text-amber-400" /> Invitados ({registeredPlayers.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setWizardStep(2)}
+                            className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
+                          >
+                            Editar invitados
+                          </button>
+                        </div>
+
+                        {registeredPlayers.length === 0 ? (
+                          <p className="text-[11px] text-white/55">
+                            Sin pre-registro. Podrás compartir el código de invitación al crearla.
+                          </p>
+                        ) : (
+                          <div className="flex flex-wrap gap-1.5">
+                            {registeredPlayers.slice(0, 8).map((p) => (
+                              <span
+                                key={p.id}
+                                className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/10 text-[11px] font-bold text-white"
+                              >
+                                {p.name}
+                              </span>
+                            ))}
+                            {registeredPlayers.length > 8 && (
+                              <span className="px-2.5 py-0.5 rounded-full bg-amber-400/15 text-[11px] font-black text-amber-300">
+                                +{registeredPlayers.length - 8} más
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </section>
                   </div>
-                </section>
-
-                {/* Section 5: Seguridad y Clave */}
-                <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl relative">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="text-sm font-black text-white">Contraseña de Acceso</h4>
-                      <p className="text-xs text-white/60">Protege tu sala para que solo entren con clave.</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={hasPassword}
-                      onChange={(e) => setHasPassword(e.target.checked)}
-                      className="rounded accent-amber-400 h-5 w-5"
-                    />
-                  </div>
-
-                  {hasPassword && (
-                    <div className="mt-3">
-                      <input
-                        type="text"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Ingresa la contraseña..."
-                        className="w-full rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
-                      />
-                    </div>
-                  )}
-                </section>
-
-                {/* Submit button */}
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-base shadow-[0_0_35px_rgba(245,158,11,0.6)] hover:shadow-[0_0_50px_rgba(245,158,11,0.8)] active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50"
-                >
-                  <Crown className="w-5 h-5 fill-current" />
-                  {submitting ? "Creando Sala VIP..." : "Crear y Publicar Sala VIP"}
-                </button>
-              </form>
+                )}
+              </div>
             )}
 
             {/* TAB 2: MIS SALAS PROGRAMADAS */}
@@ -821,6 +1377,7 @@ function CrearSalaVipPage() {
                       Utiliza la pestaña "Nueva Sala VIP" para programar tu primer torneo con rondas y premios.
                     </p>
                     <button
+                      type="button"
                       onClick={() => setActiveTab("crear")}
                       className="mt-5 px-5 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs active:scale-95 transition"
                     >
@@ -847,6 +1404,7 @@ function CrearSalaVipPage() {
                         </div>
 
                         <button
+                          type="button"
                           onClick={() => handleDeleteRoom(room.id)}
                           className="p-2 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-500/20 transition"
                           title="Eliminar sala"
@@ -866,7 +1424,7 @@ function CrearSalaVipPage() {
                       )}
 
                       {/* Stats */}
-                      <div className="grid grid-cols-3 gap-2 mb-4 text-center">
+                      <div className="grid grid-cols-3 gap-2 mb-3 text-center">
                         <div className="rounded-xl bg-white/5 p-2 border border-white/5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Capacidad</div>
                           <div className="text-sm font-black text-white">{room.maxPlayers || 16} máx</div>
@@ -883,9 +1441,27 @@ function CrearSalaVipPage() {
                         </div>
                       </div>
 
+                      {/* Compact Horizontal Round Summary Chips */}
+                      {Array.isArray(room.rounds) && room.rounds.length > 0 && (
+                        <div className="flex gap-1.5 overflow-x-auto pb-1 mb-3 scrollbar-hide">
+                          {room.rounds.map((r: VipRound, idx: number) => {
+                            const meta = getModeMeta(r.mode);
+                            return (
+                              <span
+                                key={r.id || idx}
+                                className="shrink-0 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[10px] font-bold text-white/85"
+                              >
+                                <strong className="text-amber-300">R{r.roundNum || idx + 1}:</strong> {meta.label} · {r.prize || "—"}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Action buttons */}
                       <div className="flex gap-2">
                         <button
+                          type="button"
                           onClick={() => {
                             const code = room.id.slice(0, 6).toUpperCase();
                             const shareUrl = `${window.location.origin}/mesa/${room.id}`;
@@ -906,6 +1482,7 @@ function CrearSalaVipPage() {
                           Compartir Invitación
                         </button>
                         <button
+                          type="button"
                           onClick={() => navigate({ to: "/mesa/$id", params: { id: room.id } })}
                           className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md transition active:scale-95"
                         >
@@ -919,6 +1496,45 @@ function CrearSalaVipPage() {
               </div>
             )}
           </main>
+        )}
+
+        {/* Sticky Bottom Wizard Navigation Bar */}
+        {isVip && activeTab === "crear" && (
+          <div className="fixed inset-x-0 bottom-0 z-30 bg-[#0a0718]/92 backdrop-blur-xl border-t border-amber-400/20 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <div className="max-w-2xl mx-auto flex items-center gap-3">
+              {wizardStep > 0 && (
+                <button
+                  type="button"
+                  onClick={handlePrevStep}
+                  className="h-12 px-5 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-sm flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  Atrás
+                </button>
+              )}
+
+              {wizardStep < 3 ? (
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="flex-1 h-12 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-[0_0_25px_rgba(245,158,11,0.45)] active:scale-[0.98] transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>Siguiente</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleCreateVipRoom}
+                  disabled={submitting}
+                  className="flex-1 h-12 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-[0_0_30px_rgba(245,158,11,0.6)] active:scale-[0.98] transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  <Crown className="w-4 h-4 fill-current" />
+                  <span>{submitting ? "Creando Sala VIP..." : "Crear y Publicar Sala VIP"}</span>
+                </button>
+              )}
+            </div>
+          </div>
         )}
 
         {/* Modal on successful creation */}
@@ -945,12 +1561,14 @@ function CrearSalaVipPage() {
 
               <div className="space-y-2">
                 <button
+                  type="button"
                   onClick={() => navigate({ to: "/mesa/$id", params: { id: successModal.id } })}
                   className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm active:scale-95 transition shadow-lg"
                 >
                   Ir al Lobby de la Sala VIP
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setSuccessModal(null);
                     setActiveTab("mis-salas");
