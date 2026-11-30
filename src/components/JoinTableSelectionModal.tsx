@@ -4,10 +4,11 @@ import { useNavigate } from "@tanstack/react-router";
 import { X, Check, Plus, LayoutGrid, Users, Trophy, Play, Clock, Sparkles } from "lucide-react";
 import { ref, update } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { getCard } from "@/lib/deck";
 import { getThemedCard } from "@/lib/deckSkins";
+import { soundManager } from "@/lib/soundManager";
 
 type Size = "4x4" | "5x5";
+const MAX_TABLAS = 8;
 
 interface Tabla {
   id: string;
@@ -27,23 +28,6 @@ function loadUserTablas(): Tabla[] {
   } catch {
     return [];
   }
-}
-
-function saveUserTablas(tablas: Tabla[]) {
-  try {
-    localStorage.setItem(TABLAS_KEY, JSON.stringify(tablas));
-    window.dispatchEvent(new Event("garza:tablas-updated"));
-  } catch {}
-}
-
-function generateRandomCards(size: Size): number[] {
-  const total = size === "4x4" ? 16 : 25;
-  const pool = Array.from({ length: 54 }, (_, i) => i + 1);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, total);
 }
 
 interface JoinTableSelectionModalProps {
@@ -66,7 +50,7 @@ export function JoinTableSelectionModal({
   const [isJoining, setIsJoining] = useState(false);
 
   const roomSize: Size = (mesa?.size as Size) || "4x4";
-  const limit: number = Math.max(1, mesa?.perPlayer || 2);
+  const limit: number = MAX_TABLAS;
 
   // Load user boards & initialize
   useEffect(() => {
@@ -77,7 +61,7 @@ export function JoinTableSelectionModal({
     setTablas(userTablas);
 
     // Determine initial count: check if user already had a saved selection for this mesa
-    let initialCount = Math.min(Math.max(1, matching.length), limit);
+    let initialCount = Math.min(1, matching.length);
     let initialSelected: string[] = [];
 
     try {
@@ -85,7 +69,7 @@ export function JoinTableSelectionModal({
       if (saved) {
         const ids = JSON.parse(saved) as string[];
         const validIds = ids.filter((id) => matching.some((t) => t.id === id));
-        if (validIds.length > 0 && validIds.length <= limit) {
+        if (validIds.length > 0 && validIds.length <= MAX_TABLAS) {
           initialSelected = validIds;
           initialCount = validIds.length;
         }
@@ -100,45 +84,26 @@ export function JoinTableSelectionModal({
     setDesiredCount(initialCount);
     setSelectedIds(initialSelected);
     setIsJoining(false);
-  }, [open, mesa, roomSize, limit]);
+  }, [open, mesa, roomSize]);
 
   const matchingTablas = useMemo(() => {
     return tablas.filter((t) => t.size === roomSize);
   }, [tablas, roomSize]);
 
-  // Handle changing desired count
+  // Handle changing desired count (capped by how many created tablas the user has, max 8)
   function handleCountChange(count: number) {
-    const validCount = Math.max(1, Math.min(limit, count));
-    setDesiredCount(validCount);
+    const maxSelectable = Math.min(MAX_TABLAS, matchingTablas.length);
+    if (count < 1 || count > maxSelectable) return;
+    setDesiredCount(count);
 
-    // Ensure we have enough matching tables created
-    let currentMatching = matchingTablas;
-    if (currentMatching.length < validCount) {
-      const need = validCount - currentMatching.length;
-      const newGenerated: Tabla[] = [];
-      for (let i = 0; i < need; i++) {
-        newGenerated.push({
-          id: Math.random().toString(36).substring(2, 9),
-          size: roomSize,
-          cards: generateRandomCards(roomSize),
-          createdAt: Date.now() + i,
-        });
-      }
-      const updated = [...tablas, ...newGenerated];
-      saveUserTablas(updated);
-      setTablas(updated);
-      currentMatching = updated.filter((t) => t.size === roomSize);
-    }
-
-    // Adjust selected IDs to match validCount
+    // Adjust selected IDs to match count using only existing created tablas
     setSelectedIds((prev) => {
-      const currentValid = prev.filter((id) => currentMatching.some((t) => t.id === id));
-      if (currentValid.length === validCount) return currentValid;
-      if (currentValid.length > validCount) return currentValid.slice(0, validCount);
+      const currentValid = prev.filter((id) => matchingTablas.some((t) => t.id === id));
+      if (currentValid.length === count) return currentValid;
+      if (currentValid.length > count) return currentValid.slice(0, count);
 
-      // Need to select more
-      const unselected = currentMatching.filter((t) => !currentValid.includes(t.id));
-      const additions = unselected.slice(0, validCount - currentValid.length).map((t) => t.id);
+      const unselected = matchingTablas.filter((t) => !currentValid.includes(t.id));
+      const additions = unselected.slice(0, count - currentValid.length).map((t) => t.id);
       return [...currentValid, ...additions];
     });
   }
@@ -147,8 +112,6 @@ export function JoinTableSelectionModal({
   function handleToggleTabla(id: string) {
     setSelectedIds((prev) => {
       if (prev.includes(id)) {
-        // Can't unselect if it's the only one left
-        if (prev.length <= 1) return prev;
         return prev.filter((x) => x !== id);
       }
       // If we already reached desired count, swap the first with the newly clicked table
@@ -159,29 +122,9 @@ export function JoinTableSelectionModal({
     });
   }
 
-  // Create another random table
-  function handleGenerateExtraTabla() {
-    const newTabla: Tabla = {
-      id: Math.random().toString(36).substring(2, 9),
-      size: roomSize,
-      cards: generateRandomCards(roomSize),
-      createdAt: Date.now(),
-    };
-    const updated = [newTabla, ...tablas];
-    saveUserTablas(updated);
-    setTablas(updated);
-
-    // If still have room or swap, select the newly generated one
-    setSelectedIds((prev) => {
-      if (prev.length < desiredCount) {
-        return [...prev, newTabla.id];
-      }
-      return [...prev.slice(1), newTabla.id];
-    });
-  }
-
   // Confirm and proceed to game or lobby
   async function handleConfirm() {
+    soundManager.unlock();
     if (!mesa) return;
     setIsJoining(true);
 
@@ -191,6 +134,10 @@ export function JoinTableSelectionModal({
     try {
       localStorage.setItem(`garza:selectedTablas:${mesa.id}`, JSON.stringify(selectedIds));
     } catch {}
+
+    const selectedTablaObjects = selectedIds
+      .map((tid) => matchingTablas.find((t) => t.id === tid))
+      .filter((t): t is Tabla => Boolean(t));
 
     // 2. Register/Update player in Firebase
     try {
@@ -202,6 +149,7 @@ export function JoinTableSelectionModal({
         role: mesa.host === userName ? "host" : (isSpectator ? "spectator" : "guest"),
         status: isSpectator ? "spectator" : "active",
         tablesCount: selectedIds.length,
+        tablas: selectedTablaObjects,
         ready: true,
       });
     } catch (e) {
@@ -276,7 +224,7 @@ export function JoinTableSelectionModal({
           {/* Límite de tablas */}
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 font-black">
             <Trophy className="w-3.5 h-3.5" />
-            <span>Límite de sala: {limit} {limit === 1 ? "tabla" : "tablas"}</span>
+            <span>De 1 a 8 tablas</span>
           </div>
 
           {/* Status pill */}
@@ -309,7 +257,7 @@ export function JoinTableSelectionModal({
               type="button"
               onClick={() => {
                 onClose();
-                navigate({ to: "/" });
+                navigate({ to: "/menu" });
               }}
               className="btn-gold px-6 py-3 rounded-full text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-lg cursor-pointer"
             >
@@ -326,22 +274,26 @@ export function JoinTableSelectionModal({
                 1. ¿Con cuántas tablas quieres jugar?
               </label>
               <span className="text-[11px] font-bold text-amber-300">
-                Máx. {limit} {limit === 1 ? "tabla" : "tablas"}
+                Máx. {limit} (tienes {matchingTablas.length})
               </span>
             </div>
 
             <div className="grid grid-cols-4 gap-2">
               {countOptions.map((n) => {
                 const isSelected = desiredCount === n;
+                const isDisabled = n > matchingTablas.length;
                 return (
                   <button
                     key={n}
                     type="button"
+                    disabled={isDisabled}
                     onClick={() => handleCountChange(n)}
-                    className={`py-2.5 px-2 rounded-2xl text-xs font-black transition-all flex flex-col items-center justify-center gap-0.5 border active:scale-95 ${
-                      isSelected
-                        ? "bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 border-amber-300 shadow-[0_4px_12px_rgba(251,191,36,0.35)] scale-100"
-                        : "bg-white/5 hover:bg-white/10 text-white/80 border-white/10"
+                    className={`py-2.5 px-2 rounded-2xl text-xs font-black transition-all flex flex-col items-center justify-center gap-0.5 border ${
+                      isDisabled
+                        ? "bg-white/5 text-white/30 border-white/5 opacity-35 cursor-not-allowed"
+                        : isSelected
+                          ? "bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 border-amber-300 shadow-[0_4px_12px_rgba(251,191,36,0.35)] scale-100 active:scale-95"
+                          : "bg-white/5 hover:bg-white/10 text-white/80 border-white/10 active:scale-95"
                     }`}
                   >
                     <span className="text-base leading-none">{n}</span>
@@ -350,6 +302,11 @@ export function JoinTableSelectionModal({
                 );
               })}
             </div>
+            {matchingTablas.length < MAX_TABLAS && (
+              <p className="mt-2 text-[11px] text-amber-200/80">
+                Solo puedes seleccionar hasta {matchingTablas.length} porque son las que tienes creadas en Mis Tablas.
+              </p>
+            )}
           </div>
 
           {/* Step 2: Selecciona tus tablas */}
@@ -442,16 +399,6 @@ export function JoinTableSelectionModal({
                 );
               })}
             </div>
-
-            {/* Extra button: generate new random tabla */}
-            <button
-              type="button"
-              onClick={handleGenerateExtraTabla}
-              className="w-full mt-2 py-2.5 px-3 rounded-2xl border border-dashed border-white/20 bg-white/5 hover:bg-white/10 text-white/70 hover:text-white text-xs font-bold transition flex items-center justify-center gap-1.5 active:scale-98"
-            >
-              <Plus className="w-4 h-4 text-amber-300" />
-              <span>Crear otra tabla nueva ({roomSize})</span>
-            </button>
           </div>
         </div>
         )}

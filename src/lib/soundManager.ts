@@ -1,28 +1,98 @@
 /**
- * Game Audio Manager powered by Web Audio API
- * Provides ultra-low latency (< 1ms) in-memory buffered sound playback for mobile & web.
+ * Game Audio Manager powered by Web Audio API + iOS-safe HTMLAudioElement playback.
+ * Handles autoplay unlock persistence, iOS hardware silent switch bypass (via AudioSession & <audio>),
+ * app-switch interruption recovery, and blocked-state notifications for the UI.
  */
 
 export type SfxName = "pop" | "sacar" | "marcar" | "winner";
 
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+interface PendingVoice {
+  cardNumber: number;
+  voice: string;
+  volume: number;
+  timestamp: number;
+}
+
+function detectIOS(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function enablePlaybackAudioSession(): void {
+  try {
+    const nav = navigator as unknown as { audioSession?: { type: string } };
+    if (nav.audioSession && nav.audioSession.type !== "playback") {
+      nav.audioSession.type = "playback";
+    }
+  } catch {}
+}
+
 class SoundManager {
   private ctx: AudioContext | null = null;
   private bufferCache = new Map<string, AudioBuffer>();
+  private warmedUrls = new Set<string>();
   private activeVoiceSource: AudioBufferSourceNode | null = null;
-  private unlocked = false;
+  private voiceAudioEl: HTMLAudioElement | null = null;
+  private htmlAudioUnlocked = false;
+  private sfxPreloaded = false;
+  private audioBlocked = false;
+  private blockedListeners = new Set<(blocked: boolean) => void>();
+  private pendingVoice: PendingVoice | null = null;
+  private voicePlayToken = 0;
+  private readonly isIOS = detectIOS();
 
   constructor() {
     if (typeof window !== "undefined") {
-      const unlock = () => {
-        this.unlockContext();
-        window.removeEventListener("pointerdown", unlock);
-        window.removeEventListener("touchstart", unlock);
-        window.removeEventListener("keydown", unlock);
+      const handleUserGesture = () => {
+        if (
+          this.ctx?.state === "running" &&
+          this.htmlAudioUnlocked &&
+          !this.audioBlocked &&
+          !this.pendingVoice
+        ) {
+          return;
+        }
+        this.unlock();
       };
-      window.addEventListener("pointerdown", unlock, { passive: true, once: true });
-      window.addEventListener("touchstart", unlock, { passive: true, once: true });
-      window.addEventListener("keydown", unlock, { passive: true, once: true });
+
+      window.addEventListener("click", handleUserGesture, { passive: true, capture: true });
+      window.addEventListener("touchend", handleUserGesture, { passive: true, capture: true });
+      window.addEventListener("pointerdown", handleUserGesture, { passive: true, capture: true });
+      window.addEventListener("keydown", handleUserGesture, { passive: true, capture: true });
+
+      if (typeof document !== "undefined") {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible" && this.ctx && this.ctx.state !== "running") {
+            this.ctx.resume().catch(() => {});
+          }
+        });
+      }
     }
+  }
+
+  private setAudioBlocked(blocked: boolean) {
+    if (this.audioBlocked === blocked) return;
+    this.audioBlocked = blocked;
+    this.blockedListeners.forEach((cb) => {
+      try {
+        cb(blocked);
+      } catch {}
+    });
+  }
+
+  isBlocked(): boolean {
+    return this.audioBlocked;
+  }
+
+  subscribeBlocked(cb: (blocked: boolean) => void): () => void {
+    this.blockedListeners.add(cb);
+    return () => {
+      this.blockedListeners.delete(cb);
+    };
   }
 
   private getContext(): AudioContext | null {
@@ -33,27 +103,133 @@ class SoundManager {
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (AudioCtx) {
-          this.ctx = new AudioCtx();
+          const ctx = new AudioCtx();
+          ctx.onstatechange = () => {
+            if (ctx.state === "running") {
+              this.setAudioBlocked(false);
+              this.flushPendingVoice();
+            }
+          };
+          this.ctx = ctx;
         }
       } catch {
         return null;
       }
     }
-    if (this.ctx && this.ctx.state === "suspended") {
+    if (this.ctx && this.ctx.state !== "running") {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
 
-  private unlockContext() {
+  private getOrCreateVoiceAudioEl(): HTMLAudioElement | null {
+    if (typeof window === "undefined") return null;
+    if (!this.voiceAudioEl) {
+      const el = new Audio();
+      el.preload = "auto";
+      el.setAttribute("playsinline", "true");
+      el.setAttribute("webkit-playsinline", "true");
+      this.voiceAudioEl = el;
+    }
+    return this.voiceAudioEl;
+  }
+
+  /**
+   * Synchronously unlocks Web Audio API and shared HTMLAudioElement inside a user gesture.
+   * Safe to call repeatedly across navigation/buttons.
+   */
+  unlock(): void {
+    if (typeof window === "undefined") return;
+    enablePlaybackAudioSession();
+
     const ctx = this.getContext();
-    if (ctx && !this.unlocked) {
-      if (ctx.state === "suspended") {
-        ctx.resume().catch(() => {});
+    if (ctx) {
+      try {
+        // Play a 1-sample silent buffer to wake iOS WebKit AudioContext
+        const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = silentBuf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {}
+
+      if (ctx.state !== "running") {
+        ctx
+          .resume()
+          .then(() => {
+            if (ctx.state === "running") {
+              this.setAudioBlocked(false);
+              this.flushPendingVoice();
+            }
+          })
+          .catch(() => {});
       }
-      this.unlocked = true;
-      // Preload core sound effects as soon as user interacts
-      this.preloadCommonSfx();
+    }
+
+    const el = this.getOrCreateVoiceAudioEl();
+    if (el && !this.htmlAudioUnlocked && el.paused) {
+      try {
+        el.muted = true;
+        el.src = SILENT_WAV_DATA_URI;
+        const p = el.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            try {
+              el.pause();
+              el.currentTime = 0;
+              el.muted = false;
+            } catch {}
+            this.htmlAudioUnlocked = true;
+            this.setAudioBlocked(false);
+            this.flushPendingVoice();
+          }).catch(() => {
+            try {
+              el.muted = false;
+            } catch {}
+          });
+        } else {
+          this.htmlAudioUnlocked = true;
+          el.muted = false;
+        }
+      } catch {
+        try {
+          el.muted = false;
+        } catch {}
+      }
+    } else if (this.htmlAudioUnlocked && (this.audioBlocked || this.pendingVoice)) {
+      this.setAudioBlocked(false);
+      this.flushPendingVoice();
+    }
+
+    if (!this.sfxPreloaded) {
+      this.sfxPreloaded = true;
+      this.preloadCommonSfx().catch(() => {});
+    }
+  }
+
+  private flushPendingVoice() {
+    const pending = this.pendingVoice;
+    if (!pending) return;
+    this.pendingVoice = null;
+    if (Date.now() - pending.timestamp < 8000) {
+      this.playCardVoice(pending.cardNumber, pending.voice, pending.volume).catch(() => {});
+    }
+  }
+
+  stopVoice(): void {
+    this.voicePlayToken++;
+    this.pendingVoice = null;
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+        this.activeVoiceSource.disconnect();
+      } catch {}
+      this.activeVoiceSource = null;
+    }
+    if (this.voiceAudioEl) {
+      try {
+        this.voiceAudioEl.pause();
+      } catch {}
     }
   }
 
@@ -85,67 +261,106 @@ class SoundManager {
    */
   async preloadCommonSfx() {
     const sfxList: SfxName[] = ["pop", "sacar", "marcar", "winner"];
-    await Promise.all(
-      sfxList.map((name) => this.loadBuffer(`/audio/effects/${name}.mp3`))
-    );
+    await Promise.all(sfxList.map((name) => this.loadBuffer(`/audio/effects/${name}.mp3`)));
   }
 
   /**
-   * Preload upcoming card voice callouts in memory
+   * Preload upcoming card voice callouts in memory (or HTTP cache on iOS)
    */
   preloadCardVoices(cardNumbers: number[], voice: string = "default") {
     const basePath = voice === "default" ? "/audio/cards" : `/audio/cards/${voice}`;
     for (const c of cardNumbers) {
       const url = `${basePath}/b${c}.mp3`;
-      if (!this.bufferCache.has(url)) {
+      if (this.isIOS || !this.ctx) {
+        if (!this.warmedUrls.has(url)) {
+          this.warmedUrls.add(url);
+          fetch(url).catch(() => {});
+        }
+      } else if (!this.bufferCache.has(url)) {
         this.loadBuffer(url).catch(() => {});
       }
     }
   }
 
+  private async playViaHtmlAudio(
+    url: string,
+    volume: number,
+    token: number
+  ): Promise<"ok" | "blocked" | "error"> {
+    const el = this.getOrCreateVoiceAudioEl();
+    if (!el) return "error";
+    try {
+      el.pause();
+      el.muted = false;
+      el.volume = Math.max(0, Math.min(1, volume));
+      el.src = url;
+      el.currentTime = 0;
+      await el.play();
+      if (token !== this.voicePlayToken) {
+        el.pause();
+        return "ok";
+      }
+      this.htmlAudioUnlocked = true;
+      this.setAudioBlocked(false);
+      this.pendingVoice = null;
+      return "ok";
+    } catch (err: unknown) {
+      const name = (err as { name?: string })?.name;
+      if (name === "NotAllowedError") return "blocked";
+      if (name === "AbortError") return "ok";
+      return "error";
+    }
+  }
+
   /**
    * Plays a sound effect with zero latency using Web Audio API buffer.
-   * If Web Audio API is unavailable, gracefully falls back to HTMLAudioElement.
+   * Only uses BufferSource when AudioContext is actually running; otherwise falls back to HTMLAudio.
    */
   async playSfx(name: SfxName, volume: number = 0.6) {
+    enablePlaybackAudioSession();
     const url = `/audio/effects/${name}.mp3`;
     const ctx = this.getContext();
 
     if (ctx) {
-      try {
-        let buffer = this.bufferCache.get(url);
-        if (!buffer) {
-          buffer = (await this.loadBuffer(url)) ?? undefined;
-        }
-
-        if (buffer) {
-          const source = ctx.createBufferSource();
-          const gain = ctx.createGain();
-          gain.gain.setValueAtTime(volume, ctx.currentTime);
-          source.buffer = buffer;
-          source.connect(gain);
-          gain.connect(ctx.destination);
-          source.start(0);
-          return;
-        }
-      } catch {}
+      if (ctx.state !== "running") {
+        await ctx.resume().catch(() => {});
+      }
+      if (ctx.state === "running") {
+        try {
+          let buffer = this.bufferCache.get(url);
+          if (!buffer) {
+            buffer = (await this.loadBuffer(url)) ?? undefined;
+          }
+          if (buffer && ctx.state === "running") {
+            const source = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(volume, ctx.currentTime);
+            source.buffer = buffer;
+            source.connect(gain);
+            gain.connect(ctx.destination);
+            source.start(0);
+            return;
+          }
+        } catch {}
+      }
     }
 
-    // Fallback for edge cases
     try {
       const fallback = new Audio(url);
-      fallback.volume = volume;
+      fallback.volume = Math.max(0, Math.min(1, volume));
       fallback.play().catch(() => {});
     } catch {}
   }
 
   /**
    * Plays a card voice callout, stopping any prior card voice so they don't overlap.
+   * On iOS prefers HTMLAudioElement (audible even with hardware silent switch ON).
    */
   async playCardVoice(cardNumber: number, voice: string = "default", volume: number = 1.0) {
+    enablePlaybackAudioSession();
+    const token = ++this.voicePlayToken;
     const basePath = voice === "default" ? "/audio/cards" : `/audio/cards/${voice}`;
     const url = `${basePath}/b${cardNumber}.mp3`;
-    const ctx = this.getContext();
 
     // Stop currently running voice if any
     if (this.activeVoiceSource) {
@@ -155,54 +370,83 @@ class SoundManager {
       } catch {}
       this.activeVoiceSource = null;
     }
-
-    if (ctx) {
+    if (this.voiceAudioEl) {
       try {
-        let buffer = this.bufferCache.get(url);
-        if (!buffer) {
-          buffer = (await this.loadBuffer(url)) ?? undefined;
-        }
-
-        if (buffer) {
-          const source = ctx.createBufferSource();
-          const gain = ctx.createGain();
-          gain.gain.setValueAtTime(volume, ctx.currentTime);
-          source.buffer = buffer;
-          source.connect(gain);
-          gain.connect(ctx.destination);
-
-          this.activeVoiceSource = source;
-          source.onended = () => {
-            if (this.activeVoiceSource === source) {
-              this.activeVoiceSource = null;
-            }
-          };
-
-          source.start(0);
-          return;
-        }
+        this.voiceAudioEl.pause();
       } catch {}
     }
 
-    // Fallback for edge cases
-    try {
-      const fallback = new Audio(url);
-      fallback.volume = volume;
-      fallback.play().catch(() => {});
-    } catch {}
+    if (this.isIOS) {
+      const res = await this.playViaHtmlAudio(url, volume, token);
+      if (token !== this.voicePlayToken) return;
+      if (res === "ok") return;
+      if (res === "blocked") {
+        this.pendingVoice = { cardNumber, voice, volume, timestamp: Date.now() };
+        this.setAudioBlocked(true);
+        return;
+      }
+    }
+
+    const ctx = this.getContext();
+    if (ctx) {
+      if (ctx.state !== "running") {
+        await ctx.resume().catch(() => {});
+      }
+      if (token !== this.voicePlayToken) return;
+      if (ctx.state === "running") {
+        try {
+          let buffer = this.bufferCache.get(url);
+          if (!buffer) {
+            buffer = (await this.loadBuffer(url)) ?? undefined;
+          }
+          if (token !== this.voicePlayToken) return;
+          if (buffer && ctx.state === "running") {
+            const source = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(volume, ctx.currentTime);
+            source.buffer = buffer;
+            source.connect(gain);
+            gain.connect(ctx.destination);
+
+            this.activeVoiceSource = source;
+            source.onended = () => {
+              if (this.activeVoiceSource === source) {
+                this.activeVoiceSource = null;
+              }
+            };
+
+            source.start(0);
+            this.setAudioBlocked(false);
+            this.pendingVoice = null;
+            return;
+          }
+        } catch {}
+      }
+    }
+
+    if (token !== this.voicePlayToken) return;
+    const htmlRes = await this.playViaHtmlAudio(url, volume, token);
+    if (token !== this.voicePlayToken) return;
+    if (htmlRes === "blocked") {
+      this.pendingVoice = { cardNumber, voice, volume, timestamp: Date.now() };
+      this.setAudioBlocked(true);
+    }
   }
 
   /**
    * Synthesized crisp wooden/casino wheel peg clack synchronized with wheel rotation.
    */
   playWheelTick(velocity01: number = 1) {
+    enablePlaybackAudioSession();
     const ctx = this.getContext();
     if (!ctx) return;
+    if (ctx.state !== "running") {
+      ctx.resume().catch(() => {});
+    }
     try {
       const v = Math.max(0.15, Math.min(1, velocity01));
       const now = ctx.currentTime;
 
-      // 1. Crisp wooden peg tap (triangle sweep)
       const osc = ctx.createOscillator();
       const oscGain = ctx.createGain();
       osc.type = "triangle";
@@ -215,7 +459,6 @@ class SoundManager {
       osc.start(now);
       osc.stop(now + 0.028);
 
-      // 2. Short bandpass noise transient for realistic mechanical clack
       const sampleRate = ctx.sampleRate;
       const len = Math.max(1, Math.floor(sampleRate * 0.014));
       const buffer = ctx.createBuffer(1, len, sampleRate);
@@ -243,13 +486,17 @@ class SoundManager {
    * Warm, clean two-note golden chime for roulette reward reveal (no confetti sound).
    */
   playRewardChime() {
+    enablePlaybackAudioSession();
     const ctx = this.getContext();
     if (!ctx) return;
+    if (ctx.state !== "running") {
+      ctx.resume().catch(() => {});
+    }
     try {
       const now = ctx.currentTime;
       const notes = [
-        { freq: 1046.5, delay: 0, gain: 0.18 }, // C6
-        { freq: 1567.98, delay: 0.095, gain: 0.2 }, // G6
+        { freq: 1046.5, delay: 0, gain: 0.18 },
+        { freq: 1567.98, delay: 0.095, gain: 0.2 },
       ];
       notes.forEach(({ freq, delay, gain }) => {
         const start = now + delay;

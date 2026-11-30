@@ -795,7 +795,7 @@ export function InicioView({
                   {/* Limit & In-Game Badges */}
                   <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
                     <span className="flex items-center gap-1 rounded-full bg-white/10 border border-white/10 px-2 py-0.5 text-[9px] font-black text-white/90">
-                      <LayoutGrid className="size-2.5 text-amber-300" /> Límite: {m.perPlayer || 2} {m.perPlayer === 1 ? "tabla" : "tablas"}
+                      <LayoutGrid className="size-2.5 text-amber-300" /> 1 a 8 tablas
                     </span>
                     {m.status === "en-juego" ? (
                       <span className="flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-500/30 px-1.5 py-0.5 text-[8px] font-bold text-emerald-300">

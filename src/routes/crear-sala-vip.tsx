@@ -462,7 +462,7 @@ function CrearSalaVipPage() {
         currentRound: 1,
         mode: rounds[0]?.mode || "normal",
         size,
-        perPlayer,
+        perPlayer: 8,
         cost: 0,
         locked: hasPassword,
         password: hasPassword ? password : "",
@@ -805,13 +805,16 @@ function CrearSalaVipPage() {
                     {/* Table Config */}
                     <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-white/70">Tablas por Jugador</label>
+                        <label className="text-xs font-bold text-white/70">¿Con cuántas tablas jugarás tú?</label>
                         <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-black text-amber-300">
-                          4x4 tradicional
+                          1 a 8 tablas · 4x4
                         </span>
                       </div>
+                      <p className="text-[11px] text-white/50">
+                        Cada jugador elige de 1 a 8 de sus tablas creadas al entrar.
+                      </p>
                       <div className="grid grid-cols-4 gap-2">
-                        {[1, 2, 4, 8].map((n) => (
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                           <button
                             key={n}
                             type="button"
@@ -1263,7 +1266,7 @@ function CrearSalaVipPage() {
                         </div>
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Tablas</div>
-                          <div className="text-xs font-black text-amber-300 mt-0.5">{perPlayer} × {size}</div>
+                          <div className="text-xs font-black text-amber-300 mt-0.5">1–8 × {size}</div>
                         </div>
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Acceso</div>

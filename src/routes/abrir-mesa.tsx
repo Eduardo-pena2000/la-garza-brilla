@@ -42,6 +42,8 @@ export const Route = createFileRoute("/abrir-mesa")({
 type Size = "4x4" | "5x5";
 type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
 
+const MAX_TABLAS = 8;
+
 interface Tabla {
   id: string;
   size: Size;
@@ -146,6 +148,12 @@ function AbrirMesaPage() {
     }
   }
 
+  function handlePerPlayerChange(n: number) {
+    const clamped = Math.max(1, Math.min(MAX_TABLAS, n));
+    setPerPlayer(clamped);
+    setSelected((prev) => prev.slice(0, clamped));
+  }
+
   function next() {
     if (!canNext) return;
     if (step < STEPS.length - 1) setStep(step + 1);
@@ -181,13 +189,23 @@ function AbrirMesaPage() {
         name: name.trim(),
         mode,
         size,
-        perPlayer,
+        perPlayer: MAX_TABLAS,
         cost,
         locked,
         password: locked ? password : "",
         tablaIds: selected,
         host: hostName || "Anfitrión",
-        players: hostName ? { [hostName]: { name: hostName, role: "host" as const, tablesCount: perPlayer, ready: true } } : {},
+        players: hostName
+          ? {
+              [hostName]: {
+                name: hostName,
+                role: "host" as const,
+                tablesCount: selected.length,
+                tablas: orderedTablas,
+                ready: true,
+              },
+            }
+          : {},
         status: "abierta" as const,
         prizePool: 0,
         createdAt: Date.now(),
@@ -198,6 +216,7 @@ function AbrirMesaPage() {
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
         sessionStorage.setItem(`garza:host:${mesaId}`, "true");
+        localStorage.setItem(`garza:selectedTablas:${mesaId}`, JSON.stringify(selected));
       } catch {
         /* ignore */
       }
@@ -270,7 +289,7 @@ function AbrirMesaPage() {
             size={size}
             onSize={setSize}
             perPlayer={perPlayer}
-            onPerPlayer={setPerPlayer}
+            onPerPlayer={handlePerPlayerChange}
             cost={cost}
             onCost={setCost}
           />
@@ -480,11 +499,15 @@ function StepTablas({
 }) {
   return (
     <div className="animate-slide-up-soft">
-      <SectionTitle icon={LayoutGrid} title="Tablas por jugador" hint="Configura cuántas tablas repartir y costo por tabla." />
+      <SectionTitle
+        icon={LayoutGrid}
+        title="¿Con cuántas tablas vas a jugar?"
+        hint="Todas las partidas permiten de 1 a 8 tablas por jugador. Elige con cuántas jugarás tú."
+      />
 
       <div className="mt-6 rounded-3xl bg-white/5 p-5 ring-1 ring-white/10">
         <div className="flex items-baseline justify-between">
-          <span className="text-sm font-semibold text-white/80">Tablas por jugador</span>
+          <span className="text-sm font-semibold text-white/80">Tus tablas para esta partida</span>
           <span className="text-3xl font-extrabold text-white">{perPlayer}</span>
         </div>
         <div className="mt-3 flex items-center gap-3">
@@ -499,17 +522,26 @@ function StepTablas({
             <div className="h-2 rounded-full bg-white/10" />
             <div
               className="absolute inset-y-0 left-0 h-2 rounded-full"
-              style={{ width: `${((perPlayer - 1) / 5) * 100}%`, background: "var(--gradient-brand)" }}
+              style={{ width: `${((perPlayer - 1) / 7) * 100}%`, background: "var(--gradient-brand)" }}
             />
-            <div className="mt-2 flex justify-between text-[10px] text-white/50">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <span key={n}>{n}</span>
+            <div className="mt-2 flex justify-between text-[10px]">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => onPerPlayer(n)}
+                  className={`px-1 font-bold transition ${
+                    perPlayer === n ? "text-amber-300 scale-110" : "text-white/50 hover:text-white/80"
+                  }`}
+                >
+                  {n}
+                </button>
               ))}
             </div>
           </div>
           <button
             type="button"
-            onClick={() => onPerPlayer(Math.min(6, perPlayer + 1))}
+            onClick={() => onPerPlayer(Math.min(8, perPlayer + 1))}
             className="h-11 w-11 rounded-full bg-white/10 text-lg font-bold text-white ring-1 ring-white/15 transition hover:bg-white/20 active:scale-95"
           >
             +
@@ -670,7 +702,7 @@ function StepSelectTablas({
       <SectionTitle
         icon={LayoutGrid}
         title="Selecciona tus tablas"
-        hint={`Elige ${perPlayer} tabla${perPlayer === 1 ? "" : "s"} de ${size}.`}
+        hint={`Elige ${perPlayer} tabla${perPlayer === 1 ? "" : "s"} de tus tablas creadas (${size}).`}
       />
 
       <div className="mt-3 flex items-center justify-between px-1 text-xs">
@@ -688,6 +720,15 @@ function StepSelectTablas({
           <PlusCircle className="h-3.5 w-3.5" /> Nueva
         </button>
       </div>
+
+      {tablas.length > 0 && tablas.length < perPlayer && (
+        <div className="mt-3 flex items-start gap-2 rounded-2xl bg-amber-400/15 border border-amber-400/35 px-3.5 py-2.5 text-xs text-amber-200">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+          <span>
+            Tienes {tablas.length} {tablas.length === 1 ? "tabla creada" : "tablas creadas"} y elegiste jugar con {perPlayer}. Crea {perPlayer - tablas.length} más arriba o vuelve atrás para elegir menos tablas.
+          </span>
+        </div>
+      )}
 
       {tablas.length === 0 ? (
         <div className="mt-6 flex flex-col items-center rounded-3xl bg-white/5 px-6 py-10 text-center ring-1 ring-white/10 backdrop-blur">

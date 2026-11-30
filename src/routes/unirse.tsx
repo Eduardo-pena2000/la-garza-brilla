@@ -192,7 +192,7 @@ function LobbyBrowserPage() {
                     {/* Badge de Límite de Tablas y Estatus */}
                     <div className="flex items-center gap-1.5 flex-wrap mt-1 relative z-10">
                       <span className="flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 text-[11px] font-black text-amber-300 shadow-sm">
-                        <LayoutGrid className="size-3" /> Límite: {m.perPlayer || 2} {m.perPlayer === 1 ? "tabla" : "tablas"}
+                        <LayoutGrid className="size-3" /> 1 a 8 tablas
                       </span>
                       {m.status === "programada" ? (
                         <span className="flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">

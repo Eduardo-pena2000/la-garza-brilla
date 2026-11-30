@@ -2,9 +2,9 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import {
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
-  Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send,
+  Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock,
   Menu, Info, Trophy, Link as LinkIcon, Edit2, Share2, LayoutGrid, Check, CircleDot, Zap, Crown, ShieldCheck,
-  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward
+  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward, Volume2, VolumeX
 } from "lucide-react";
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK, getCard } from "@/lib/deck";
@@ -27,6 +27,8 @@ export const Route = createFileRoute("/mesa/$id/jugar")({
 
 type Size = "4x4" | "5x5";
 type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
+
+const MAX_TABLAS = 8;
 
 interface Tabla {
   id: string; size: Size; cards: number[]; createdAt: number;
@@ -97,6 +99,15 @@ const SPEED_OPTIONS = [2, 3, 4, 5, 6, 8, 10];
 
 function speedFor(mesa?: { speed?: number } | null): number {
   return (mesa?.speed && mesa.speed >= 1 ? mesa.speed : 4) * 1000;
+}
+
+function getStickerSrc(text: string): string | null {
+  if (!text.startsWith("[STICKER:") || !text.endsWith("]")) return null;
+  const raw = text.slice("[STICKER:".length, -1).trim();
+  if (!raw || raw.includes("..") || raw.includes("://")) return null;
+  if (raw.startsWith("/stickers/") || raw.startsWith("/cards/")) return raw;
+  if (!raw.startsWith("/")) return `/stickers/${raw}`;
+  return null;
 }
 
 const MODE_META: Record<Mode, { label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = {
@@ -238,6 +249,8 @@ function JugarPage() {
 
   const [mesa, setMesa] = useState<Mesa | null>(null);
   const [tablasActivas, setTablasActivas] = useState<Tabla[]>([]);
+  const [draftTablasCount, setDraftTablasCount] = useState<number>(1);
+  const [draftSelectedTablaIds, setDraftSelectedTablaIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [won, setWon] = useState(false);
   const [winDismissed, setWinDismissed] = useState(false);
@@ -336,7 +349,7 @@ function JugarPage() {
   ];
 
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
-  const [floatingMsg, setFloatingMsg] = useState<{ text: string; sender: string; isSticker: boolean } | null>(null);
+  const chatModalScrollRef = useRef<HTMLDivElement>(null);
   const [chatInput, setChatInput] = useState("");
   const [stickerTab, setStickerTab] = useState<"botin" | "clasicos" | "gifs" | "cartas">("botin");
   
@@ -450,24 +463,25 @@ function JugarPage() {
           update(mesaRef, { deck: newDeck, drawnIdx: -1 });
         }
         
-        // Initialize boards from user's created tablas without generating fake boards
+        // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
         setTablasActivas(prev => {
           if (prev.length > 0) return prev;
-          const remoteTablas = data.players?.[userName]?.tablas;
-          if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
-            return remoteTablas;
-          }
           const allTablas = loadTablas().filter(t => t.size === data.size);
-          const count = data.perPlayer || 2;
           try {
             const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
             if (savedSelected) {
               const ids = JSON.parse(savedSelected) as string[];
-              const selected = ids.map(tid => allTablas.find(t => t.id === tid)).filter(Boolean) as Tabla[];
-              if (selected.length >= 1 && selected.length <= count) return selected;
+              const selected = ids
+                .map(tid => allTablas.find(t => t.id === tid))
+                .filter(Boolean) as Tabla[];
+              if (selected.length >= 1 && selected.length <= MAX_TABLAS) return selected;
             }
           } catch {}
-          return allTablas.slice(0, Math.min(allTablas.length, count));
+          const remoteTablas = data.players?.[userName]?.tablas;
+          if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
+            return remoteTablas.slice(0, MAX_TABLAS);
+          }
+          return allTablas.slice(0, Math.min(allTablas.length, 1));
         });
 
       } else {
@@ -483,12 +497,6 @@ function JugarPage() {
         const msgList = Object.values(msgs) as ChatMsg[];
         msgList.sort((a, b) => a.timestamp - b.timestamp);
         setChatMsgs(msgList);
-        const last = msgList[msgList.length - 1];
-        if (Date.now() - last.timestamp < 3000) {
-          const isSticker = last.text.startsWith("[STICKER:") && last.text.endsWith("]");
-          setFloatingMsg({ text: last.text, sender: last.sender, isSticker });
-          setTimeout(() => setFloatingMsg(null), 3000);
-        }
       }
     });
 
@@ -585,6 +593,7 @@ function JugarPage() {
       role: isSpectator ? "spectator" : (isHost ? "host" : "guest"),
       status: isSpectator ? "spectator" : "active",
       botActive: false,
+      tablesCount: tablasActivas.length,
       tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
       lastActive: Date.now(),
     }).catch(() => {});
@@ -631,6 +640,7 @@ function JugarPage() {
   const lastTutorialRoundKeyRef = useRef<string | null>(null);
 
   const dismissTutorial = useCallback(() => {
+    soundManager.unlock();
     setShowTutorial(false);
   }, []);
 
@@ -695,6 +705,7 @@ function JugarPage() {
   };
 
   const handleStartGame = () => {
+    soundManager.unlock();
     dismissTutorial();
     if (!isHost && !isCaller) return;
     if (drawnIdx < 0) {
@@ -710,6 +721,7 @@ function JugarPage() {
   };
 
   const handleNextCard = () => {
+    soundManager.unlock();
     if (!isHost && !isCaller) return;
     if (!mesa || !mesa.deck || mesa.deck.length === 0 || mesa.winner) return;
 
@@ -739,6 +751,18 @@ function JugarPage() {
     const nextBatch = deck.slice(start, start + 8);
     soundManager.preloadCardVoices(nextBatch, settings.voice);
   }, [deck, drawnIdx, settings.audio, settings.voice]);
+
+  const [audioBlocked, setAudioBlocked] = useState(() => soundManager.isBlocked());
+
+  useEffect(() => {
+    return soundManager.subscribeBlocked(setAudioBlocked);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      soundManager.stopVoice();
+    };
+  }, []);
 
   // Reproducción de voz en tiempo real con cero latencia y prevención de solapamiento
   const currentCard = deck[drawnIdx];
@@ -777,6 +801,20 @@ function JugarPage() {
       });
     }
   }, [drawnIdx]);
+
+  // Auto-scroll del modal de chat hacia el último mensaje o sticker enviado
+  useEffect(() => {
+    if (activeModal === "chat" && chatModalScrollRef.current) {
+      chatModalScrollRef.current.scrollTop = chatModalScrollRef.current.scrollHeight;
+    }
+  }, [activeModal, chatMsgs.length]);
+
+  // Cerrar el modal de cambiar tablas automáticamente si el host inicia la ronda
+  useEffect(() => {
+    if (isGameActive && activeModal === "tablas") {
+      setActiveModal(null);
+    }
+  }, [isGameActive, activeModal]);
 
   useEffect(() => {
     if (drawnIdx === -1) {
@@ -1003,6 +1041,65 @@ function JugarPage() {
     if (!isHost || isGameStarted) return;
     const mesaRef = ref(database, `mesas/${id}`);
     await update(mesaRef, { mode: newMode });
+    setActiveModal(null);
+  }
+
+  function openChangeTablasModal() {
+    if (isGameActive) return;
+    const currentIds = tablasActivas.map((t) => t.id);
+    setDraftSelectedTablaIds(currentIds);
+    setDraftTablasCount(Math.max(1, Math.min(MAX_TABLAS, currentIds.length || 1)));
+    setActiveModal("tablas");
+  }
+
+  function handleDraftCountChange(qty: number) {
+    if (!mesa) return;
+    const matching = loadTablas().filter((t) => t.size === mesa.size);
+    const maxSelectable = Math.min(MAX_TABLAS, matching.length);
+    if (qty < 1 || qty > maxSelectable) return;
+    setDraftTablasCount(qty);
+    setDraftSelectedTablaIds((prev) => {
+      const valid = prev.filter((tid) => matching.some((t) => t.id === tid));
+      if (valid.length === qty) return valid;
+      if (valid.length > qty) return valid.slice(0, qty);
+      const additions = matching
+        .filter((t) => !valid.includes(t.id))
+        .slice(0, qty - valid.length)
+        .map((t) => t.id);
+      return [...valid, ...additions];
+    });
+  }
+
+  function handleToggleDraftTabla(tablaId: string) {
+    setDraftSelectedTablaIds((prev) => {
+      if (prev.includes(tablaId)) return prev.filter((x) => x !== tablaId);
+      if (prev.length >= draftTablasCount) return [...prev.slice(1), tablaId];
+      return [...prev, tablaId];
+    });
+  }
+
+  function handleConfirmChangeTablas() {
+    if (isGameActive || !mesa) return;
+    const matching = loadTablas().filter((t) => t.size === mesa.size);
+    const picked = draftSelectedTablaIds
+      .map((tid) => matching.find((t) => t.id === tid))
+      .filter((t): t is Tabla => Boolean(t));
+    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > MAX_TABLAS) return;
+
+    setTablasActivas(picked);
+    setMarked(new Set());
+    setActivePageIndex(0);
+    boardsSliderRef.current?.scrollTo({ left: 0, behavior: "auto" });
+
+    try {
+      localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map((p) => p.id)));
+    } catch {}
+
+    update(ref(database, `mesas/${id}/players/${userName}`), {
+      tablesCount: picked.length,
+      tablas: picked.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+    }).catch(() => {});
+
     setActiveModal(null);
   }
 
@@ -1437,18 +1534,6 @@ function JugarPage() {
 
 
 
-        {/* Floating Messages Overlay */}
-        {floatingMsg && !activeModal && (
-          <div className="absolute top-32 left-1/2 -translate-x-1/2 z-40 bg-[color:var(--brand-navy)] px-4 py-2 rounded-2xl shadow-xl border border-[color:var(--brand-cyan)] animate-bounce text-white flex flex-col items-center">
-            <span className="font-bold text-[color:var(--brand-gold)] text-xs mb-1">{floatingMsg.sender}:</span>
-            {floatingMsg.isSticker ? (
-              <img src={floatingMsg.text.replace('[STICKER:', '').replace(']', '').startsWith('/') ? floatingMsg.text.replace('[STICKER:', '').replace(']', '') : `/stickers/${floatingMsg.text.replace('[STICKER:', '').replace(']', '')}`} className="w-24 h-24 object-contain" alt="sticker" />
-            ) : (
-              <span>{floatingMsg.text}</span>
-            )}
-          </div>
-        )}
-
         {/* TABLA DE GANADORES Y RESUMEN DE LA RONDA CON CONTADOR AUTOMÁTICO */}
         {(won || Boolean(mesa?.winner)) && !winDismissed && (
           <div className="absolute inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-md animate-fade-in overflow-hidden">
@@ -1649,7 +1734,10 @@ function JugarPage() {
                   <h3 className="text-white font-bold text-lg capitalize">
                     {activeModal === "chat" ? "Chat de Mesa" : 
                      activeModal === "settings" ? "Configuración" : 
-                     activeModal === "stickers" ? "Enviar Sticker" : activeModal}
+                     activeModal === "stickers" ? "Enviar Sticker" : 
+                     activeModal === "tablas" ? "Cambiar Tablas" : 
+                     activeModal === "modos" ? "Cambiar Modo" : 
+                     activeModal === "players" ? "Jugadores" : activeModal}
                   </h3>
                   <button onClick={() => setActiveModal(null)} className="text-white/50 hover:text-white"><X className="w-6 h-6" /></button>
                 </div>
@@ -1666,7 +1754,17 @@ function JugarPage() {
                         <p className="font-bold text-[color:var(--brand-cyan)]">Audio</p>
                         <p className="text-xs text-white/50">Grita el nombre de las cartas</p>
                       </div>
-                      <ToggleSwitch checked={settings.audio} onChange={(v) => setSettings({...settings, audio: v})} />
+                      <ToggleSwitch
+                        checked={settings.audio}
+                        onChange={(v) => {
+                          setSettings({ ...settings, audio: v });
+                          if (v) {
+                            soundManager.unlock();
+                          } else {
+                            soundManager.stopVoice();
+                          }
+                        }}
+                      />
                     </div>
                     <div className="flex items-center justify-between p-4 border-b border-white/10">
                       <div>
@@ -1819,16 +1917,25 @@ function JugarPage() {
                       
                       {activeModal === "chat" && (
                         <div className="flex flex-col h-[400px]">
-                          <div className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2 hide-scrollbar">
+                          <div ref={chatModalScrollRef} className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2 hide-scrollbar">
                             {chatMsgs.length === 0 && <p className="text-white/50 text-center text-sm mt-10">No hay mensajes aún.</p>}
                             {chatMsgs.map(msg => {
                               const isMe = msg.sender === userName;
-                              const isSticker = msg.text.startsWith("[STICKER:") && msg.text.endsWith("]");
+                              const stickerSrc = getStickerSrc(msg.text);
                               return (
                               <div key={msg.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                                 <span className="text-[10px] text-white/40 mb-0.5 px-1">{msg.sender}</span>
-                                {isSticker ? (
-                                   <img src={msg.text.replace('[STICKER:', '').replace(']', '').startsWith('/') ? msg.text.replace('[STICKER:', '').replace(']', '') : `/stickers/${msg.text.replace('[STICKER:', '').replace(']', '')}`} className="w-20 h-20 object-contain drop-shadow-md" />
+                                {stickerSrc ? (
+                                   <img
+                                     src={stickerSrc}
+                                     alt="Sticker"
+                                     loading="lazy"
+                                     className={
+                                       stickerSrc.startsWith("/cards/")
+                                         ? "w-20 aspect-[1/1.55] object-fill rounded-none drop-shadow-md"
+                                         : "w-28 h-28 object-contain drop-shadow-md"
+                                     }
+                                   />
                                 ) : (
                                   <div className={`px-3 py-2 rounded-2xl max-w-[85%] text-sm shadow-sm ${
                                     isMe ? 'bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)] rounded-tr-none font-medium' : 'bg-white/15 text-white rounded-tl-none border border-white/5'
@@ -1857,124 +1964,129 @@ function JugarPage() {
                       {activeModal === "tablas" && (
                         isGameActive ? (
                           <div className="p-6 text-center text-amber-300 font-bold">
-                            No puedes cambiar de tablas mientras la partida está en curso.
+                            No puedes cambiar de tablas mientras la ronda está en curso.
                           </div>
                         ) : (
-                        <div className="flex flex-col gap-3">
-                          {/* Quick selection of count: 1, 2, 4, 8 */}
-                          <div className="flex items-center justify-between bg-black/40 p-2.5 rounded-2xl border border-white/10 mb-1">
-                            <span className="text-xs font-bold text-white/80">Cantidad de tablas:</span>
-                            <div className="flex gap-1.5">
-                              {[1, 2, 4, 8].map(qty => (
-                                <button
-                                  key={qty}
-                                  type="button"
-                                  onClick={() => {
-                                    const allTablas = loadTablas().filter(t => t.size === mesa.size);
-                                    const picked = allTablas.slice(0, Math.min(qty, allTablas.length));
-                                    if (picked.length === 0) return;
-                                    setTablasActivas(picked);
-                                    setMarked(new Set());
-                                    setActivePageIndex(0);
-                                    try {
-                                      localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map(p => p.id)));
-                                    } catch {}
-                                    setActiveModal(null);
-                                  }}
-                                  className={`px-2.5 py-1 rounded-xl text-xs font-black border transition ${
-                                    tablasActivas.length === qty
-                                      ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                                      : "bg-white/10 text-white/70 border-white/10 hover:bg-white/20"
-                                  }`}
-                                >
-                                  {qty} {qty === 1 ? "tabla" : "tablas"}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-4">
-                            {loadTablas().filter(t => t.size === mesa.size).map((t, idx) => {
-                            const isActiva = tablasActivas.some(act => act.id === t.id);
+                          (() => {
+                            const matching = loadTablas().filter((t) => t.size === mesa.size);
                             return (
-                              <button key={t.id} onClick={() => { 
-                                  // toggle this table
-                                  let newActive = [...tablasActivas];
-                                  if (isActiva) {
-                                    // If perPlayer is 1, we don't let them uncheck to 0, they must just tap another.
-                                    if (mesa.perPlayer > 1) {
-                                      newActive = newActive.filter(act => act.id !== t.id);
-                                    }
-                                  } else {
-                                    if (newActive.length < mesa.perPlayer) {
-                                      newActive.push(t);
-                                    } else {
-                                      // If at max capacity, replace the first one
-                                      newActive = [...newActive.slice(1), t];
-                                    }
-                                  }
-                                  if (newActive.length > 0) {
-                                    setTablasActivas(newActive);
-                                    setMarked(new Set());
-                                    // Auto close if we reached the required amount
-                                    if (newActive.length === mesa.perPlayer) {
-                                      setActiveModal(null);
-                                    }
-                                  }
-                                }}
-                                className={`relative flex flex-col items-center rounded-none border border-white/20 p-3 ring-1 transition-all ${!isGameStarted && 'active:scale-[0.98]'} ${isGameStarted ? 'opacity-50 cursor-not-allowed' : ''} ${
-                                  isActiva
-                                    ? "bg-[color:var(--brand-cyan)]/10 ring-[color:var(--brand-cyan)] shadow-[0_0_15px_rgba(0,255,255,0.2)] scale-[1.02]"
-                                    : "bg-white/5 ring-white/10 hover:bg-white/10"
-                                }`}
-                              >
-                                <div className="mb-2 flex w-full items-center justify-between">
-                                  <span className="text-[11px] font-bold uppercase tracking-widest text-white/50">
-                                    Tabla {idx + 1}
-                                  </span>
-                                  <div
-                                    className={`grid h-5 w-5 place-items-center rounded-none border ${
-                                      isActiva
-                                        ? "border-[color:var(--brand-cyan)] bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]"
-                                        : "border-white/20 bg-black/20"
-                                    }`}
-                                  >
-                                    {isActiva && <Check className="h-3 w-3" />}
+                              <div className="flex flex-col gap-4">
+                                {/* Step 1: ¿Con cuántas tablas quieres jugar? (1 a 8) */}
+                                <div>
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-xs font-black uppercase tracking-wider text-white/90">
+                                      1. ¿Con cuántas tablas quieres jugar?
+                                    </span>
+                                    <span className="text-[11px] font-bold text-amber-300">
+                                      Máx. {MAX_TABLAS} (tienes {matching.length})
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-4 gap-1.5">
+                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => {
+                                      const isDisabled = qty > matching.length;
+                                      const isSelected = draftTablasCount === qty;
+                                      return (
+                                        <button
+                                          key={qty}
+                                          type="button"
+                                          disabled={isDisabled}
+                                          onClick={() => handleDraftCountChange(qty)}
+                                          className={`py-2 px-1 rounded-xl text-xs font-black border transition ${
+                                            isDisabled
+                                              ? "bg-white/5 text-white/25 border-white/5 opacity-35 cursor-not-allowed"
+                                              : isSelected
+                                                ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                                : "bg-white/10 text-white/75 border-white/10 hover:bg-white/20"
+                                          }`}
+                                        >
+                                          {qty} {qty === 1 ? "tabla" : "tablas"}
+                                        </button>
+                                      );
+                                    })}
                                   </div>
                                 </div>
-                                <div
-                                  className="grid gap-0 w-full overflow-hidden"
-                                  style={{ gridTemplateColumns: `repeat(${t.size === "4x4" ? 4 : 5}, minmax(0, 1fr))` }}
-                                >
-                                  {t.cards.map((c, i) => {
-                                    const card = getThemedCard(c, deckSkin.id);
-                                    return (
-                                      <div key={i} className="relative aspect-[3/4] rounded-none overflow-hidden">
-                                        <img
-                                          src={card?.image}
-                                          alt={card?.name ?? `Carta ${c}`}
-                                          decoding="async"
-                                          onError={(e) => {
-                                            if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
-                                              e.currentTarget.src = card.fallbackImage;
-                                            }
-                                          }}
-                                          className="block h-full w-full object-fill rounded-none"
-                                        />
+
+                                {/* Step 2: Selecciona tus tablas */}
+                                <div>
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-xs font-black uppercase tracking-wider text-white/90">
+                                      2. Selecciona tus tablas
+                                    </span>
+                                    <span
+                                      className={`text-xs font-black px-2 py-0.5 rounded-full border ${
+                                        draftSelectedTablaIds.length === draftTablasCount
+                                          ? "bg-amber-400/20 text-amber-300 border-amber-400/40"
+                                          : "bg-white/10 text-white/60 border-white/10"
+                                      }`}
+                                    >
+                                      {draftSelectedTablaIds.length} / {draftTablasCount}
+                                    </span>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-3">
+                                    {matching.map((t, idx) => {
+                                      const isActiva = draftSelectedTablaIds.includes(t.id);
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() => handleToggleDraftTabla(t.id)}
+                                          className={`relative flex flex-col items-center rounded-none border-2 p-2 transition-all active:scale-[0.98] ${
+                                            isActiva
+                                              ? "bg-[color:var(--brand-cyan)]/10 border-[color:var(--brand-cyan)] shadow-[0_0_15px_rgba(0,255,255,0.2)]"
+                                              : "bg-white/5 border-white/20 hover:bg-white/10"
+                                          }`}
+                                        >
+                                          <div className="mb-1.5 flex w-full items-center justify-between">
+                                            <span className="text-[11px] font-bold uppercase tracking-widest text-white/70">
+                                              Tabla {idx + 1}
+                                            </span>
+                                            <div
+                                              className={`grid h-5 w-5 place-items-center rounded-none border ${
+                                                isActiva
+                                                  ? "border-[color:var(--brand-cyan)] bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]"
+                                                  : "border-white/20 bg-black/20"
+                                              }`}
+                                            >
+                                              {isActiva && <Check className="h-3 w-3" />}
+                                            </div>
+                                          </div>
+                                          <div
+                                            className="grid gap-0 w-full overflow-hidden"
+                                            style={{ gridTemplateColumns: `repeat(${t.size === "4x4" ? 4 : 5}, minmax(0, 1fr))` }}
+                                          >
+                                            {t.cards.map((c, i) => {
+                                              const card = getThemedCard(c, deckSkin.id);
+                                              return (
+                                                <div key={i} className="relative aspect-[3/4] rounded-none overflow-hidden">
+                                                  <img
+                                                    src={card?.image}
+                                                    alt={card?.name ?? `Carta ${c}`}
+                                                    decoding="async"
+                                                    onError={(e) => {
+                                                      if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
+                                                        e.currentTarget.src = card.fallbackImage;
+                                                      }
+                                                    }}
+                                                    className="block h-full w-full object-fill rounded-none"
+                                                  />
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                    {matching.length === 0 && (
+                                      <div className="col-span-2 text-center text-white/50 py-4">
+                                        No tienes tablas de tamaño {mesa.size}.
                                       </div>
-                                    );
-                                  })}
+                                    )}
+                                  </div>
                                 </div>
-                              </button>
+                              </div>
                             );
-                          })}
-                          {loadTablas().filter(t => t.size === mesa.size).length === 0 && (
-                            <div className="col-span-2 text-center text-white/50 py-4">
-                              No tienes tablas de tamaño {mesa.size}.
-                            </div>
-                          )}
-                          </div>
-                        </div>
+                          })()
                         )
                       )}
 
@@ -2008,11 +2120,30 @@ function JugarPage() {
                 )}
               </div>
               
-              {/* Modals Bottom Button Area (Settings & Stickers) */}
+              {/* Modals Bottom Button Area (Settings, Stickers & Tablas) */}
               {(activeModal === "settings" || activeModal === "stickers") && (
                 <div className="p-4 bg-[color:var(--brand-navy-deep)] flex justify-center border-t border-white/10 shrink-0">
                   <button onClick={() => setActiveModal(null)} className={`w-3/4 py-3 rounded-full text-white font-black shadow-md active:scale-95 transition-colors ${activeModal === 'settings' ? 'bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]' : 'bg-white/10 hover:bg-white/20'}`}>
                     {activeModal === "settings" ? "Cerrar" : "Cancelar"}
+                  </button>
+                </div>
+              )}
+              {activeModal === "tablas" && !isGameActive && (
+                <div className="p-4 bg-[color:var(--brand-navy-deep)] flex gap-2 border-t border-white/10 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveModal(null)}
+                    className="flex-1 py-3 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-sm active:scale-95 transition-colors"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmChangeTablas}
+                    disabled={draftSelectedTablaIds.length !== draftTablasCount || draftSelectedTablaIds.length === 0}
+                    className="flex-[1.5] py-3 rounded-full bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm shadow-md active:scale-95 transition disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    Confirmar ({draftSelectedTablaIds.length} {draftSelectedTablaIds.length === 1 ? "tabla" : "tablas"})
                   </button>
                 </div>
               )}
@@ -2084,6 +2215,48 @@ function JugarPage() {
               <Users className="w-6 h-6" strokeWidth={2.5} />
               <span className="absolute -top-1.5 -right-2 bg-[color:var(--brand-pink)] text-white text-[9px] font-black w-4 h-4 flex items-center justify-center rounded-full border-2 border-[color:var(--brand-navy-deep)]">{connectedPlayers.length}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (audioBlocked && settings.audio) {
+                  soundManager.unlock();
+                  if (currentCard !== undefined && drawnIdx >= 0) {
+                    soundManager.playCardVoice(currentCard, settings.voice);
+                  }
+                } else {
+                  const nextAudio = !settings.audio;
+                  setSettings((prev) => ({ ...prev, audio: nextAudio }));
+                  if (nextAudio) {
+                    soundManager.unlock();
+                    if (currentCard !== undefined && drawnIdx >= 0) {
+                      soundManager.playCardVoice(currentCard, settings.voice);
+                    }
+                  } else {
+                    soundManager.stopVoice();
+                  }
+                }
+              }}
+              className={`active:scale-95 transition cursor-pointer ${
+                audioBlocked && settings.audio
+                  ? "text-amber-400 animate-pulse"
+                  : settings.audio
+                    ? "hover:text-white"
+                    : "text-white/40 hover:text-white/70"
+              }`}
+              title={
+                audioBlocked && settings.audio
+                  ? "Toca para activar el sonido"
+                  : settings.audio
+                    ? "Silenciar voz"
+                    : "Activar voz"
+              }
+            >
+              {settings.audio && !audioBlocked ? (
+                <Volume2 className="w-6 h-6" strokeWidth={2.5} />
+              ) : (
+                <VolumeX className="w-6 h-6" strokeWidth={2.5} />
+              )}
+            </button>
             <button onClick={() => setActiveModal("settings")} className="active:scale-95 hover:text-white transition">
               <Settings2 className="w-6 h-6" strokeWidth={2.5} />
             </button>
@@ -2110,6 +2283,23 @@ function JugarPage() {
               Próxima ronda
             </span>
           </div>
+        )}
+
+        {/* Audio Blocked Banner (autoplay / iOS recovery) */}
+        {audioBlocked && settings.audio && (
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.unlock();
+              if (currentCard !== undefined && drawnIdx >= 0) {
+                soundManager.playCardVoice(currentCard, settings.voice);
+              }
+            }}
+            className="w-full bg-gradient-to-r from-amber-500/95 via-yellow-400/95 to-amber-500/95 text-slate-950 px-3.5 py-2 flex items-center justify-center gap-2 text-xs font-black z-30 shadow-lg cursor-pointer active:scale-[0.99] transition animate-pulse"
+          >
+            <VolumeX className="w-4 h-4 shrink-0" strokeWidth={2.5} />
+            <span>Sonido bloqueado por el navegador — Toca aquí para activar la voz</span>
+          </button>
         )}
 
         {/* HISTORIAL DE CARTAS VOCEADAS (DESFILE SUPERIOR DE CARTAS QUE YA SALIERON) */}
@@ -2241,15 +2431,34 @@ function JugarPage() {
             </div>
 
             {/* Live messages feed */}
-            <div className="flex-1 overflow-y-auto space-y-1 py-1 pr-1 flex flex-col-reverse hide-scrollbar">
-              {chatMsgs.slice(-4).map((msg, idx) => (
-                <div key={idx} className="text-[10px] leading-tight flex items-start gap-1">
-                  <span className="font-bold text-[color:var(--brand-cyan)] shrink-0 truncate max-w-[70px]">
-                    {msg.sender}:
-                  </span>
-                  <span className="text-white/90 truncate flex-1">{msg.text}</span>
-                </div>
-              ))}
+            <div className="flex-1 overflow-y-auto gap-1 py-1 pr-1 flex flex-col-reverse hide-scrollbar">
+              {[...chatMsgs.slice(-10)].reverse().map((msg, idx) => {
+                const stickerSrc = getStickerSrc(msg.text);
+                return (
+                  <div
+                    key={msg.id || idx}
+                    className={`text-[10px] leading-tight flex ${stickerSrc ? "items-center gap-1.5" : "items-start gap-1"}`}
+                  >
+                    <span className="font-bold text-[color:var(--brand-cyan)] shrink-0 truncate max-w-[70px]">
+                      {msg.sender}:
+                    </span>
+                    {stickerSrc ? (
+                      <img
+                        src={stickerSrc}
+                        alt="Sticker"
+                        loading="lazy"
+                        className={
+                          stickerSrc.startsWith("/cards/")
+                            ? "w-5 h-7 object-fill rounded-none shrink-0 drop-shadow-sm"
+                            : "w-7 h-7 object-contain shrink-0 drop-shadow-sm"
+                        }
+                      />
+                    ) : (
+                      <span className="text-white/90 truncate flex-1">{msg.text}</span>
+                    )}
+                  </div>
+                );
+              })}
               {chatMsgs.length === 0 && (
                 <div className="text-[10px] text-white/40 italic py-1 group-hover:text-white/70 transition-colors">
                   Toca aquí para escribir en el chat...
@@ -2508,27 +2717,41 @@ function JugarPage() {
            </div>
         </main>
 
-        {/* CAMBIAR TABLAS / MODO BUTTONS — SOLO DISPONIBLE ANTES DE EMPEZAR LA RONDA O AL TERMINAR */}
-        {!isGameActive && (
-          <div className="bg-[color:var(--brand-navy-deep)] py-2.5 px-4 flex justify-between gap-3 border-t border-white/10 shrink-0 z-30 relative shadow-2xl">
-            <button
-              type="button"
-              onClick={() => setActiveModal("tablas")}
-              className="flex-1 py-2.5 rounded-full border-2 border-white/20 text-white font-bold text-sm flex items-center justify-center gap-2 active:bg-white/10 transition-colors"
-            >
-              <RotateCcw className="w-4 h-4" strokeWidth={2.5} /> Cambiar Tablas
-            </button>
-            {isHost && drawnIdx < 0 && (
+        {/* CAMBIAR TABLAS / MODO BUTTONS — CAMBIAR TABLAS SIEMPRE VISIBLE, HABILITADO SOLO EN PAUSA / ENTRE RONDAS */}
+        {(() => {
+          const canChangeTablas = !isGameActive;
+          return (
+            <div className="bg-[color:var(--brand-navy-deep)] py-2.5 px-4 flex justify-between gap-3 border-t border-white/10 shrink-0 z-30 relative shadow-2xl">
               <button
                 type="button"
-                onClick={() => setActiveModal("modos")}
-                className="flex-1 py-2.5 rounded-full border-2 border-[color:var(--brand-cyan)] text-[color:var(--brand-cyan)] font-bold text-sm flex items-center justify-center gap-2 active:bg-[color:var(--brand-cyan)]/10 transition-colors"
+                disabled={!canChangeTablas}
+                onClick={openChangeTablasModal}
+                title={canChangeTablas ? "Cambiar cantidad o selección de tablas" : "Disponible al terminar la ronda, antes de iniciar la siguiente"}
+                className={`flex-1 py-2.5 rounded-full border-2 font-bold text-sm flex items-center justify-center gap-2 transition-colors ${
+                  canChangeTablas
+                    ? "border-white/25 bg-white/10 hover:bg-white/15 active:bg-white/20 text-white cursor-pointer"
+                    : "border-white/10 bg-white/5 text-white/35 cursor-not-allowed opacity-60"
+                }`}
               >
-                <Triangle className="w-4 h-4 rotate-90" strokeWidth={2.5} /> Cambiar Modo
+                {canChangeTablas ? (
+                  <RotateCcw className="w-4 h-4" strokeWidth={2.5} />
+                ) : (
+                  <Lock className="w-3.5 h-3.5" strokeWidth={2.5} />
+                )}
+                <span>Cambiar Tablas ({tablasActivas.length})</span>
               </button>
-            )}
-          </div>
-        )}
+              {isHost && drawnIdx < 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModal("modos")}
+                  className="flex-1 py-2.5 rounded-full border-2 border-[color:var(--brand-cyan)] text-[color:var(--brand-cyan)] font-bold text-sm flex items-center justify-center gap-2 active:bg-[color:var(--brand-cyan)]/10 transition-colors cursor-pointer"
+                >
+                  <Triangle className="w-4 h-4 rotate-90" strokeWidth={2.5} /> Cambiar Modo
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         {/* MAIN BOTTOM BAR — SOLO VISIBLE PARA EL HOST */}
         {isHost && (

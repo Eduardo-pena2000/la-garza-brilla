@@ -32,6 +32,7 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { BrandBackground } from "@/components/BrandBackground";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
+import { soundManager } from "@/lib/soundManager";
 
 export const Route = createFileRoute("/mesa/$id/")({
   head: () => ({
@@ -156,6 +157,8 @@ function shuffleCards(pool: number[]): number[] {
   return arr;
 }
 
+const MAX_TABLAS = 8;
+
 function MesaPage() {
   const { id } = Route.useParams();
   const navigate = useNavigate();
@@ -165,6 +168,7 @@ function MesaPage() {
   const [copied, setCopied] = useState(false);
   const [isChangingMode, setIsChangingMode] = useState(false);
   const [isChangingTablas, setIsChangingTablas] = useState(false);
+  const [desiredTablasCount, setDesiredTablasCount] = useState<number>(1);
   const [tempSelectedTablas, setTempSelectedTablas] = useState<string[]>([]);
 
   // Verificación de identidad: si entra por enlace sin cuenta ni nombre, redirigir a inicio
@@ -265,12 +269,14 @@ function MesaPage() {
     const matching = currentTablas.filter((t) => t.size === mesa.size);
     setTablas(currentTablas);
 
-    // Si tiene tablas pero aún no ha elegido con cuántas jugar, abrir selector
+    // Si tiene tablas pero aún no ha elegido con cuántas jugar (p. ej. entró por enlace directo), abrir selector
     const savedExisting = localStorage.getItem(`garza:selectedTablas:${id}`);
     if (!savedExisting && matching.length > 0) {
+      setDesiredTablasCount(1);
+      setTempSelectedTablas([matching[0].id]);
       setIsChangingTablas(true);
     }
-  }, [mesa?.size, mesa?.perPlayer, id]);
+  }, [mesa?.size, id]);
 
   const mesaTablas = useMemo(() => {
     if (!mesa) return [];
@@ -279,18 +285,23 @@ function MesaPage() {
       if (saved) {
         const ids = JSON.parse(saved) as string[];
         const found = ids.map((tid) => tablas.find((t) => t.id === tid)).filter((t): t is Tabla => Boolean(t));
-        if (found.length > 0) return found.slice(0, mesa.perPlayer || 2);
+        if (found.length > 0) return found.slice(0, MAX_TABLAS);
       }
     } catch { }
 
     const matching = tablas.filter((t) => t.size === mesa.size);
-    if (matching.length > 0) {
-      return matching.slice(0, mesa.perPlayer);
+    if (mesa.tablaIds && mesa.tablaIds.length > 0) {
+      const fromMesa = mesa.tablaIds
+        .map((tid) => tablas.find((t) => t.id === tid))
+        .filter((t): t is Tabla => Boolean(t));
+      if (fromMesa.length > 0) return fromMesa.slice(0, MAX_TABLAS);
     }
 
-    return (mesa.tablaIds || [])
-      .map((tid) => tablas.find((t) => t.id === tid))
-      .filter((t): t is Tabla => Boolean(t));
+    if (matching.length > 0) {
+      return matching.slice(0, Math.min(1, matching.length));
+    }
+
+    return [];
   }, [mesa, tablas, id]);
 
   // Check whitelist if enabled
@@ -313,6 +324,7 @@ function MesaPage() {
   }
 
   async function startGame() {
+    soundManager.unlock();
     if (!mesa) return;
     if (mesaTablas.length === 0) {
       alert("Aún no tienes barajas creadas para jugar. Por favor crea al menos una baraja primero.");
@@ -346,15 +358,24 @@ function MesaPage() {
   }
 
   async function saveSelectedTablas() {
+    soundManager.unlock();
     if (!mesa) return;
-    if (tempSelectedTablas.length === 0 || tempSelectedTablas.length > mesa.perPlayer) {
-      alert(`Debes seleccionar entre 1 y ${mesa.perPlayer} tablas.`);
+    if (
+      tempSelectedTablas.length !== desiredTablasCount ||
+      tempSelectedTablas.length < 1 ||
+      tempSelectedTablas.length > MAX_TABLAS
+    ) {
+      alert(`Debes seleccionar exactamente ${desiredTablasCount} ${desiredTablasCount === 1 ? "tabla" : "tablas"}.`);
       return;
     }
     try {
       localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(tempSelectedTablas));
+      const chosenTablas = tempSelectedTablas
+        .map((tid) => tablas.find((t) => t.id === tid))
+        .filter((t): t is Tabla => Boolean(t));
       await update(ref(database, `mesas/${id}/players/${myName}`), {
         tablesCount: tempSelectedTablas.length,
+        tablas: chosenTablas,
         ready: true,
       });
       setIsChangingTablas(false);
@@ -363,28 +384,53 @@ function MesaPage() {
     }
   }
 
-  function toggleTempTabla(tablaId: string) {
+  function handleLobbyCountChange(qty: number) {
     if (!mesa) return;
+    const matching = tablas.filter((t) => t.size === mesa.size);
+    const maxSelectable = Math.min(MAX_TABLAS, matching.length);
+    if (qty < 1 || qty > maxSelectable) return;
+    setDesiredTablasCount(qty);
+    setTempSelectedTablas((prev) => {
+      const valid = prev.filter((tid) => matching.some((t) => t.id === tid));
+      if (valid.length === qty) return valid;
+      if (valid.length > qty) return valid.slice(0, qty);
+      const additions = matching
+        .filter((t) => !valid.includes(t.id))
+        .slice(0, qty - valid.length)
+        .map((t) => t.id);
+      return [...valid, ...additions];
+    });
+  }
+
+  function toggleTempTabla(tablaId: string) {
     setTempSelectedTablas((prev) => {
       if (prev.includes(tablaId)) return prev.filter((x) => x !== tablaId);
-      if (prev.length >= mesa.perPlayer) return [...prev.slice(1), tablaId];
+      if (prev.length >= desiredTablasCount) return [...prev.slice(1), tablaId];
       return [...prev, tablaId];
     });
   }
 
   function openTablasModal() {
     if (!mesa) return;
+    const matching = tablas.filter((t) => t.size === mesa.size);
+    let initialIds: string[] = [];
     try {
       const saved = localStorage.getItem(`garza:selectedTablas:${id}`);
       if (saved) {
-        setTempSelectedTablas(JSON.parse(saved));
-      } else {
-        const matching = tablas.filter((t) => t.size === mesa.size);
-        setTempSelectedTablas(matching.slice(0, Math.min(2, mesa.perPlayer)).map((t) => t.id));
+        const parsed = JSON.parse(saved) as string[];
+        initialIds = parsed.filter((tid) => matching.some((t) => t.id === tid)).slice(0, MAX_TABLAS);
       }
-    } catch {
-      setTempSelectedTablas([]);
+    } catch {}
+
+    if (initialIds.length === 0) {
+      initialIds = mesaTablas.map((t) => t.id).filter((tid) => matching.some((t) => t.id === tid)).slice(0, MAX_TABLAS);
     }
+    if (initialIds.length === 0 && matching.length > 0) {
+      initialIds = [matching[0].id];
+    }
+
+    setTempSelectedTablas(initialIds);
+    setDesiredTablasCount(Math.max(1, Math.min(MAX_TABLAS, initialIds.length || 1)));
     setIsChangingTablas(true);
   }
 
@@ -504,7 +550,7 @@ function MesaPage() {
               className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-2 py-3 ring-1 ring-white/15 backdrop-blur hover:bg-white/20 active:scale-95 transition-all text-sm font-bold text-white shadow-sm"
             >
               <LayoutGrid className="w-4 h-4 text-white/70" />
-              Cambiar tablas ({mesaTablas.length}/{mesa.perPlayer})
+              Cambiar tablas ({mesaTablas.length})
             </button>
           </div>
         </section>
@@ -707,7 +753,7 @@ function MesaPage() {
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs text-amber-300 font-bold">
-                {mesaTablas.length} {mesaTablas.length === 1 ? "tabla" : "tablas"} (Límite: {mesa.perPlayer})
+                {mesaTablas.length} {mesaTablas.length === 1 ? "tabla" : "tablas"} (Máx. {MAX_TABLAS})
               </span>
               <button
                 type="button"
@@ -821,7 +867,7 @@ function MesaPage() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => navigate({ to: "/" })}
+                  onClick={() => navigate({ to: "/menu" })}
                   className="btn-gold px-6 py-3 rounded-full text-xs font-black uppercase tracking-wider flex items-center gap-2 shadow-lg cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -833,52 +879,65 @@ function MesaPage() {
                 <div className="mb-3">
                   <h3 className="text-base font-black text-white leading-tight">¿Con cuántas tablas quieres jugar?</h3>
                   <p className="text-xs text-white/60 mt-0.5">
-                    Elige cuántas tablas usarás ({tempSelectedTablas.length}/{mesa.perPlayer})
+                    Elige cuántas tablas usarás ({tempSelectedTablas.length}/{desiredTablasCount})
                   </p>
                 </div>
 
-                {/* Quick Count Selector */}
-                <div className="grid grid-cols-4 gap-1.5 mb-3">
-                  {Array.from({ length: Math.min(tablas.filter((t) => t.size === mesa.size).length, mesa.perPlayer || 2) }, (_, i) => i + 1).map((qty) => (
-                    <button
-                      key={qty}
-                      type="button"
-                      onClick={() => {
-                        const matching = tablas.filter((t) => t.size === mesa.size);
-                        setTempSelectedTablas(matching.slice(0, qty).map((t) => t.id));
-                      }}
-                      className={`py-2 px-1 rounded-xl text-xs font-black border transition ${
-                        tempSelectedTablas.length === qty
-                          ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                          : "bg-white/5 border-white/10 text-white/70 hover:bg-white/10"
-                      }`}
-                    >
-                      {qty} {qty === 1 ? "Tabla" : "Tablas"}
-                    </button>
-                  ))}
-                </div>
+                {/* Quick Count Selector (1 to 8) */}
+                {(() => {
+                  const matching = tablas.filter((t) => t.size === mesa.size);
+                  return (
+                    <>
+                      <div className="grid grid-cols-4 gap-1.5 mb-3">
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => {
+                          const isDisabled = qty > matching.length;
+                          const isActive = desiredTablasCount === qty;
+                          return (
+                            <button
+                              key={qty}
+                              type="button"
+                              disabled={isDisabled}
+                              onClick={() => handleLobbyCountChange(qty)}
+                              className={`py-2 px-1 rounded-xl text-xs font-black border transition ${
+                                isDisabled
+                                  ? "bg-white/5 border-white/5 text-white/25 opacity-35 cursor-not-allowed"
+                                  : isActive
+                                    ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                    : "bg-white/5 border-white/10 text-white/70 hover:bg-white/10"
+                              }`}
+                            >
+                              {qty} {qty === 1 ? "Tabla" : "Tablas"}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-                  {tablas
-                    .filter((t) => t.size === mesa.size)
-                    .map((t, idx) => {
-                      const isSelected = tempSelectedTablas.includes(t.id);
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => toggleTempTabla(t.id)}
-                          className={`w-full flex items-center justify-between p-3 rounded-none border text-xs font-bold transition ${isSelected
-                              ? "bg-amber-400/20 border-amber-400 text-amber-300"
-                              : "bg-white/5 border-white/10 text-white/80 hover:bg-white/10"
-                            }`}
-                        >
-                          <span>Tabla #{idx + 1} ({t.size})</span>
-                          {isSelected && <Check className="w-4 h-4 text-amber-400" />}
-                        </button>
-                      );
-                    })}
-                </div>
+                      <div className="flex-1 overflow-y-auto grid grid-cols-2 gap-2.5 pr-1">
+                        {matching.map((t, idx) => {
+                          const isSelected = tempSelectedTablas.includes(t.id);
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => toggleTempTabla(t.id)}
+                              className={`flex flex-col gap-1.5 p-2 rounded-none border-2 text-xs font-bold transition ${
+                                isSelected
+                                  ? "bg-amber-400/20 border-amber-400 text-amber-300"
+                                  : "bg-white/5 border-white/15 text-white/80 hover:bg-white/10"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between w-full">
+                                <span className="text-[10px] font-black uppercase">Tabla #{idx + 1}</span>
+                                {isSelected && <Check className="w-3.5 h-3.5 text-amber-400" />}
+                              </div>
+                              <TablaPreview cards={t.cards} size={t.size} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="mt-4 flex gap-2">
                   <button
@@ -891,7 +950,7 @@ function MesaPage() {
                   <button
                     type="button"
                     onClick={saveSelectedTablas}
-                    disabled={tempSelectedTablas.length === 0}
+                    disabled={tempSelectedTablas.length !== desiredTablasCount || tempSelectedTablas.length === 0}
                     className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-xs disabled:opacity-50 transition"
                   >
                     Confirmar Tablas
