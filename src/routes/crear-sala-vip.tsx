@@ -23,7 +23,6 @@ import {
   Sliders,
   Info,
   ShieldCheck,
-  Copy,
   Pencil,
   CheckCircle2,
   Flame,
@@ -73,8 +72,6 @@ const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<
   { id: "modoX", label: "Modo X", hint: "Diagonal en X", icon: X },
 ];
 
-const QUICK_PRIZES = ["$500 MXN", "$1,000 MXN", "$2,500 MXN", "1,000 Monedas", "5,000 Monedas", "Trofeo Especial"];
-
 const QUICK_ROOM_NAMES = [
   "Torneo Estelar VIP",
   "Noche de Lotería",
@@ -97,9 +94,9 @@ const TOURNAMENT_PRESETS: TournamentPreset[] = [
     label: "Relámpago",
     badge: "3 rondas",
     rounds: [
-      { roundNum: 1, title: "Ronda 1: Apertura", mode: "normal", prize: "$500 MXN" },
-      { roundNum: 2, title: "Ronda 2: Desafío Pozo", mode: "pozo", prize: "$1,000 MXN" },
-      { roundNum: 3, title: "Gran Final VIP", mode: "esquinas", prize: "$2,000 MXN" },
+      { roundNum: 1, title: "Ronda 1: Apertura", mode: "normal", prize: "" },
+      { roundNum: 2, title: "Ronda 2: Desafío Pozo", mode: "pozo", prize: "" },
+      { roundNum: 3, title: "Gran Final VIP", mode: "esquinas", prize: "" },
     ],
   },
   {
@@ -107,11 +104,11 @@ const TOURNAMENT_PRESETS: TournamentPreset[] = [
     label: "Torneo Clásico",
     badge: "5 rondas",
     rounds: [
-      { roundNum: 1, title: "Ronda 1: Calentamiento", mode: "normal", prize: "$300 MXN" },
-      { roundNum: 2, title: "Ronda 2: Cuatro Esquinas", mode: "esquinas", prize: "$500 MXN" },
-      { roundNum: 3, title: "Ronda 3: Modo X", mode: "modoX", prize: "$800 MXN" },
-      { roundNum: 4, title: "Ronda 4: Pozo Central", mode: "pozo", prize: "$1,000 MXN" },
-      { roundNum: 5, title: "Gran Final VIP", mode: "normal", prize: "$2,500 MXN" },
+      { roundNum: 1, title: "Ronda 1: Calentamiento", mode: "normal", prize: "" },
+      { roundNum: 2, title: "Ronda 2: Cuatro Esquinas", mode: "esquinas", prize: "" },
+      { roundNum: 3, title: "Ronda 3: Modo X", mode: "modoX", prize: "" },
+      { roundNum: 4, title: "Ronda 4: Pozo Central", mode: "pozo", prize: "" },
+      { roundNum: 5, title: "Gran Final VIP", mode: "normal", prize: "" },
     ],
   },
   {
@@ -119,7 +116,7 @@ const TOURNAMENT_PRESETS: TournamentPreset[] = [
     label: "Partida Única",
     badge: "1 ronda",
     rounds: [
-      { roundNum: 1, title: "Ronda Estelar", mode: "normal", prize: "$1,000 MXN" },
+      { roundNum: 1, title: "Ronda Estelar", mode: "normal", prize: "" },
     ],
   },
 ];
@@ -205,9 +202,9 @@ function CrearSalaVipPage() {
 
   // Rounds configuration
   const [rounds, setRounds] = useState<VipRound[]>([
-    { id: "1", roundNum: 1, title: "Ronda 1: Apertura", mode: "normal", prize: "$500 MXN" },
-    { id: "2", roundNum: 2, title: "Ronda 2: Desafío Pozo", mode: "pozo", prize: "$1,000 MXN" },
-    { id: "3", roundNum: 3, title: "Gran Final VIP", mode: "esquinas", prize: "$2,000 MXN" },
+    { id: "1", roundNum: 1, title: "Ronda 1: Apertura", mode: "normal", prize: "" },
+    { id: "2", roundNum: 2, title: "Ronda 2: Desafío Pozo", mode: "pozo", prize: "" },
+    { id: "3", roundNum: 3, title: "Gran Final VIP", mode: "esquinas", prize: "" },
   ]);
 
   // Loading & Submission
@@ -339,30 +336,10 @@ function CrearSalaVipPage() {
       roundNum: nextNum,
       title: `Ronda ${nextNum}`,
       mode: "normal",
-      prize: "$500 MXN",
+      prize: "",
     };
     setRounds((prev) => [...prev, newRound]);
     setActiveRoundIdx(rounds.length);
-  };
-
-  const handleDuplicateRound = (idx: number) => {
-    setFormError(null);
-    const source = rounds[idx];
-    if (!source) return;
-    const copy: VipRound = {
-      ...source,
-      id: Math.random().toString(36).substring(2, 9),
-      title: source.title.startsWith("Ronda") ? `Ronda ${idx + 2}` : `${source.title} (copia)`,
-    };
-    setRounds((prev) => {
-      const next = [...prev.slice(0, idx + 1), copy, ...prev.slice(idx + 1)];
-      return next.map((r, i) => ({
-        ...r,
-        roundNum: i + 1,
-        title: r.title.startsWith("Ronda ") && !r.title.includes(":") ? `Ronda ${i + 1}` : r.title,
-      }));
-    });
-    setActiveRoundIdx(idx + 1);
   };
 
   const handleRemoveRound = (id: string) => {
@@ -918,7 +895,7 @@ function CrearSalaVipPage() {
                             </div>
                             <div className="text-[11px] font-black text-white truncate">{modeInfo.label}</div>
                             <div className="text-[10px] font-bold text-amber-300/90 truncate mt-0.5">
-                              {r.prize || "Sin premio"}
+                              {r.prize || "Premio libre"}
                             </div>
                           </button>
                         );
@@ -948,21 +925,12 @@ function CrearSalaVipPage() {
                             </div>
                             <div className="text-[10px] text-amber-300/80 font-bold flex items-center gap-1">
                               <ActiveModeIcon className="w-3 h-3" />
-                              {ActiveModeMeta.label} • {activeRound.prize || "Sin premio"}
+                              {ActiveModeMeta.label} • {activeRound.prize || "Premio libre"}
                             </div>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicateRound(safeRoundIdx)}
-                            className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white/85 transition cursor-pointer"
-                            title="Duplicar esta ronda"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Duplicar</span>
-                          </button>
                           {rounds.length > 1 && (
                             <button
                               type="button"
@@ -1014,9 +982,9 @@ function CrearSalaVipPage() {
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <label className="text-[11px] font-black uppercase tracking-wider text-white/65">
-                            Premio de la ronda
+                            Premio de la ronda (texto libre)
                           </label>
-                          {rounds.length > 1 && (
+                          {rounds.length > 1 && activeRound.prize.trim().length > 0 && (
                             <button
                               type="button"
                               onClick={() => handleApplyPrizeToAll(activeRound.prize)}
@@ -1037,28 +1005,12 @@ function CrearSalaVipPage() {
                           type="text"
                           value={activeRound.prize}
                           onChange={(e) => handleUpdateRound(activeRound.id, "prize", e.target.value)}
-                          placeholder="Ej. $1,000 MXN o 2,000 Monedas"
-                          className="w-full rounded-2xl bg-white/10 px-3.5 py-2.5 text-sm font-bold text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400 mb-2"
+                          placeholder='Ej. Televisión 50", Bocina Bluetooth, Cena o Premio sorpresa...'
+                          className="w-full rounded-2xl bg-white/10 px-3.5 py-2.5 text-sm font-bold text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
                         />
-                        <div className="flex flex-wrap gap-1.5">
-                          {QUICK_PRIZES.map((qp) => {
-                            const active = activeRound.prize === qp;
-                            return (
-                              <button
-                                key={qp}
-                                type="button"
-                                onClick={() => handleUpdateRound(activeRound.id, "prize", qp)}
-                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
-                                  active
-                                    ? "bg-amber-400 text-slate-950 border-amber-300"
-                                    : "bg-white/5 border-white/10 text-white/70 hover:text-amber-300 hover:border-amber-400/30"
-                                }`}
-                              >
-                                {qp}
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <p className="text-[10px] text-white/50 mt-1.5">
+                          Escribe libremente cualquier premio que darás en esta ronda.
+                        </p>
                       </div>
 
                       {/* Round Title */}
