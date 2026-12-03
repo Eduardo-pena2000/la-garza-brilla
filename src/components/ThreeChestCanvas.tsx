@@ -72,25 +72,18 @@ export function ThreeChestCanvas({
     scene.add(rimLight);
 
     // Interior glow light inside the chest
-    const interiorColor =
-      chestId === "legendario"
-        ? 0x06b6d4
-        : chestId === "magico"
-        ? 0xd946ef
-        : chestId === "oro"
-        ? 0xfbbf24
-        : 0xf59e0b;
+    const interiorColor = chestId === "oro" ? 0xfbbf24 : 0x38bdf8;
 
     const interiorLight = new THREE.PointLight(interiorColor, 0, 8);
     interiorLight.position.set(0, 0.2, 0);
     scene.add(interiorLight);
 
     // --- Materials depending on chestId ---
-    let woodColor = 0x6e3d1b; // Warm walnut
-    let metalColor = 0x334155; // Iron
-    let metalRoughness = 0.35;
-    let metalMetalness = 0.8;
-    let gemColor = 0xf59e0b;
+    let woodColor = 0x475569; // Silver slate
+    let metalColor = 0xe2e8f0; // Polished steel
+    let metalRoughness = 0.25;
+    let metalMetalness = 0.9;
+    let gemColor = 0x38bdf8;
 
     if (chestId === "oro") {
       woodColor = 0xd97706; // Rich golden oak
@@ -98,24 +91,6 @@ export function ThreeChestCanvas({
       metalRoughness = 0.2;
       metalMetalness = 0.95;
       gemColor = 0xf59e0b;
-    } else if (chestId === "plata") {
-      woodColor = 0x475569; // Silver slate
-      metalColor = 0xe2e8f0; // Polished steel
-      metalRoughness = 0.25;
-      metalMetalness = 0.9;
-      gemColor = 0x38bdf8;
-    } else if (chestId === "magico") {
-      woodColor = 0x2e1065; // Arcane deep purple
-      metalColor = 0x7c3aed; // Violet steel
-      metalRoughness = 0.25;
-      metalMetalness = 0.85;
-      gemColor = 0xd946ef;
-    } else if (chestId === "legendario") {
-      woodColor = 0x0f172a; // Cosmic obsidian
-      metalColor = 0xfbbf24; // Imperial gold
-      metalRoughness = 0.15;
-      metalMetalness = 0.95;
-      gemColor = 0x06b6d4;
     }
 
     const woodMat = new THREE.MeshStandardMaterial({

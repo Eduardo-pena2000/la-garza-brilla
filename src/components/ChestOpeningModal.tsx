@@ -283,10 +283,8 @@ export function ChestOpeningModal({
       if (currentReward.rarity === "especial") return "#f59e0b";
       return "#e2e8f0";
     }
-    if (chest.id === "legendario") return "#06b6d4";
-    if (chest.id === "magico") return "#d946ef";
     if (chest.id === "oro") return "#fbbf24";
-    return "#f59e0b";
+    return "#94a3b8";
   };
 
   const rayColor = getRayColor();
@@ -553,7 +551,7 @@ export function ChestOpeningModal({
               {chest.name}
             </h2>
             <p className="text-xs text-amber-200/80 mt-1 font-semibold uppercase tracking-wider">
-              {chest.totalCards} Recompensas en su interior
+              {rewards.length} {rewards.length === 1 ? "Recompensa" : "Recompensas"} en su interior
             </p>
           </div>
         )}

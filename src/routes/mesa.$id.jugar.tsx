@@ -4,7 +4,7 @@ import {
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
   Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock,
   Menu, Info, Trophy, Link as LinkIcon, Edit2, Share2, LayoutGrid, Check, CircleDot, Zap, Crown, ShieldCheck,
-  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward, Volume2, VolumeX
+  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward, Volume2, VolumeX, Eye
 } from "lucide-react";
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK, getCard } from "@/lib/deck";
@@ -33,12 +33,29 @@ const MAX_TABLAS = 8;
 interface Tabla {
   id: string; size: Size; cards: number[]; createdAt: number;
 }
+export interface VictoryPayload {
+  round: number;
+  winnerName: string;
+  isBot: boolean;
+  mode: Mode;
+  prize: number;
+  prizeLabel?: string;
+  reason: "loteria" | "random_finish";
+  size: Size;
+  cards: number[];
+  markedCards: number[];
+  marker: string;
+  deckSkinId: string;
+  timestamp: number;
+}
 export interface MesaWinner {
   name: string;
   isBot?: boolean;
   prize: number;
+  round?: number;
   reason?: "loteria" | "random_finish";
   timestamp: number;
+  victory?: VictoryPayload;
 }
 export interface PlayerGameSession {
   name: string;
@@ -48,6 +65,8 @@ export interface PlayerGameSession {
   disconnectedAt?: number;
   tablas?: Tabla[];
   marked?: string[];
+  marker?: string;
+  deckSkinId?: string;
   lastActive?: number;
 }
 interface Mesa {
@@ -63,7 +82,12 @@ interface Mesa {
   hostLeft?: boolean;
 }
 interface ChatMsg {
-  id: string; text: string; sender: string; timestamp: number;
+  id: string;
+  text: string;
+  sender: string;
+  timestamp: number;
+  type?: "text" | "victory";
+  victory?: VictoryPayload;
 }
 
 const TABLAS_KEY = "garza:tablas";
@@ -232,6 +256,104 @@ function VictorySunburst() {
   );
 }
 
+const CONFETTI_COLORS = ["#fbbf24", "#f43f5e", "#22d3ee", "#34d399", "#a855f7", "#fb923c", "#fde047"];
+const CONFETTI_PIECES = Array.from({ length: 48 }, (_, i) => ({
+  id: i,
+  left: `${2 + ((i * 37) % 96)}%`,
+  color: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+  width: 6 + (i % 6),
+  height: 10 + ((i * 3) % 9),
+  duration: 2.2 + ((i * 7) % 20) * 0.1,
+  delay: ((i * 11) % 18) * 0.1,
+  isCircle: i % 5 === 0,
+}));
+
+function VictoryConfetti() {
+  return (
+    <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
+      {CONFETTI_PIECES.map((p) => (
+        <span
+          key={p.id}
+          className="absolute top-0 block"
+          style={{
+            left: p.left,
+            width: `${p.width}px`,
+            height: `${p.isCircle ? p.width : p.height}px`,
+            backgroundColor: p.color,
+            borderRadius: p.isCircle ? "9999px" : "2px",
+            animation: `confetti-fall ${p.duration}s linear ${p.delay}s infinite`,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function WinningBoardSnapshot({
+  victory,
+  fallbackDeckSkinId,
+}: {
+  victory: VictoryPayload;
+  fallbackDeckSkinId: string;
+}) {
+  if (!victory.cards || victory.cards.length === 0) {
+    return (
+      <div className="rounded-2xl border border-white/15 bg-black/40 p-4 text-center text-xs text-white/70">
+        Esta ronda terminó por baraja agotada sin tabla ganadora registrada.
+      </div>
+    );
+  }
+
+  const markedSet = new Set(victory.markedCards || []);
+  const marker = victory.marker || "/markers/ifrijol.png";
+  const skinId = victory.deckSkinId || fallbackDeckSkinId || "classic";
+  const cols = victory.size === "4x4" ? 4 : 5;
+
+  return (
+    <div
+      className="grid gap-0 rounded-none overflow-hidden border-2 border-amber-400/80 shadow-[0_0_25px_rgba(245,158,11,0.35)] bg-black/40 w-full"
+      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+    >
+      {victory.cards.map((c, idx) => {
+        const card = getThemedCard(c, skinId);
+        const isMarked = markedSet.has(c);
+        return (
+          <div key={`${c}-${idx}`} className="relative aspect-[3/4] w-full overflow-hidden bg-black/20 rounded-none">
+            <img
+              src={card?.image}
+              alt={card?.name ?? `Carta ${c}`}
+              decoding="async"
+              onError={(e) => {
+                if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
+                  e.currentTarget.src = card.fallbackImage;
+                }
+              }}
+              className="block w-full h-full object-fill rounded-none"
+              draggable={false}
+            />
+            {isMarked && (
+              <span className="absolute inset-0 z-10 flex items-center justify-center bg-amber-500/20 ring-1 ring-inset ring-amber-300/60 pointer-events-none">
+                {marker.startsWith("/") || marker.startsWith("http") ? (
+                  <img
+                    src={marker}
+                    alt="Ficha"
+                    className="w-7 h-7 sm:w-9 sm:h-9 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]"
+                    draggable={false}
+                  />
+                ) : (
+                  <span className="text-xl sm:text-2xl drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)] select-none">
+                    {marker}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ToggleSwitch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <button
@@ -365,6 +487,7 @@ function JugarPage() {
 
   // Modals state
   const [activeModal, setActiveModal] = useState<"chat"|"players"|"settings"|"tablas"|"modos"|"stickers"|"menu"|"exitConfirm"|null>(null);
+  const [selectedVictory, setSelectedVictory] = useState<VictoryPayload | null>(null);
   const [showAd, setShowAd] = useState(false);
   const [pendingActionAfterAd, setPendingActionAfterAd] = useState<(() => void) | null>(null);
 
@@ -595,6 +718,8 @@ function JugarPage() {
       botActive: false,
       tablesCount: tablasActivas.length,
       tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+      marker: settings.marker || "/markers/ifrijol.png",
+      deckSkinId: deckSkin.id || "classic",
       lastActive: Date.now(),
     }).catch(() => {});
 
@@ -610,6 +735,14 @@ function JugarPage() {
       discRef.cancel();
     };
   }, [id, userName, isHost, tablasActivas, isSpectator]);
+
+  useEffect(() => {
+    if (!id || !userName || !mesa) return;
+    update(ref(database, `mesas/${id}/players/${userName}`), {
+      marker: settings.marker || "/markers/ifrijol.png",
+      deckSkinId: deckSkin.id || "classic",
+    }).catch(() => {});
+  }, [id, userName, Boolean(mesa), settings.marker, deckSkin.id]);
 
   // Elección del active caller (Host Failover):
   // Si el host se desconecta, el primer invitado conectado toma el control de avanzar las cartas
@@ -834,10 +967,53 @@ function JugarPage() {
     }
   }, [drawnIdx, roundPaid, tablasActivas.length, mesa?.cost, id, isSpectator]);
 
+  function resolveRoundPrizeLabel(currentMesa: Mesa, round: number, numericPrize: number): string | undefined {
+    if (currentMesa.isVip && currentMesa.rounds) {
+      const roundsList = Array.isArray(currentMesa.rounds)
+        ? currentMesa.rounds
+        : Object.values(currentMesa.rounds);
+      const raw = roundsList[round - 1]?.prize;
+      if (typeof raw === "string" && raw.trim().length > 0) {
+        return raw.trim();
+      }
+    }
+    if (numericPrize > 0) {
+      return `+${numericPrize.toLocaleString()} monedas`;
+    }
+    return undefined;
+  }
+
+  function publishVictoryChat(victoryData: VictoryPayload) {
+    const chatRef = push(ref(database, `mesas/${id}/chat`));
+    const cleanVictory: VictoryPayload = {
+      round: victoryData.round,
+      winnerName: victoryData.winnerName,
+      isBot: Boolean(victoryData.isBot),
+      mode: victoryData.mode,
+      prize: victoryData.prize || 0,
+      ...(victoryData.prizeLabel ? { prizeLabel: victoryData.prizeLabel } : {}),
+      reason: victoryData.reason,
+      size: victoryData.size,
+      cards: victoryData.cards,
+      markedCards: victoryData.markedCards,
+      marker: victoryData.marker || "/markers/ifrijol.png",
+      deckSkinId: victoryData.deckSkinId || "classic",
+      timestamp: victoryData.timestamp,
+    };
+    set(chatRef, {
+      id: chatRef.key,
+      type: "victory",
+      sender: "Sistema",
+      text: `Victoria Ronda ${cleanVictory.round} ${cleanVictory.winnerName}`,
+      victory: cleanVictory,
+      timestamp: cleanVictory.timestamp,
+    }).catch(() => {});
+  }
+
   useEffect(() => {
     if (!mesa || tablasActivas.length === 0 || winDismissed || won || mesa.winner || isSpectator) return;
-    const hasWin = tablasActivas.some(t => checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`)));
-    if (hasWin) {
+    const winningTabla = tablasActivas.find(t => checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`)));
+    if (winningTabla) {
       setWon(true);
       // Calcular premio entregado correctamente al ganador
       let prize = mesa.prizePool || 0;
@@ -847,19 +1023,43 @@ function JugarPage() {
         prize = Math.max(tableCost * tablasActivas.length, tableCost * (totalTablesInGame || 1));
       }
 
+      const nowTs = Date.now();
+      const round = mesa.currentRound || 1;
+      const markedCards = winningTabla.cards.filter((c) => marked.has(`${winningTabla.id}-${c}`));
+      const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
+      const victoryData: VictoryPayload = {
+        round,
+        winnerName: userName,
+        isBot: false,
+        mode: mesa.mode,
+        prize,
+        ...(prizeLabel ? { prizeLabel } : {}),
+        reason: "loteria",
+        size: winningTabla.size,
+        cards: winningTabla.cards,
+        markedCards,
+        marker: settings.marker || "/markers/ifrijol.png",
+        deckSkinId: deckSkin.id || "classic",
+        timestamp: nowTs,
+      };
+
       update(ref(database, `mesas/${id}`), {
         winner: {
           name: userName,
           isBot: false,
           prize,
+          round,
           reason: "loteria",
-          timestamp: Date.now(),
+          timestamp: nowTs,
+          victory: victoryData,
         },
-        nextRoundAt: Date.now() + 60000,
+        nextRoundAt: null,
         prizePool: 0,
         serverPaused: true,
         status: "terminada",
       }).catch(() => {});
+
+      publishVictoryChat(victoryData);
 
       if (prize > 0) {
         setCoins(prev => {
@@ -879,7 +1079,7 @@ function JugarPage() {
       if (settings.effects) playSfx("winner");
       if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
     }
-  }, [marked, mesa, tablasActivas, settings, winDismissed, won, isHost, userName, id, isSpectator]);
+  }, [marked, mesa, tablasActivas, settings, deckSkin.id, winDismissed, won, isHost, userName, id, isSpectator]);
 
   function toggleMark(tablaId: string, card: number) {
     if (won || mesa?.winner || isSpectator) return;
@@ -981,16 +1181,15 @@ function JugarPage() {
       }
     }
 
-    // Avanzar de ronda si es torneo/sala VIP con varias rondas
-    let nextRound = mesa.currentRound || 1;
+    // Avanzar de ronda (en todas las salas: regulares y VIP)
+    const nextRound = (mesa.currentRound || 1) + 1;
     let nextMode = mesa.mode;
     const roundsList = Array.isArray(mesa.rounds)
       ? mesa.rounds
       : mesa.rounds
         ? Object.values(mesa.rounds)
         : [];
-    if (roundsList.length > 0 && nextRound < roundsList.length) {
-      nextRound += 1;
+    if (roundsList.length > 0 && nextRound <= roundsList.length) {
       nextMode = roundsList[nextRound - 1]?.mode || mesa.mode;
     }
 
@@ -1131,19 +1330,50 @@ function JugarPage() {
           if (playersList.length > 0) {
             const randomWinner = playersList[Math.floor(Math.random() * playersList.length)];
             const prize = mesa.prizePool || 0;
+            const nowTs = Date.now();
+            const round = mesa.currentRound || 1;
+            const pMarks = new Set(randomWinner.marked || []);
+            const bestTabla = (randomWinner.tablas || []).reduce<Tabla | null>((best, t) => {
+              if (!best) return t;
+              const bestCount = best.cards.filter((c) => pMarks.has(`${best.id}-${c}`)).length;
+              const curCount = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`)).length;
+              return curCount > bestCount ? t : best;
+            }, null);
+            const markedCards = bestTabla
+              ? bestTabla.cards.filter((c) => pMarks.has(`${bestTabla.id}-${c}`))
+              : [];
+            const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
+            const victoryData: VictoryPayload = {
+              round,
+              winnerName: randomWinner.name,
+              isBot: randomWinner.status === "disconnected",
+              mode: mesa.mode,
+              prize,
+              ...(prizeLabel ? { prizeLabel } : {}),
+              reason: "random_finish",
+              size: bestTabla?.size || mesa.size,
+              cards: bestTabla?.cards || [],
+              markedCards,
+              marker: randomWinner.marker || "/markers/ifrijol.png",
+              deckSkinId: randomWinner.deckSkinId || "classic",
+              timestamp: nowTs,
+            };
             update(ref(database, `mesas/${id}`), {
               winner: {
                 name: randomWinner.name,
                 isBot: randomWinner.status === "disconnected",
                 prize,
+                round,
                 reason: "random_finish",
-                timestamp: Date.now(),
+                timestamp: nowTs,
+                victory: victoryData,
               },
-              nextRoundAt: Date.now() + 60000,
+              nextRoundAt: null,
               prizePool: 0,
               serverPaused: true,
               status: "terminada",
             }).catch(() => {});
+            publishVictoryChat(victoryData);
           } else {
             setPaused(true);
           }
@@ -1181,7 +1411,9 @@ function JugarPage() {
     const card = mesa.deck[drawnIdx];
     if (!card || !mesa.players) return;
 
+    let winnerDeclared = false;
     Object.values(mesa.players).forEach((player: PlayerGameSession) => {
+      if (winnerDeclared) return;
       if (player.status !== "disconnected" && !player.botActive) return;
       if (!player.tablas || !Array.isArray(player.tablas) || player.tablas.length === 0) return;
 
@@ -1205,25 +1437,48 @@ function JugarPage() {
         }).catch(() => {});
 
         // Verificar si la computadora completó la tabla ganadora para el usuario ausente
-        const botWon = player.tablas.some((t) =>
+        const winningTabla = player.tablas.find((t) =>
           checkWin(mesa.mode, t.size, t.cards, (c) => playerMarkedSet.has(`${t.id}-${c}`))
         );
 
-        if (botWon && !mesa.winner) {
+        if (winningTabla && !mesa.winner) {
+          winnerDeclared = true;
           const prize = mesa.prizePool || 0;
+          const nowTs = Date.now();
+          const round = mesa.currentRound || 1;
+          const markedCards = winningTabla.cards.filter((c) => playerMarkedSet.has(`${winningTabla.id}-${c}`));
+          const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
+          const victoryData: VictoryPayload = {
+            round,
+            winnerName: player.name,
+            isBot: true,
+            mode: mesa.mode,
+            prize,
+            ...(prizeLabel ? { prizeLabel } : {}),
+            reason: "loteria",
+            size: winningTabla.size,
+            cards: winningTabla.cards,
+            markedCards,
+            marker: player.marker || "/markers/ifrijol.png",
+            deckSkinId: player.deckSkinId || "classic",
+            timestamp: nowTs,
+          };
           update(ref(database, `mesas/${id}`), {
             winner: {
               name: player.name,
               isBot: true,
               prize,
+              round,
               reason: "loteria",
-              timestamp: Date.now(),
+              timestamp: nowTs,
+              victory: victoryData,
             },
-            nextRoundAt: Date.now() + 60000,
+            nextRoundAt: null,
             prizePool: 0,
             serverPaused: true,
             status: "terminada",
           }).catch(() => {});
+          publishVictoryChat(victoryData);
         }
       }
     });
@@ -1257,7 +1512,7 @@ function JugarPage() {
     });
   }, [mesa?.players, userName]);
 
-  // Listener universal de ganador para premiar y festejar en todos los clientes
+  // Listener universal de ganador: premia y festeja únicamente al ganador (perdedores quedan en standby)
   const [awardedWinnerTimestamp, setAwardedWinnerTimestamp] = useState<number | null>(null);
 
   useEffect(() => {
@@ -1267,115 +1522,34 @@ function JugarPage() {
 
     setAwardedWinnerTimestamp(currentWinner.timestamp);
 
-    // Si el jugador local resultó ganador (por bot o al azar o sincronizado) y no ha cobrado
-    if (currentWinner.name === userName && currentWinner.prize > 0 && !won) {
-      setCoins((prev) => {
-        const nextCoins = prev + currentWinner.prize;
-        localStorage.setItem("garza:coins", nextCoins.toString());
-        window.dispatchEvent(new Event("garza:coins-updated"));
-        const user = getCurrentUser();
-        if (user && user.email) {
-          const key = encodeEmailKey(user.email);
-          update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
+    if (currentWinner.name === userName) {
+      if (!won) {
+        setWon(true);
+        if (currentWinner.prize > 0) {
+          setCoins((prev) => {
+            const nextCoins = prev + currentWinner.prize;
+            localStorage.setItem("garza:coins", nextCoins.toString());
+            window.dispatchEvent(new Event("garza:coins-updated"));
+            const user = getCurrentUser();
+            if (user && user.email) {
+              const key = encodeEmailKey(user.email);
+              update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
+            }
+            return nextCoins;
+          });
         }
-        return nextCoins;
-      });
-      if (settings.effects) playSfx("winner");
-      if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
-    } else if (currentWinner.name !== userName) {
-      if (settings.effects) playSfx("winner");
+        if (settings.effects) playSfx("winner");
+        if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
+      }
     }
   }, [mesa?.winner, userName, won, awardedWinnerTimestamp, settings.effects, settings.vibration]);
 
-  // Mostrar anuncio entre rondas automáticamente en salas regulares (cero anuncios en VIP)
-  const lastAdTimestampRef = useRef<number>(0);
+  // Asegurar que no haya anuncios automáticos sobre los perdedores en standby
   useEffect(() => {
     if (isAdFreeRoom) {
       setShowAd(false);
-      return;
     }
-    if (!mesa?.winner) return;
-    const ts = mesa.winner.timestamp || 1;
-    if (lastAdTimestampRef.current !== ts) {
-      lastAdTimestampRef.current = ts;
-      const timer = setTimeout(() => {
-        setShowAd(true);
-      }, 2500);
-      return () => clearTimeout(timer);
-    }
-  }, [mesa?.winner, isAdFreeRoom]);
-
-  // Contador de 60s para iniciar la siguiente ronda automáticamente
-  const [secondsLeft, setSecondsLeft] = useState<number>(60);
-
-  useEffect(() => {
-    if (!mesa?.winner || !mesa?.nextRoundAt) {
-      setSecondsLeft(60);
-      return;
-    }
-
-    const checkTimer = () => {
-      const now = Date.now();
-      const diff = Math.max(0, Math.ceil((mesa.nextRoundAt! - now) / 1000));
-      setSecondsLeft(diff);
-
-      if (diff <= 0 && isCaller) {
-        doRestart();
-      }
-    };
-
-    checkTimer();
-    const timer = setInterval(checkTimer, 500);
-    return () => clearInterval(timer);
-  }, [mesa?.winner, mesa?.nextRoundAt, isCaller]);
-
-  // Tabla resumen de ganadores del 1º hasta el último puesto
-  const leaderboard = useMemo(() => {
-    if (!mesa?.players) return [];
-    const playersList = Object.values(mesa.players);
-    if (playersList.length === 0) return [];
-
-    const winnerName = mesa.winner?.name;
-    const isVipRound = Boolean(mesa.isVip && mesa.rounds && mesa.currentRound);
-    const roundPrize = isVipRound
-      ? (mesa.rounds?.[(mesa.currentRound || 1) - 1]?.prize || `${mesa.winner?.prize || 0} 🪙`)
-      : `${mesa.winner?.prize || 0} 🪙`;
-
-    const totalCells = mesa.size === "5x5" ? 25 : 16;
-
-    const evaluated = playersList.map((p) => {
-      const pMarks = new Set(p.marked || []);
-      let bestCount = 0;
-      if (p.tablas && Array.isArray(p.tablas)) {
-        p.tablas.forEach((t) => {
-          const matched = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`)).length;
-          if (matched > bestCount) bestCount = matched;
-        });
-      }
-      const isWinner = p.name === winnerName;
-      return {
-        name: p.name,
-        isWinner,
-        isLocal: p.name === userName,
-        isBot: Boolean(p.status === "disconnected" || p.botActive),
-        bestCount: isWinner ? totalCells : bestCount,
-        totalCells,
-      };
-    });
-
-    evaluated.sort((a, b) => {
-      if (a.isWinner) return -1;
-      if (b.isWinner) return 1;
-      if (b.bestCount !== a.bestCount) return b.bestCount - a.bestCount;
-      return a.name.localeCompare(b.name);
-    });
-
-    return evaluated.map((item, idx) => ({
-      ...item,
-      rank: idx + 1,
-      prizeText: item.isWinner ? roundPrize : "—",
-    }));
-  }, [mesa?.players, mesa?.winner, mesa?.isVip, mesa?.rounds, mesa?.currentRound, mesa?.size, userName]);
+  }, [isAdFreeRoom]);
 
   if (loading) return <BrandBackground><div className="grid min-h-[100dvh] place-items-center text-white">Cargando...</div></BrandBackground>;
   
@@ -1534,119 +1708,50 @@ function JugarPage() {
 
 
 
-        {/* TABLA DE GANADORES Y RESUMEN DE LA RONDA CON CONTADOR AUTOMÁTICO */}
-        {(won || Boolean(mesa?.winner)) && !winDismissed && (
+        {/* CELEBRACIÓN DE VICTORIA EXCLUSIVA PARA EL GANADOR (CON CONFETI) */}
+        {(won || (Boolean(mesa?.winner) && mesa?.winner?.name === userName)) && !winDismissed && (
           <div className="absolute inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-md animate-fade-in overflow-hidden">
             {/* Fondo de gloria de victoria (rayos dorados en 360 grados y destellos celestiales) */}
             <VictorySunburst />
-            
-            <div className="bg-gradient-to-b from-[#1c103e] via-[#100827] to-[#070312] p-4 sm:p-5 rounded-3xl shadow-[0_10px_50px_rgba(245,158,11,0.35)] border-2 border-amber-400 w-full max-w-md animate-modal-in relative z-10 flex flex-col gap-3 max-h-[92vh] overflow-hidden">
-              
+            {settings.confetti && <VictoryConfetti />}
+
+            <div className="bg-gradient-to-b from-[#1c103e] via-[#100827] to-[#070312] p-4 sm:p-5 rounded-3xl shadow-[0_10px_50px_rgba(245,158,11,0.35)] border-2 border-amber-400 w-full max-w-md animate-modal-in relative z-30 flex flex-col gap-3 max-h-[92vh] overflow-y-auto hide-scrollbar">
               {/* Header */}
               <div className="text-center shrink-0">
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider mb-1 shadow-sm">
                   <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Resumen de la Ronda {mesa?.currentRound ? `#${mesa.currentRound}` : ""}</span>
+                  <span>Ronda #{mesa?.winner?.round || mesa?.currentRound || 1}</span>
                 </div>
                 <h2 className="text-3xl sm:text-4xl font-black bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-500 bg-clip-text text-transparent drop-shadow-[0_2px_12px_rgba(245,158,11,0.5)] tracking-wide">
                   {mesa?.winner?.reason === "random_finish" ? "¡Fin de Partida!" : "¡LOTERÍA!"}
                 </h2>
-                <p className="text-white/80 text-xs mt-1">
-                  Ganador: <strong className="text-amber-300 font-extrabold text-sm">{mesa?.winner?.name || "Jugador"}</strong>
-                  {mesa?.winner?.isBot && <span className="text-amber-300 ml-1 font-bold">(🤖 Computadora)</span>}
-                  {mesa?.winner?.reason === "random_finish" && <span className="block text-[11px] text-white/50 mt-0.5">Baraja agotada — Ganador asignado al azar</span>}
+                <p className="text-white/85 text-xs mt-1">
+                  ¡Felicidades, <strong className="text-amber-300 font-extrabold text-sm">{mesa?.winner?.name || userName}</strong>!
+                  {mesa?.winner?.reason === "random_finish" && (
+                    <span className="block text-[11px] text-white/50 mt-0.5">Baraja agotada — Ganaste la ronda</span>
+                  )}
                 </p>
-                {/* Premio entregado al ganador */}
-                {mesa?.winner?.prize && mesa.winner.prize > 0 && (
+                {mesa?.winner?.victory?.prizeLabel ? (
+                  <div className="mt-2 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-[0_4px_15px_rgba(245,158,11,0.4)] animate-pop-in">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Premio: {mesa.winner.victory.prizeLabel}</span>
+                  </div>
+                ) : mesa?.winner?.prize && mesa.winner.prize > 0 ? (
                   <div className="mt-2 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-[0_4px_15px_rgba(245,158,11,0.4)] animate-pop-in">
                     <CoinAnimation className="w-4 h-4" />
                     <span>Premio: +{mesa.winner.prize.toLocaleString()} monedas acreditadas</span>
                   </div>
-                )}
+                ) : null}
               </div>
 
-              {/* Leaderboard Table / Resumen de Ganadores */}
-              <div className="flex-1 overflow-y-auto pr-1 space-y-2 hide-scrollbar min-h-[140px] max-h-[300px]">
-                <div className="text-[10px] font-black text-white/50 uppercase tracking-wider flex items-center justify-between px-2 pb-1 border-b border-white/10">
-                  <span>Puesto & Jugador</span>
-                  <span>Premio</span>
+              {/* Tabla ganadora con fichas */}
+              {mesa?.winner?.victory?.cards && mesa.winner.victory.cards.length > 0 && (
+                <div className="w-full max-w-[240px] mx-auto shrink-0">
+                  <WinningBoardSnapshot victory={mesa.winner.victory} fallbackDeckSkinId={deckSkin.id} />
                 </div>
+              )}
 
-                {leaderboard.map((entry) => {
-                  const isGold = entry.rank === 1;
-                  const isSilver = entry.rank === 2;
-                  const isBronze = entry.rank === 3;
-                  
-                  return (
-                    <div
-                      key={entry.name}
-                      className={`flex items-center justify-between p-2.5 rounded-2xl transition-all border ${
-                        isGold
-                          ? "bg-gradient-to-r from-amber-500/25 via-yellow-500/15 to-transparent border-amber-400/60 shadow-md shadow-amber-500/15"
-                          : entry.isLocal
-                          ? "bg-cyan-500/15 border-cyan-400/40"
-                          : "bg-white/5 border-white/10"
-                      }`}
-                    >
-                      {/* Left: Rank & Player info */}
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className={`w-7 h-7 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                          isGold
-                            ? "bg-gradient-to-br from-amber-300 to-yellow-500 text-slate-950 shadow-md"
-                            : isSilver
-                            ? "bg-slate-300 text-slate-900"
-                            : isBronze
-                            ? "bg-amber-700/80 text-amber-100"
-                            : "bg-white/10 text-white/70"
-                        }`}>
-                          {isGold ? "🥇" : isSilver ? "🥈" : isBronze ? "🥉" : `#${entry.rank}`}
-                        </div>
-
-                        <div className="truncate">
-                          <div className="text-xs font-bold text-white flex items-center gap-1.5 truncate">
-                            <span className="truncate">{entry.name}</span>
-                            {entry.isLocal && (
-                              <span className="text-[9px] bg-cyan-400/20 text-cyan-300 px-1.5 py-0.2 rounded font-black border border-cyan-400/40 shrink-0">
-                                Tú
-                              </span>
-                            )}
-                            {entry.isBot && (
-                              <span className="text-[9px] bg-amber-400/20 text-amber-300 px-1.5 py-0.2 rounded font-black border border-amber-400/40 shrink-0">
-                                🤖 Bot
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-white/50 flex items-center gap-1 mt-0.5">
-                            {entry.isWinner ? (
-                              <span className="text-emerald-400 font-bold flex items-center gap-1">
-                                <Check className="w-3 h-3" /> ¡Lotería!
-                              </span>
-                            ) : (
-                              <span>{entry.bestCount} de {entry.totalCells} cartas</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Right: Prize Column */}
-                      <div className="shrink-0 pl-2">
-                        {entry.isWinner ? (
-                          <span className="inline-flex items-center gap-1.5 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-xs px-3 py-1 rounded-full shadow-lg shadow-amber-500/30">
-                            <CoinAnimation className="w-3.5 h-3.5" />
-                            <span>{entry.prizeText}</span>
-                          </span>
-                        ) : (
-                          <span className="text-white/30 text-xs font-bold px-2">
-                            {entry.prizeText}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* VIP 0-Ads Notice vs Standard Notice */}
+              {/* VIP 0-Ads Notice */}
               {mesa?.isVip ? (
                 <div className="flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-bold">
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -1654,32 +1759,23 @@ function JugarPage() {
                 </div>
               ) : null}
 
-              {/* Auto Countdown & Control Bar */}
+              {/* Control Bar */}
               <div className="shrink-0 flex flex-col gap-2 pt-1 border-t border-white/10">
-                {/* Countdown Timer Display */}
-                <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/40 border border-white/10 text-xs">
-                  <div className="flex items-center gap-2 text-white/80 font-bold">
-                    <TimerIcon className="w-4 h-4 text-amber-400 animate-spin" />
-                    <span>Siguiente ronda automática:</span>
-                  </div>
-                  <span className="font-black text-sm text-[color:var(--brand-gold)] font-mono">
-                    {Math.floor(secondsLeft / 60)}:{(secondsLeft % 60).toString().padStart(2, "0")}
-                  </span>
-                </div>
-
-                {/* Host Start Immediately button */}
                 {isHost ? (
                   <button
                     onClick={restart}
                     className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-95 hover:brightness-105 transition flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    <span>Comenzar Siguiente Ronda Ya</span>
+                    <span>Iniciar Siguiente Ronda</span>
                   </button>
                 ) : (
-                  <div className="text-center text-[11px] text-white/50 py-0.5 font-semibold animate-pulse">
-                    Comenzará al terminar el tiempo o si el anfitrión le da comenzar.
-                  </div>
+                  <button
+                    onClick={() => setWinDismissed(true)}
+                    className="w-full py-3 px-4 rounded-full font-black text-sm bg-white/15 hover:bg-white/20 text-white border border-white/20 active:scale-95 transition cursor-pointer"
+                  >
+                    Cerrar y esperar siguiente ronda
+                  </button>
                 )}
 
                 <div className="flex items-center justify-between gap-2">
@@ -1698,20 +1794,21 @@ function JugarPage() {
                     Salir al Menú
                   </button>
                   <button
-                    onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa.id } })}
+                    onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
                     className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 hover:text-white text-xs font-bold transition active:scale-95 border border-white/10 text-center"
                   >
                     Salir a la sala
                   </button>
-                  <button
-                    onClick={() => setWinDismissed(true)}
-                    className="py-2 px-2.5 rounded-xl bg-transparent hover:bg-white/5 text-white/40 hover:text-white text-xs font-medium transition text-center"
-                  >
-                    Ver cartas
-                  </button>
+                  {isHost && (
+                    <button
+                      onClick={() => setWinDismissed(true)}
+                      className="py-2 px-2.5 rounded-xl bg-transparent hover:bg-white/5 text-white/50 hover:text-white text-xs font-medium transition text-center"
+                    >
+                      Ver mesa
+                    </button>
+                  )}
                 </div>
               </div>
-
             </div>
           </div>
         )}
@@ -1920,6 +2017,40 @@ function JugarPage() {
                           <div ref={chatModalScrollRef} className="flex-1 overflow-y-auto space-y-3 mb-4 pr-2 hide-scrollbar">
                             {chatMsgs.length === 0 && <p className="text-white/50 text-center text-sm mt-10">No hay mensajes aún.</p>}
                             {chatMsgs.map(msg => {
+                              if (msg.type === "victory" && msg.victory) {
+                                return (
+                                  <div key={msg.id} className="w-full my-1">
+                                    <div className="rounded-2xl bg-gradient-to-br from-amber-500/20 via-yellow-500/10 to-slate-900/80 border border-amber-400/50 p-3 shadow-lg flex items-center justify-between gap-3">
+                                      <div className="flex items-center gap-2.5 min-w-0">
+                                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-300 to-yellow-500 text-slate-950 flex items-center justify-center shrink-0 shadow">
+                                          <Trophy className="w-5 h-5" />
+                                        </div>
+                                        <div className="min-w-0">
+                                          <div className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                                            ¡Lotería! · Ronda {msg.victory.round}
+                                          </div>
+                                          <div className="text-sm font-extrabold text-white truncate">
+                                            Victoria Ronda {msg.victory.round} {msg.victory.winnerName}
+                                          </div>
+                                          {msg.victory.prizeLabel && (
+                                            <div className="text-[11px] text-amber-200/85 font-semibold truncate">
+                                              Premio: {msg.victory.prizeLabel}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedVictory(msg.victory!)}
+                                        className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-xs shadow-md active:scale-95 hover:brightness-105 transition cursor-pointer"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span>Ver más</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              }
                               const isMe = msg.sender === userName;
                               const stickerSrc = getStickerSrc(msg.text);
                               return (
@@ -2433,6 +2564,28 @@ function JugarPage() {
             {/* Live messages feed */}
             <div className="flex-1 overflow-y-auto gap-1 py-1 pr-1 flex flex-col-reverse hide-scrollbar">
               {[...chatMsgs.slice(-10)].reverse().map((msg, idx) => {
+                if (msg.type === "victory" && msg.victory) {
+                  return (
+                    <div
+                      key={msg.id || idx}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedVictory(msg.victory!);
+                      }}
+                      className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-xl bg-gradient-to-r from-amber-500/25 via-yellow-500/15 to-amber-500/10 border border-amber-400/50 hover:border-amber-300 cursor-pointer active:scale-[0.98] transition shrink-0"
+                    >
+                      <div className="flex items-center gap-1 min-w-0">
+                        <Trophy className="w-3 h-3 text-amber-400 shrink-0" />
+                        <span className="text-[10px] font-extrabold text-amber-200 truncate">
+                          Victoria Ronda {msg.victory.round} {msg.victory.winnerName}
+                        </span>
+                      </div>
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[8.5px] font-black uppercase tracking-wide">
+                        Ver más
+                      </span>
+                    </div>
+                  );
+                }
                 const stickerSrc = getStickerSrc(msg.text);
                 return (
                   <div
@@ -2484,9 +2637,11 @@ function JugarPage() {
           <div 
             onClick={
               isHost
-                ? drawnIdx < 0
-                  ? handleStartGame
-                  : handleNextCard
+                ? mesa?.winner
+                  ? restart
+                  : drawnIdx < 0
+                    ? handleStartGame
+                    : handleNextCard
                 : undefined
             }
             className={`w-[84px] sm:w-[94px] h-[116px] shrink-0 p-1 flex items-center justify-center relative select-none transition-transform ${
@@ -2494,9 +2649,11 @@ function JugarPage() {
             }`}
             title={
               isHost
-                ? drawnIdx < 0
-                  ? "Toca para iniciar partida (¡Corre y se va!)"
-                  : "Toca para sacar la siguiente carta"
+                ? mesa?.winner
+                  ? "Toca para iniciar la siguiente ronda"
+                  : drawnIdx < 0
+                    ? "Toca para iniciar partida (¡Corre y se va!)"
+                    : "Toca para sacar la siguiente carta"
                 : undefined
             }
           >
@@ -2813,7 +2970,9 @@ function JugarPage() {
             
             <button
               type="button"
+              disabled={Boolean(mesa?.winner)}
               onClick={() => {
+                if (mesa?.winner) return;
                 if (drawnIdx < 0) {
                   handleStartGame();
                 } else {
@@ -2822,7 +2981,11 @@ function JugarPage() {
                   update(ref(database, `mesas/${id}`), { serverPaused: nextPaused }).catch(() => {});
                 }
               }}
-              className="bg-[#F25A2A] hover:bg-[#ff6838] w-[44px] h-[44px] shrink-0 rounded-full flex items-center justify-center shadow-lg border border-[#F25A2A] active:scale-95 transition-transform cursor-pointer"
+              className={`bg-[#F25A2A] w-[44px] h-[44px] shrink-0 rounded-full flex items-center justify-center shadow-lg border border-[#F25A2A] transition-transform ${
+                mesa?.winner
+                  ? "opacity-40 cursor-not-allowed"
+                  : "hover:bg-[#ff6838] active:scale-95 cursor-pointer"
+              }`}
               title={paused || drawnIdx < 0 ? "Reanudar avance automático" : "Pausar avance automático"}
             >
               {paused || drawnIdx < 0 ? (
@@ -2832,7 +2995,16 @@ function JugarPage() {
               )}
             </button>
 
-            {drawnIdx < 0 ? (
+            {mesa?.winner ? (
+              <button
+                type="button"
+                onClick={restart}
+                className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-current shrink-0" />
+                <span>Iniciar Siguiente Ronda</span>
+              </button>
+            ) : drawnIdx < 0 ? (
               <button 
                 type="button"
                 onClick={handleStartGame}
@@ -2856,6 +3028,74 @@ function JugarPage() {
                 <span>{drawnIdx >= (mesa?.deck?.length || 54) - 1 ? "Fin de baraja" : "Siguiente"}</span>
               </button>
             )}
+          </div>
+        )}
+
+        {/* VICTORY DETAIL POP-UP FROM CHAT ("Ver más") */}
+        {selectedVictory && (
+          <div
+            onClick={() => setSelectedVictory(null)}
+            className="fixed inset-0 z-[70] bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-md animate-fade-in overflow-hidden"
+          >
+            <VictorySunburst />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-gradient-to-b from-[#1c103e] via-[#100827] to-[#070312] p-4 sm:p-5 rounded-3xl shadow-[0_10px_50px_rgba(245,158,11,0.35)] border-2 border-amber-400 w-full max-w-md animate-modal-in relative z-20 flex flex-col gap-3 max-h-[92vh] overflow-y-auto hide-scrollbar"
+            >
+              <button
+                type="button"
+                onClick={() => setSelectedVictory(null)}
+                aria-label="Cerrar"
+                className="absolute top-3 right-3 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white/75 hover:text-white flex items-center justify-center transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+
+              <div className="text-center shrink-0 pt-1">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider mb-1 shadow-sm">
+                  <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                  <span>
+                    Ronda {selectedVictory.round} · {MODE_META[selectedVictory.mode]?.label || selectedVictory.mode}
+                  </span>
+                </div>
+                <h2 className="text-3xl sm:text-4xl font-black bg-gradient-to-r from-yellow-300 via-amber-400 to-yellow-500 bg-clip-text text-transparent drop-shadow-[0_2px_12px_rgba(245,158,11,0.5)] tracking-wide">
+                  {selectedVictory.reason === "random_finish" ? "¡Fin de Partida!" : "¡LOTERÍA!"}
+                </h2>
+                <p className="text-white/85 text-xs mt-1">
+                  Ganador: <strong className="text-amber-300 font-extrabold text-sm">{selectedVictory.winnerName}</strong>
+                  {selectedVictory.isBot && <span className="text-amber-300 ml-1 font-bold">(🤖 Computadora)</span>}
+                </p>
+                {selectedVictory.prizeLabel ? (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-md">
+                    <Trophy className="w-3.5 h-3.5" />
+                    <span>Premio: {selectedVictory.prizeLabel}</span>
+                  </div>
+                ) : selectedVictory.prize > 0 ? (
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-black text-xs shadow-md">
+                    <CoinAnimation className="w-4 h-4" />
+                    <span>Premio: +{selectedVictory.prize.toLocaleString()} monedas</span>
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="w-full max-w-[280px] mx-auto shrink-0">
+                <WinningBoardSnapshot victory={selectedVictory} fallbackDeckSkinId={deckSkin.id} />
+              </div>
+
+              {selectedVictory.cards && selectedVictory.cards.length > 0 && (
+                <p className="text-center text-[11px] text-white/60 font-semibold">
+                  {selectedVictory.markedCards.length} de {selectedVictory.cards.length} cartas marcadas con su ficha
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setSelectedVictory(null)}
+                className="w-full py-2.5 rounded-full bg-white/15 hover:bg-white/20 text-white font-bold text-sm border border-white/15 active:scale-95 transition cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         )}
 

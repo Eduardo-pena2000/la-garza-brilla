@@ -275,7 +275,7 @@ export function InicioView({
     window.dispatchEvent(new Event("garza:coins-updated"));
 
     if (promo.type === "chest") {
-      const chestConfig = CHESTS.find((c) => c.id === promo.chestId) || CHESTS[2];
+      const chestConfig = CHESTS.find((c) => c.id === promo.chestId) || CHESTS[0];
       const generated = openChest(chestConfig);
       setSelectedPromoOffer(null);
       setActiveChest(chestConfig);
@@ -315,62 +315,39 @@ export function InicioView({
   // Ofertas de la Tienda y Especial de Temporada
   const seasonalStorePromos = [
     {
-      id: "promo-halloween-chest",
+      id: "promo-silver-chest",
       type: "chest",
-      chestId: "magico",
-      title: "Cofre de Ultratumba",
-      subtitle: "Especial de Halloween",
-      desc: "Probabilidad x2 de legendarias y botín místico",
-      price: 1200,
+      chestId: "plata",
+      title: "Cofre de Plata",
+      subtitle: "1 objeto aleatorio sorpresa",
+      desc: "Consigue un sticker, marcador o con suerte un tapete de mesa",
+      price: 250,
       isCoins: true,
-      badge: "🎃 TEMPORADA",
-      badgeColor: "bg-purple-500/25 text-purple-300 border-purple-400/40",
-      image: "/chests/chest_magical.jpg",
-      glowColor: "rgba(168, 85, 247, 0.5)",
+      badge: "🪙 PLATA",
+      badgeColor: "bg-slate-400/25 text-slate-200 border-slate-300/40",
+      image: "/chests/chest_silver_closed.png",
+      glowColor: "rgba(148, 163, 184, 0.5)",
       content: [
-        { label: "Monedas de Oro", value: "1,200 - 3,000 Monedas", sub: "Garantizadas al instante", icon: "coins" },
-        { label: "Cartas de Lotería", value: "5 Cartas Aseguradas", sub: "2 de rareza Épica o superior", icon: "cards" },
-        { label: "Especial Halloween", value: "x2 Probabilidad Legendaria", sub: "Mayor probabilidad de cartas míticas", icon: "sparkles" },
-        { label: "Bonus de Temporada", value: "Stickers de Terror", sub: "La Llorona, Fantasma y Calabaza", icon: "gift" },
+        { label: "Botín Aleatorio", value: "1 Objeto Coleccionable", sub: "Sticker, emoji, marcador o tapete de fondo", icon: "gift" },
+        { label: "Suerte de Tapete", value: "Tapetes de Mesa", sub: "Con suerte desbloquea un fondo para partidas", icon: "sparkles" },
       ],
     },
     {
       id: "promo-gold-chest",
       type: "chest",
       chestId: "oro",
-      title: "Cofre de Oro Imperial",
-      subtitle: "Botín Seguro de Monedas",
-      desc: "Monedas gigantes y cartas especiales garantizadas",
-      price: 800,
+      title: "Cofre de Oro",
+      subtitle: "2 objetos al azar + monedas aseguradas",
+      desc: "2 objetos aleatorios y entre 100 y 300 monedas garantizadas",
+      price: 1000,
       isCoins: true,
-      badge: "⭐ POPULAR",
+      badge: "⭐ ORO",
       badgeColor: "bg-amber-500/25 text-amber-300 border-amber-400/40",
-      image: "/chests/chest_gold.jpg",
+      image: "/chests/chest_gold_closed.png",
       glowColor: "rgba(245, 158, 11, 0.5)",
       content: [
-        { label: "Monedas de Oro", value: "1,000 - 2,500 Monedas", sub: "Botín gigante asegurado", icon: "coins" },
-        { label: "Cartas de Lotería", value: "4 Cartas Aseguradas", sub: "1 Carta Especial garantizada", icon: "cards" },
-        { label: "Cosméticos", value: "Marcador Frijol de Oro", sub: "Skin especial para marcar en juego", icon: "sparkles" },
-      ],
-    },
-    {
-      id: "promo-legendary-chest",
-      type: "chest",
-      chestId: "legendario",
-      title: "Gran Cofre de La Garza",
-      subtitle: "Cofre Supremo Legendario",
-      desc: "¡Carta dorada legendaria 100% asegurada!",
-      price: 2500,
-      isCoins: true,
-      badge: "👑 LEGENDARIO",
-      badgeColor: "bg-cyan-500/25 text-cyan-300 border-cyan-400/40",
-      image: "/chests/chest_magical.jpg",
-      glowColor: "rgba(6, 182, 212, 0.6)",
-      content: [
-        { label: "Monedas de Oro", value: "6,000 - 15,000 Monedas", sub: "La mayor fortuna en monedas del juego", icon: "coins" },
-        { label: "Carta Legendaria", value: "¡1 Legendaria 100% Garantizada!", sub: "Una carta dorada mística para tus barajas", icon: "sparkles" },
-        { label: "Cartas de Lotería", value: "6 Cartas de Lotería", sub: "Selección de las cartas más codiciadas", icon: "cards" },
-        { label: "Insignia de Perfil", value: "Corona Real Exclusiva", sub: "Distintivo legendario en salas y chat", icon: "crown" },
+        { label: "Monedas de Oro", value: "100 - 300 Monedas", sub: "Premio en monedas asegurado al instante", icon: "coins" },
+        { label: "Objetos Aleatorios", value: "2 Objetos Garantizados", sub: "Stickers, marcadores, tapetes o barajas", icon: "sparkles" },
       ],
     },
     {
@@ -460,11 +437,7 @@ export function InicioView({
             }`}
           >
             <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
-              {tutorialStep === "roulette" ? (
-                <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
-              ) : (
-                <img src="/roulette/wheel_disc.png" alt="Ruleta" className="w-full h-full object-contain drop-shadow" />
-              )}
+              <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
             </div>
             <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200">
               Ruleta

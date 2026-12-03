@@ -1,7 +1,7 @@
 import { DECK } from "@/lib/deck";
 import { DECK_SKINS } from "@/lib/deckSkins";
 
-export type ChestId = "madera" | "plata" | "oro" | "magico" | "legendario" | "temporada";
+export type ChestId = "plata" | "oro";
 export type RewardType = "coins" | "marker" | "sticker" | "emoji" | "wallpaper" | "deck" | "card" | "title";
 export type Rarity = "comun" | "especial" | "epica" | "legendaria";
 
@@ -39,114 +39,43 @@ export interface ChestConfig {
 
 export const CHESTS: ChestConfig[] = [
   {
-    id: "madera",
-    name: "Cofre Diario Gratis",
-    subtitle: "Regalo del día de La Garza",
-    price: 0,
-    isFree: true,
-    freeCooldownHours: 4,
-    image: "/chests/chest_wooden_closed.png",
-    openImage: "/chests/chest_wooden_open.png",
-    rarity: "comun",
-    badge: "GRATIS",
-    color: "from-amber-900/60 via-amber-800/40 to-[#120a1f]",
-    glowColor: "rgba(245, 158, 11, 0.4)",
-    minCoins: 80,
-    maxCoins: 250,
-    totalCards: 2,
-    perks: ["~80 - 250 Monedas (por suerte)", "Probabilidad de Sticker o Emoji común", "Cada 4 horas gratis"],
-  },
-  {
     id: "plata",
     name: "Cofre de Plata",
-    subtitle: "Ideal para iniciar tu botín",
+    subtitle: "1 objeto aleatorio sorpresa",
     price: 250,
     image: "/chests/chest_silver_closed.png",
     openImage: "/chests/chest_silver_open.png",
     rarity: "comun",
-    badge: "CLÁSICO",
+    badge: "PLATA",
     color: "from-slate-700/60 via-slate-800/40 to-[#0e1222]",
-    glowColor: "rgba(148, 163, 184, 0.6)",
-    minCoins: 150,
-    maxCoins: 500,
-    totalCards: 3,
-    perks: ["~150 - 500 Monedas (por suerte)", "Probabilidad de Stickers & Emojis", "Chance de Marcadores y Tapetes", "Chance de Baraja Michis/Lomitos"],
+    glowColor: "rgba(148, 163, 184, 0.65)",
+    minCoins: 0,
+    maxCoins: 0,
+    totalCards: 1,
+    perks: [
+      "1 objeto aleatorio (sticker, emoji, marcador o tapete)",
+      "Sin monedas — puro premio coleccionable",
+      "Con suerte te sale un tapete de fondo",
+    ],
   },
   {
     id: "oro",
     name: "Cofre de Oro",
-    subtitle: "Monedas, stickers y tapetes",
-    price: 800,
+    subtitle: "2 objetos al azar + 100 a 300 monedas",
+    price: 1000,
     image: "/chests/chest_gold_closed.png",
     openImage: "/chests/chest_gold_open.png",
     rarity: "especial",
-    badge: "POPULAR",
+    badge: "ORO",
     color: "from-yellow-600/60 via-amber-700/40 to-[#1e1306]",
-    glowColor: "rgba(251, 191, 36, 0.75)",
-    minCoins: 500,
-    maxCoins: 1600,
-    totalCards: 4,
-    perks: ["~500 - 1,600 Monedas (por suerte)", "Probabilidad de Stickers Especiales", "Tapetes Tradicionales & Fichas", "Chance de Baraja Michis/Lomitos"],
-  },
-  {
-    id: "magico",
-    name: "Cofre Mágico",
-    subtitle: "Poder arcano y fondos épicos",
-    price: 1800,
-    image: "/chests/chest_magical_closed.png",
-    openImage: "/chests/chest_magical_open.png",
-    rarity: "epica",
-    badge: "ÉPICO",
-    color: "from-purple-800/60 via-fuchsia-900/40 to-[#170a2a]",
-    glowColor: "rgba(217, 70, 239, 0.8)",
-    minCoins: 1200,
-    maxCoins: 3800,
-    totalCards: 5,
-    perks: ["~1,200 - 3,800 Monedas (por suerte)", "Alta probabilidad de Artículos Épicos", "Tapete Cempasúchil & Gema Obsidiana", "Mayor suerte de Baraja Michis/Lomitos"],
-  },
-  {
-    id: "legendario",
-    name: "Gran Cofre de La Garza",
-    subtitle: "El cofre supremo con premio asegurado",
-    price: 4500,
-    image: "/chests/chest_legendary_closed.png",
-    openImage: "/chests/chest_legendary_open.png",
-    rarity: "legendaria",
-    badge: "¡LEGENDARIO!",
-    color: "from-cyan-600/50 via-teal-700/40 to-[#0a1f24]",
-    glowColor: "rgba(6, 182, 212, 0.95)",
-    minCoins: 3500,
-    maxCoins: 9500,
-    totalCards: 6,
-    guaranteedRarity: "legendaria",
+    glowColor: "rgba(251, 191, 36, 0.8)",
+    minCoins: 100,
+    maxCoins: 300,
+    totalCards: 3,
     perks: [
-      "~3,500 - 9,500 Monedas (por suerte)",
-      "¡Sticker o Artículo Épico/Legendario Asegurado!",
-      "Corona de Oro Real o Tapete Casino",
-      "25% Suerte de Baraja Michis o Lomitos",
-    ],
-  },
-  {
-    id: "temporada",
-    name: "Cofre Mítico de Temporada",
-    subtitle: "¡Tiempo Limitado! Alta probabilidad mítica",
-    price: 6500,
-    isSeasonal: true,
-    image: "/chests/chest_legendary_closed.png",
-    openImage: "/chests/chest_legendary_open.png",
-    rarity: "legendaria",
-    badge: "¡TEMPORADA!",
-    color: "from-pink-600/60 via-purple-700/50 to-[#1a0826]",
-    glowColor: "rgba(236, 72, 153, 0.95)",
-    minCoins: 5000,
-    maxCoins: 15000,
-    totalCards: 6,
-    guaranteedRarity: "legendaria",
-    perks: [
-      "~5,000 - 15,000 Monedas (por suerte)",
-      "¡Sticker Legendario Exclusivo Asegurado!",
-      "35% Suerte de Baraja Michis o Lomitos",
-      "Disponible por Tiempo Limitado",
+      "100 - 300 Monedas aseguradas",
+      "2 objetos aleatorios garantizados",
+      "Mayor suerte de Tapetes, Marcadores y Stickers",
     ],
   },
 ];
@@ -285,17 +214,74 @@ function getOwnedItemIdsSafely(): string[] {
   }
 }
 
-/** 
- * Sistema de apertura de cofres por probabilidad:
- * - El oro es un rango aproximado (minCoins a maxCoins) por suerte.
- * - Los objetos NO están garantizados en cofres baratos; se tiran por porcentaje de suerte.
- * - Solo el cofre más caro (legendario / temporada) garantiza 1 sticker o artículo asegurado.
- * - Las barajas temáticas (Michis y Lomitos) salen por probabilidad/suerte, nada garantizado.
+function pickRandomFromPool(
+  pool: RewardItem[],
+  excludeIds: Set<string>,
+  ownedIds: string[]
+): RewardItem | null {
+  const available = pool.filter((item) => !excludeIds.has(item.id));
+  if (available.length === 0) return null;
+  const unowned = available.filter((item) => !ownedIds.includes(item.id));
+  const candidates = unowned.length > 0 ? unowned : available;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+function pickRandomCatalogItem(excludeIds: Set<string>, luckBoost: boolean): RewardItem {
+  const ownedIds = getOwnedItemIdsSafely();
+  const roll = Math.random();
+
+  let primaryPool: RewardItem[];
+  if (luckBoost) {
+    // Cofre de Oro: mejor probabilidad de tapetes, marcadores y barajas
+    if (roll < 0.48) primaryPool = SPECIAL_STICKERS;
+    else if (roll < 0.62) primaryPool = SPECIAL_EMOJIS;
+    else if (roll < 0.77) primaryPool = SPECIAL_MARKERS;
+    else if (roll < 0.94) primaryPool = SPECIAL_WALLPAPERS;
+    else primaryPool = SPECIAL_DECKS;
+  } else {
+    // Cofre de Plata: 1 objeto aleatorio (stickers, emojis, marcadores o, con suerte, un tapete)
+    if (roll < 0.55) primaryPool = SPECIAL_STICKERS;
+    else if (roll < 0.70) primaryPool = SPECIAL_EMOJIS;
+    else if (roll < 0.85) primaryPool = SPECIAL_MARKERS;
+    else if (roll < 0.97) primaryPool = SPECIAL_WALLPAPERS;
+    else primaryPool = SPECIAL_DECKS;
+  }
+
+  const chosen = pickRandomFromPool(primaryPool, excludeIds, ownedIds);
+  if (chosen) {
+    excludeIds.add(chosen.id);
+    return chosen;
+  }
+
+  const allCatalog = [
+    ...SPECIAL_STICKERS,
+    ...SPECIAL_EMOJIS,
+    ...SPECIAL_MARKERS,
+    ...SPECIAL_WALLPAPERS,
+    ...SPECIAL_DECKS,
+  ];
+  const fallback =
+    pickRandomFromPool(allCatalog, excludeIds, ownedIds) ||
+    allCatalog[Math.floor(Math.random() * allCatalog.length)];
+  excludeIds.add(fallback.id);
+  return fallback;
+}
+
+/**
+ * Sistema de apertura de cofres:
+ * - Cofre de Plata: 1 objeto aleatorio (sin monedas).
+ * - Cofre de Oro: 100 a 300 monedas aseguradas + 2 objetos aleatorios.
  */
 export function openChest(chest: ChestConfig): RewardItem[] {
   const rewards: RewardItem[] = [];
+  const usedIds = new Set<string>();
 
-  // 1. Monedas con rango aproximado según la suerte
+  if (chest.id === "plata") {
+    rewards.push(pickRandomCatalogItem(usedIds, false));
+    return rewards;
+  }
+
+  // Cofre de Oro: premio de monedas asegurado (100 - 300) + 2 objetos aleatorios
   const coinAmount = Math.floor(
     Math.random() * (chest.maxCoins - chest.minCoins + 1) + chest.minCoins
   );
@@ -303,153 +289,16 @@ export function openChest(chest: ChestConfig): RewardItem[] {
     id: `coins_${Date.now()}`,
     type: "coins",
     title: `${coinAmount.toLocaleString()} Monedas`,
-    description: "Oro por suerte para tu botín",
+    description: "Premio asegurado del Cofre de Oro",
     amount: coinAmount,
-    rarity: "comun",
+    rarity: "especial",
     emoji: "🪙",
   });
 
-  // 2. Determinar cuántos objetos adicionales tocan por probabilidad pura
-  let numItemsToDrop = 0;
-  const roll = Math.random();
-
-  if (chest.id === "madera") {
-    // 40% de probabilidad de 1 objeto común, 60% solo monedas
-    if (roll < 0.40) numItemsToDrop = 1;
-  } else if (chest.id === "plata") {
-    // 50% 1 objeto, 20% 2 objetos, 30% solo monedas
-    if (roll < 0.20) numItemsToDrop = 2;
-    else if (roll < 0.70) numItemsToDrop = 1;
-  } else if (chest.id === "oro") {
-    // 35% 2 objetos, 45% 1 objeto, 20% solo monedas
-    if (roll < 0.35) numItemsToDrop = 2;
-    else if (roll < 0.80) numItemsToDrop = 1;
-  } else if (chest.id === "magico") {
-    // 40% 3 objetos, 45% 2 objetos, 15% 1 objeto
-    if (roll < 0.40) numItemsToDrop = 3;
-    else if (roll < 0.85) numItemsToDrop = 2;
-    else numItemsToDrop = 1;
-  } else if (chest.id === "legendario" || chest.id === "temporada") {
-    // El cofre más caro: ¡SÍ TIENE ASEGURADO AL MENOS 1 OBJETO!
-    // Además tiene chance de 1 o 2 objetos extras
-    if (roll < 0.35) numItemsToDrop = 3;
-    else if (roll < 0.75) numItemsToDrop = 2;
-    else numItemsToDrop = 1; // Mínimo 1 asegurado
-  }
-
-  // 3. Barajas temáticas por probabilidad (Michis o Lomitos por suerte, NADA asegurado)
-  const deckChances: Record<ChestId, number> = {
-    madera: 0,
-    plata: 0.02,     // 2%
-    oro: 0.06,       // 6%
-    magico: 0.12,    // 12%
-    legendario: 0.25,// 25%
-    temporada: 0.35, // 35% (por suerte, no asegurado)
-  };
-
-  const deckRoll = Math.random();
-  let droppedDeck = false;
-  if (deckRoll < (deckChances[chest.id] || 0)) {
-    const ownedIds = getOwnedItemIdsSafely();
-    const candidateDecks = SPECIAL_DECKS.filter((d) => !ownedIds.includes(d.id));
-    const deckToGive =
-      candidateDecks.length > 0
-        ? candidateDecks[Math.floor(Math.random() * candidateDecks.length)]
-        : SPECIAL_DECKS[Math.floor(Math.random() * SPECIAL_DECKS.length)];
-    rewards.push(deckToGive);
-    droppedDeck = true;
-    numItemsToDrop = Math.max(0, numItemsToDrop - 1);
-  }
-
-  // En el cofre más caro, si aún no tiene un objeto (y no cayó baraja), aseguramos 1 sticker/artículo
-  const isMostExpensive = chest.id === "legendario" || chest.id === "temporada";
-  if (isMostExpensive && rewards.length === 1 && !droppedDeck && numItemsToDrop === 0) {
-    numItemsToDrop = 1;
-  }
-
-  let droppedWallpaper = false;
-  let droppedMarker = false;
-
-  for (let i = 0; i < numItemsToDrop; i++) {
-    const isGuaranteedItem = isMostExpensive && i === 0 && !droppedDeck;
-
-    // Determinación de rareza por suerte
-    let targetRarity: Rarity = "comun";
-    if (isGuaranteedItem) {
-      targetRarity = chest.guaranteedRarity || "legendaria";
-    } else {
-      const rarityRoll = Math.random();
-      if (chest.id === "temporada" || chest.id === "legendario") {
-        targetRarity = rarityRoll < 0.45 ? "legendaria" : rarityRoll < 0.8 ? "epica" : "especial";
-      } else if (chest.id === "magico") {
-        targetRarity = rarityRoll < 0.25 ? "legendaria" : rarityRoll < 0.65 ? "epica" : "especial";
-      } else if (chest.id === "oro") {
-        targetRarity = rarityRoll < 0.15 ? "epica" : rarityRoll < 0.55 ? "especial" : "comun";
-      } else if (chest.id === "plata") {
-        targetRarity = rarityRoll < 0.25 ? "especial" : "comun";
-      } else {
-        targetRarity = rarityRoll < 0.15 ? "especial" : "comun";
-      }
-    }
-
-    const typeRoll = Math.random();
-
-    // Probabilidad de Tapete
-    if (!droppedWallpaper && ((targetRarity === "legendaria" && typeRoll < 0.5) || (targetRarity === "epica" && typeRoll < 0.35))) {
-      const matchingWps = SPECIAL_WALLPAPERS.filter((w) => w.rarity === targetRarity);
-      const chosenWp = matchingWps.length > 0 ? matchingWps[Math.floor(Math.random() * matchingWps.length)] : SPECIAL_WALLPAPERS[0];
-      rewards.push(chosenWp);
-      droppedWallpaper = true;
-      continue;
-    }
-
-    // Probabilidad de Marcador
-    if (!droppedMarker && (targetRarity !== "comun" && typeRoll < 0.45)) {
-      const matchingMarkers = SPECIAL_MARKERS.filter((m) => m.rarity === targetRarity);
-      if (matchingMarkers.length > 0) {
-        rewards.push(matchingMarkers[Math.floor(Math.random() * matchingMarkers.length)]);
-        droppedMarker = true;
-        continue;
-      }
-    }
-
-    // Probabilidad de Sticker o Emoji (El cofre más caro asegura sticker/recompensa épica/legendaria)
-    if (Math.random() < 0.75 || isGuaranteedItem) {
-      const matchingStk = SPECIAL_STICKERS.filter((s) => s.rarity === targetRarity);
-      const chosenStk = matchingStk.length > 0 ? matchingStk[Math.floor(Math.random() * matchingStk.length)] : SPECIAL_STICKERS[Math.floor(Math.random() * SPECIAL_STICKERS.length)];
-      rewards.push(chosenStk);
-    } else {
-      const matchingEmo = SPECIAL_EMOJIS.filter((e) => e.rarity === targetRarity);
-      const chosenEmo = matchingEmo.length > 0 ? matchingEmo[Math.floor(Math.random() * matchingEmo.length)] : SPECIAL_EMOJIS[Math.floor(Math.random() * SPECIAL_EMOJIS.length)];
-      rewards.push(chosenEmo);
-    }
-  }
+  rewards.push(pickRandomCatalogItem(usedIds, true));
+  rewards.push(pickRandomCatalogItem(usedIds, true));
 
   return rewards;
-}
-
-const LAST_FREE_CHEST_KEY = "garza:last_free_chest";
-
-export function getFreeChestCooldown(): { canOpen: boolean; remainingMs: number } {
-  try {
-    const raw = localStorage.getItem(LAST_FREE_CHEST_KEY);
-    if (!raw) return { canOpen: true, remainingMs: 0 };
-    const lastTime = parseInt(raw, 10);
-    const cooldownMs = 4 * 60 * 60 * 1000; // 4 hours
-    const elapsed = Date.now() - lastTime;
-    if (elapsed >= cooldownMs) {
-      return { canOpen: true, remainingMs: 0 };
-    }
-    return { canOpen: false, remainingMs: cooldownMs - elapsed };
-  } catch {
-    return { canOpen: true, remainingMs: 0 };
-  }
-}
-
-export function markFreeChestOpened(): void {
-  try {
-    localStorage.setItem(LAST_FREE_CHEST_KEY, Date.now().toString());
-  } catch {}
 }
 
 export type ChestInventory = Record<ChestId, number>;
@@ -458,18 +307,14 @@ const CHEST_INVENTORY_KEY = "garza:chest_inventory";
 export function getChestInventory(): ChestInventory {
   try {
     const raw = localStorage.getItem(CHEST_INVENTORY_KEY);
-    if (!raw) return { madera: 0, plata: 0, oro: 0, magico: 0, legendario: 0, temporada: 0 };
+    if (!raw) return { plata: 0, oro: 0 };
+    const parsed = JSON.parse(raw);
     return {
-      madera: 0,
-      plata: 0,
-      oro: 0,
-      magico: 0,
-      legendario: 0,
-      temporada: 0,
-      ...JSON.parse(raw),
+      plata: Math.max(0, Number(parsed?.plata) || 0),
+      oro: Math.max(0, Number(parsed?.oro) || 0),
     };
   } catch {
-    return { madera: 0, plata: 0, oro: 0, magico: 0, legendario: 0, temporada: 0 };
+    return { plata: 0, oro: 0 };
   }
 }
 

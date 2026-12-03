@@ -15,10 +15,12 @@ import {
   Flame,
   Check,
   RotateCcw,
+  Play,
 } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
+import { RewardedAdModal } from "@/components/RewardedAdModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -29,12 +31,13 @@ import {
   restorePurchases,
 } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import { ref, update } from "firebase/database";
+import { database } from "@/lib/firebase";
+import { recordLootClaim } from "@/lib/loot";
 import type { PurchasesPackage } from "@revenuecat/purchases-capacitor";
 import {
   CHESTS,
   openChest,
-  getFreeChestCooldown,
-  markFreeChestOpened,
   getChestInventory,
   consumeChestFromInventory,
   type ChestConfig,
@@ -61,18 +64,15 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
   const [isGuestAccount, setIsGuestAccount] = useState(false);
   const [pendingPackageToBuy, setPendingPackageToBuy] = useState<{ productId: string; pkg?: PurchasesPackage } | null>(null);
 
-  // Chest System State
+  // Chest System & Rewarded Ad State
   const [activeChest, setActiveChest] = useState<ChestConfig | null>(null);
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
-  const [freeCooldown, setFreeCooldown] = useState({ canOpen: true, remainingMs: 0 });
+  const [showRewardedAd, setShowRewardedAd] = useState(false);
+  const [adRewardToast, setAdRewardToast] = useState<string | null>(null);
   const [equippedDeckId, setEquippedDeckId] = useState<string>("deck_clasica");
   const [chestInventory, setChestInventory] = useState<ChestInventory>({
-    madera: 0,
     plata: 0,
     oro: 0,
-    magico: 0,
-    legendario: 0,
-    temporada: 0,
   });
 
   useEffect(() => {
@@ -114,14 +114,18 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     };
   }, []);
 
-  // Timer for Free Chest cooldown
-  useEffect(() => {
-    setFreeCooldown(getFreeChestCooldown());
-    const timer = setInterval(() => {
-      setFreeCooldown(getFreeChestCooldown());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const syncCoins = (nextCoins: number) => {
+    setCoins(nextCoins);
+    try {
+      localStorage.setItem("garza:coins", nextCoins.toString());
+      window.dispatchEvent(new Event("garza:coins-updated"));
+      const user = getCurrentUser();
+      if (user && user.email) {
+        const key = encodeEmailKey(user.email);
+        update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
+      }
+    } catch {}
+  };
 
   // Cargar paquetes de monedas reales desde la tienda
   useEffect(() => {
@@ -186,14 +190,6 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     }
   };
 
-  const formatRemaining = (ms: number) => {
-    const totalSec = Math.max(0, Math.floor(ms / 1000));
-    const hours = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    const secs = totalSec % 60;
-    return `${hours.toString().padStart(2, "0")}:${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
-
   const handleOpenChest = (chest: ChestConfig) => {
     const hasInInventory = (chestInventory[chest.id] || 0) > 0;
 
@@ -201,21 +197,35 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
       // Consume 1 cofre de nuestro inventario sin gastar monedas
       consumeChestFromInventory(chest.id);
       setChestInventory(getChestInventory());
-    } else if (chest.isFree) {
-      if (!freeCooldown.canOpen) return;
-      markFreeChestOpened();
-      setFreeCooldown(getFreeChestCooldown());
     } else {
       if (coins < chest.price) return;
-      const nextCoins = coins - chest.price;
-      setCoins(nextCoins);
-      localStorage.setItem("garza:coins", nextCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
+      syncCoins(coins - chest.price);
     }
 
     const generated = openChest(chest);
     setActiveChest(chest);
     setChestRewards(generated);
+  };
+
+  const handleRewardedAdClaimed = (amount: number) => {
+    const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10) || 0;
+    syncCoins(currentCoins + amount);
+    recordLootClaim(
+      [
+        {
+          id: `ad_coins_${Date.now()}`,
+          type: "coins",
+          title: `${amount} Monedas`,
+          description: "Recompensa por ver anuncio corto",
+          amount,
+          rarity: "comun",
+          emoji: "🪙",
+        },
+      ],
+      "Anuncio Corto"
+    );
+    setAdRewardToast(`+${amount} monedas acreditadas por ver el anuncio`);
+    setTimeout(() => setAdRewardToast(null), 3500);
   };
 
   const handleClaimRewards = (rewards: RewardItem[]) => {
@@ -231,10 +241,8 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     });
 
     if (addedCoins > 0) {
-      const finalCoins = coins + addedCoins;
-      setCoins(finalCoins);
-      localStorage.setItem("garza:coins", finalCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
+      const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10) || 0;
+      syncCoins(currentCoins + addedCoins);
     }
 
     setOwnedItems(newOwned);
@@ -268,9 +276,6 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     window.dispatchEvent(new Event("garza:deck-updated"));
   };
 
-
-  const freeChest = CHESTS.find((c) => c.isFree) || CHESTS[0];
-  const paidChests = CHESTS.filter((c) => !c.isFree);
 
   return (
     <div className="flex flex-col h-full font-sans relative overflow-x-hidden text-white">
@@ -365,90 +370,65 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
             );
           })()}
 
-          {/* Featured: Cofre Diario Gratis */}
-          {(() => {
-            const freeOwned = chestInventory[freeChest.id] || 0;
-            const canOpenFree = freeCooldown.canOpen || freeOwned > 0;
+          {/* Featured: Ver anuncio corto por +50 monedas (reemplaza al cofre gratis) */}
+          <div className="relative rounded-3xl overflow-hidden border-2 border-amber-500/50 bg-gradient-to-br from-[#23153c] via-[#1a0f30] to-[#120824] p-4 shadow-xl mb-4 group">
+            <div className="absolute top-0 right-0 w-44 h-44 bg-amber-400/10 rounded-full blur-2xl pointer-events-none" />
 
-            return (
-              <div className="relative rounded-3xl overflow-hidden border-2 border-amber-500/50 bg-gradient-to-br from-[#23153c] via-[#1a0f30] to-[#120824] p-4 shadow-xl mb-4 group">
-                <div className="absolute top-0 right-0 w-44 h-44 bg-amber-400/10 rounded-full blur-2xl pointer-events-none" />
+            <div className="flex items-center justify-between mb-2 relative z-10">
+              <span className="px-3 py-1 rounded-full bg-amber-400/20 border-2 border-amber-400/50 text-amber-300 text-xs font-game uppercase tracking-wider flex items-center gap-1 shadow-sm">
+                <Sparkles className="w-3.5 h-3.5" /> GRATIS
+              </span>
+              <span className="text-xs text-white/60 font-game uppercase tracking-wider">
+                Anuncio corto (5s)
+              </span>
+            </div>
 
-                <div className="flex items-center justify-between mb-2 relative z-10">
-                  <span className="px-3 py-1 rounded-full bg-amber-400/20 border-2 border-amber-400/50 text-amber-300 text-xs font-game uppercase tracking-wider flex items-center gap-1 shadow-sm">
-                    <Sparkles className="w-3.5 h-3.5" /> {freeChest.badge}
+            <div className="flex items-center gap-4 relative z-10 my-2">
+              <div className="w-20 h-20 shrink-0 group-hover:scale-105 transition-transform duration-300 relative flex items-center justify-center rounded-2xl bg-black/40 border border-amber-400/35">
+                <div className="absolute inset-0 bg-amber-400/20 rounded-full blur-xl pointer-events-none" />
+                <CoinAnimation className="w-14 h-14 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]" />
+              </div>
+
+              <div className="flex-1 min-w-0">
+                <h3 className="text-lg font-game game-title text-white leading-tight truncate">
+                  Monedas Gratis
+                </h3>
+                <p className="text-xs text-amber-200/80 font-semibold mt-0.5">
+                  Mira un anuncio cortito y gana monedas al instante
+                </p>
+
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  <span className="px-2.5 py-0.5 rounded-lg bg-black/60 text-xs font-game text-amber-300 border border-amber-400/30">
+                    +50 Monedas por anuncio
                   </span>
-                  {freeOwned > 0 ? (
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-game text-[10px] uppercase font-black shadow-[0_0_10px_rgba(16,185,129,0.7)]">
-                      ¡Tienes {freeOwned} extra!
-                    </span>
-                  ) : (
-                    <span className="text-xs text-white/60 font-game uppercase tracking-wider">
-                      Cada 4 horas
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-4 relative z-10 my-2">
-                  <div className="w-24 h-24 shrink-0 group-hover:scale-105 transition-transform duration-300 relative flex items-center justify-center">
-                    <div className="absolute inset-0 bg-amber-400/20 rounded-full blur-xl pointer-events-none" />
-                    <img
-                      src={freeChest.image}
-                      alt={freeChest.name}
-                      className="w-full h-full object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]"
-                    />
-                  </div>
-
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-lg font-game game-title text-white leading-tight truncate">
-                      {freeChest.name}
-                    </h3>
-                    <p className="text-xs text-amber-200/80 font-semibold mt-0.5">
-                      {freeChest.subtitle}
-                    </p>
-
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      <span className="px-2.5 py-0.5 rounded-lg bg-black/60 text-xs font-game text-amber-300 border border-amber-400/30">
-                        150 - 400 Monedas
-                      </span>
-                      <span className="px-2.5 py-0.5 rounded-lg bg-black/60 text-xs font-game text-cyan-300 border border-cyan-400/30">
-                        1 Carta Lotería
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Action button */}
-                <div suppressHydrationWarning className="mt-3 flex justify-center">
-                  {canOpenFree ? (
-                    <button
-                      onClick={() => handleOpenChest(freeChest)}
-                      className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer uppercase tracking-wider font-game max-w-[150px] mx-auto active:translate-y-[2px]"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 fill-current" />
-                      <span>{freeOwned > 0 ? `¡ABRIR (${freeOwned})!` : "¡ABRIR!"}</span>
-                    </button>
-                  ) : (
-                    <button
-                      disabled
-                      className="px-4 py-1.5 rounded-full font-game text-[11px] bg-white/5 border border-white/10 text-white/50 inline-flex items-center justify-center gap-1 cursor-not-allowed uppercase tracking-wider max-w-[140px] mx-auto"
-                    >
-                      <Clock className="w-3 h-3 text-amber-400" />
-                      <span>{formatRemaining(freeCooldown.remainingMs)}</span>
-                    </button>
-                  )}
                 </div>
               </div>
-            );
-          })()}
+            </div>
 
-          {/* Grid of Paid Chests (Plata, Oro, Mágico, Legendario) */}
+            {adRewardToast && (
+              <p className="text-center text-xs text-emerald-400 font-bold mt-2 animate-fade-in">
+                {adRewardToast}
+              </p>
+            )}
+
+            <div className="mt-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setShowRewardedAd(true)}
+                className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer uppercase tracking-wider font-game active:translate-y-[2px]"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>Ver anuncio (+50)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Grid of Chests (Solo Cofre de Plata y Cofre de Oro) */}
           <div className="grid grid-cols-2 gap-3">
-            {paidChests.map((chest) => {
+            {CHESTS.map((chest) => {
               const ownedCount = chestInventory[chest.id] || 0;
               const canAfford = coins >= chest.price || ownedCount > 0;
-              const isLegendary = chest.rarity === "legendaria";
-              const isEpic = chest.rarity === "epica";
+              const isGold = chest.id === "oro";
 
               return (
                 <div
@@ -456,11 +436,9 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                   className={`relative rounded-3xl p-3.5 border-2 flex flex-col justify-between overflow-hidden shadow-xl transition-all group ${
                     ownedCount > 0
                       ? "bg-gradient-to-br from-[#133026] via-[#10241e] to-[#0a1614] border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.3)] ring-2 ring-emerald-400/40"
-                      : isLegendary
-                      ? "bg-gradient-to-br from-[#24133d] via-[#1b0c36] to-[#0c1630] border-cyan-400 shadow-[0_0_25px_rgba(6,182,212,0.3)]"
-                      : isEpic
-                      ? "bg-gradient-to-br from-[#260f33] via-[#1a082b] to-[#0f041d] border-fuchsia-400 shadow-[0_0_20px_rgba(217,70,239,0.25)]"
-                      : "surface-card border-amber-400/40 bg-gradient-to-b from-[#1b1431] to-[#0e091e]"
+                      : isGold
+                      ? "surface-card border-amber-400/60 bg-gradient-to-b from-[#2a1d0b] to-[#120b03]"
+                      : "surface-card border-slate-400/40 bg-gradient-to-b from-[#1a2234] to-[#0d111c]"
                   }`}
                 >
                   {/* Badge */}
@@ -472,18 +450,16 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     ) : (
                       <span
                         className={`text-[10px] font-game uppercase tracking-wider px-2.5 py-0.5 rounded-full border-2 ${
-                          isLegendary
-                            ? "bg-gradient-to-r from-amber-400 to-cyan-400 text-slate-950 border-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.6)]"
-                            : isEpic
-                            ? "bg-fuchsia-500/30 text-fuchsia-200 border-fuchsia-400 shadow-[0_0_10px_rgba(217,70,239,0.5)]"
-                            : "bg-amber-400/20 text-amber-300 border-amber-400/50"
+                          isGold
+                            ? "bg-amber-400/20 text-amber-300 border-amber-400/60"
+                            : "bg-slate-400/20 text-slate-200 border-slate-300/40"
                         }`}
                       >
                         {chest.badge}
                       </span>
                     )}
-                    <span className="text-[11px] text-amber-200/80 font-game uppercase tracking-wide">
-                      {chest.totalCards} cartas
+                    <span className="text-[10px] text-amber-200/80 font-game uppercase tracking-wide">
+                      {isGold ? "2 obj + 🪙" : "1 objeto"}
                     </span>
                   </div>
 
@@ -505,12 +481,21 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     <h4 className="text-base font-game game-title text-white leading-tight truncate">
                       {chest.name}
                     </h4>
-                    <p className="text-[10px] text-white/60 line-clamp-1 mt-0.5 font-medium">
+                    <p className="text-[10px] text-white/60 line-clamp-2 mt-0.5 font-medium">
                       {chest.subtitle}
                     </p>
-                    <div className="mt-1 text-xs font-game text-amber-300 flex items-center justify-center gap-1">
-                      <Star className="w-3 h-3 fill-current text-amber-400" />
-                      <span>{chest.minCoins.toLocaleString()} - {chest.maxCoins.toLocaleString()}</span>
+                    <div className={`mt-1 text-[11px] font-game flex items-center justify-center gap-1 ${isGold ? "text-amber-300" : "text-cyan-300"}`}>
+                      {isGold ? (
+                        <>
+                          <Star className="w-3 h-3 fill-current text-amber-400" />
+                          <span>100 - 300 🪙 + 2 obj</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3 h-3 text-cyan-300" />
+                          <span>1 objeto al azar</span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -528,12 +513,10 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                       <button
                         onClick={() => handleOpenChest(chest)}
                         disabled={!canAfford}
-                        className={`px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1 uppercase tracking-wide transition-all max-w-[100px] ${
+                        className={`px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1 uppercase tracking-wide transition-all max-w-[115px] ${
                           canAfford
-                            ? isLegendary
-                              ? "btn-clash-yellow ring-2 ring-cyan-300 cursor-pointer active:translate-y-[2px]"
-                              : isEpic
-                              ? "btn-clash-purple cursor-pointer active:translate-y-[2px]"
+                            ? isGold
+                              ? "btn-clash-yellow cursor-pointer active:translate-y-[2px]"
                               : "btn-clash-green cursor-pointer active:translate-y-[2px]"
                             : "bg-white/10 text-white/30 border border-white/10 cursor-not-allowed opacity-50"
                         }`}
@@ -893,6 +876,14 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
         rewards={chestRewards}
         onClose={() => setActiveChest(null)}
         onClaim={handleClaimRewards}
+      />
+
+      {/* Short Rewarded Ad (+50 Monedas) */}
+      <RewardedAdModal
+        open={showRewardedAd}
+        rewardCoins={50}
+        onClose={() => setShowRewardedAd(false)}
+        onRewardClaimed={handleRewardedAdClaimed}
       />
 
       {/* Modal de inicio de sesión obligatorio para compras */}
