@@ -28,6 +28,7 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { ref, push, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
+import { loadTablas, MAX_TABLAS, randomCards, TABLAS_KEY, type Mode, type Size, type Tabla } from "@/lib/tablas";
 
 export const Route = createFileRoute("/abrir-mesa")({
   head: () => ({
@@ -39,42 +40,8 @@ export const Route = createFileRoute("/abrir-mesa")({
   component: AbrirMesaPage,
 });
 
-type Size = "4x4" | "5x5";
-type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
-
-const MAX_TABLAS = 8;
-
-interface Tabla {
-  id: string;
-  size: Size;
-  cards: number[];
-  createdAt: number;
-}
-
-const TABLAS_KEY = "garza:tablas";
 const MESAS_KEY = "garza:mesas";
 const NAME_KEY = "garza:name";
-
-function loadTablas(): Tabla[] {
-  try {
-    const raw = localStorage.getItem(TABLAS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Tabla[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function randomCards(size: Size): number[] {
-  const total = size === "4x4" ? 16 : 25;
-  const pool = Array.from({ length: 54 }, (_, i) => i + 1);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, total);
-}
 
 const STEPS = ["Nombre", "Modo", "Tablas", "Acceso", "Elegir"] as const;
 

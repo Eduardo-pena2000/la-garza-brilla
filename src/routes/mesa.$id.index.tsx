@@ -25,6 +25,9 @@ import {
   Shield,
   ShieldCheck,
   AlertCircle,
+  Mail,
+  CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { getCard, DECK } from "@/lib/deck";
 import { getCurrentUser } from "@/lib/auth";
@@ -32,9 +35,28 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { BrandBackground } from "@/components/BrandBackground";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
+import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { VipInviteShareBar } from "@/components/VipInviteShareBar";
+import { TablaPreview } from "@/components/TablaPreview";
 import { soundManager } from "@/lib/soundManager";
+import {
+  loadTablas,
+  MAX_TABLAS,
+  shuffleArray as shuffleCards,
+  type Mode,
+  type Size,
+  type Tabla,
+} from "@/lib/tablas";
+import {
+  normalizeRegisteredPlayers,
+  parseScheduledTimestamp,
+  type VipRegisteredPlayer,
+} from "@/lib/vipInvites";
 
 export const Route = createFileRoute("/mesa/$id/")({
+  validateSearch: (search: Record<string, unknown>): { invite?: string } => ({
+    invite: typeof search.invite === "string" ? search.invite : undefined,
+  }),
   head: () => ({
     meta: [
       { title: "Mesa — Lotería La Garza" },
@@ -44,16 +66,7 @@ export const Route = createFileRoute("/mesa/$id/")({
   component: MesaPage,
 });
 
-type Size = "4x4" | "5x5";
-type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
 type Status = "abierta" | "en-juego" | "terminada" | "programada";
-
-interface Tabla {
-  id: string;
-  size: Size;
-  cards: number[];
-  createdAt: number;
-}
 
 interface Player {
   name: string;
@@ -72,12 +85,7 @@ interface VipRound {
   prize: string;
 }
 
-interface RegisteredPlayer {
-  id: string;
-  name: string;
-  status: "registrado" | "confirmado";
-  addedAt: number;
-}
+type RegisteredPlayer = VipRegisteredPlayer;
 
 interface Mesa {
   id: string;
@@ -90,6 +98,7 @@ interface Mesa {
   password: string;
   tablaIds: string[];
   host: string;
+  hostEmail?: string;
   players: Record<string, Player>;
   status: Status;
   prizePool?: number;
@@ -127,40 +136,45 @@ const STATUS_META: Record<Status, { label: string; color: string }> = {
   programada: { label: "Programada", color: "#F59E0B" },
 };
 
-function loadTablas(): Tabla[] {
-  try {
-    const raw = localStorage.getItem(TABLAS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Tabla[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+const VIP_SPARKLES = [
+  { top: "8%", left: "10%", size: "w-4 h-4", delay: "0s" },
+  { top: "14%", right: "12%", size: "w-5 h-5", delay: "0.4s" },
+  { top: "28%", left: "6%", size: "w-3.5 h-3.5", delay: "0.9s" },
+  { top: "36%", right: "8%", size: "w-4 h-4", delay: "1.3s" },
+  { top: "58%", left: "9%", size: "w-5 h-5", delay: "0.7s" },
+  { top: "68%", right: "10%", size: "w-3.5 h-3.5", delay: "1.6s" },
+  { top: "82%", left: "16%", size: "w-4 h-4", delay: "0.2s" },
+];
 
-function randomCards(size: Size): number[] {
-  const total = size === "4x4" ? 16 : 25;
-  const pool = Array.from({ length: 54 }, (_, i) => i + 1);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, total);
+function VipGoldenSparkles() {
+  return (
+    <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+      <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[420px] h-[260px] rounded-full bg-amber-400/20 blur-3xl" />
+      <div className="absolute bottom-10 -right-16 w-72 h-72 rounded-full bg-yellow-500/15 blur-3xl" />
+      <div className="absolute top-1/3 -left-16 w-64 h-64 rounded-full bg-amber-500/10 blur-3xl" />
+      {VIP_SPARKLES.map((s, idx) => (
+        <svg
+          key={idx}
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          className={`absolute text-amber-300/80 animate-destello drop-shadow-[0_0_8px_rgba(251,191,36,0.9)] ${s.size}`}
+          style={{
+            top: s.top,
+            left: s.left,
+            right: s.right,
+            animationDelay: s.delay,
+          }}
+        >
+          <path d="M12 0 L14.5 9.5 L24 12 L14.5 14.5 L12 24 L9.5 14.5 L0 12 L9.5 9.5 Z" />
+        </svg>
+      ))}
+    </div>
+  );
 }
-
-function shuffleCards(pool: number[]): number[] {
-  const arr = [...pool];
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-const MAX_TABLAS = 8;
 
 function MesaPage() {
   const { id } = Route.useParams();
+  const search = Route.useSearch();
   const navigate = useNavigate();
   const [mesa, setMesa] = useState<Mesa | null>(null);
   const [tablas, setTablas] = useState<Tabla[]>([]);
@@ -170,32 +184,79 @@ function MesaPage() {
   const [isChangingTablas, setIsChangingTablas] = useState(false);
   const [desiredTablasCount, setDesiredTablasCount] = useState<number>(1);
   const [tempSelectedTablas, setTempSelectedTablas] = useState<string[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+  const [inviteState, setInviteState] = useState<"prompt" | "accepted_scheduled" | "in_lobby">("in_lobby");
+  const [showInviteAuthModal, setShowInviteAuthModal] = useState(false);
+  const [acceptingInvite, setAcceptingInvite] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [authVersion, setAuthVersion] = useState(0);
 
   // Verificación de identidad: si entra por enlace sin cuenta ni nombre, redirigir a inicio
   const user = getCurrentUser();
+  const myEmail = (user?.email || "").trim().toLowerCase();
   const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
   const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
   const hasIdentity = Boolean(
     (user && user.email) ||
     (isSessionActive && storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado")
   );
+  const isInviteLink = search.invite === "1";
 
   useEffect(() => {
     if (!hasIdentity) {
       navigate({
         to: "/",
-        search: { redirect: `/mesa/${id}` },
+        search: { redirect: isInviteLink ? `/mesa/${id}?invite=1` : `/mesa/${id}` },
       });
     }
-  }, [hasIdentity, id, navigate]);
+  }, [hasIdentity, id, isInviteLink, navigate, authVersion]);
 
   const myName = (user?.name || storedName || "Jugador").trim();
   const playersList = Object.values(mesa?.players || {});
   const me = playersList.find((p) => p.name === myName);
   const isHostInLobby = Boolean(
-    (typeof window !== "undefined" && (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true")) &&
-    mesa?.host === myName
+    ((typeof window !== "undefined" &&
+      (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true")) ||
+      (myEmail && mesa?.hostEmail && mesa.hostEmail.toLowerCase() === myEmail)) &&
+      mesa?.host === myName
   );
+
+  // Live 1s clock only when VIP room has a future scheduled countdown
+  const scheduledVipTs =
+    mesa?.isVip && mesa.isScheduled
+      ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
+      : null;
+
+  useEffect(() => {
+    if (!scheduledVipTs || scheduledVipTs <= Date.now()) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [scheduledVipTs]);
+
+  // Determine whether to show the VIP invitation prompt before entering the Pre-Lobby
+  const normalizedRegistered = useMemo(
+    () => normalizeRegisteredPlayers(mesa?.registeredPlayers),
+    [mesa?.registeredPlayers]
+  );
+
+  useEffect(() => {
+    if (!mesa?.isVip || !isInviteLink || isHostInLobby || mesa.status === "en-juego") {
+      setInviteState("in_lobby");
+      return;
+    }
+    const alreadyAccepted =
+      typeof window !== "undefined" &&
+      (sessionStorage.getItem(`garza:vip_accepted:${id}`) === "true" ||
+        (Boolean(myEmail) &&
+          normalizedRegistered.some(
+            (p) => p.email?.toLowerCase() === myEmail && p.status === "confirmado"
+          )));
+    if (alreadyAccepted) {
+      setInviteState((prev) => (prev === "accepted_scheduled" ? prev : "in_lobby"));
+    } else {
+      setInviteState("prompt");
+    }
+  }, [mesa?.isVip, mesa?.status, isInviteLink, isHostInLobby, id, myEmail, normalizedRegistered]);
 
   useEffect(() => {
     setTablas(loadTablas());
@@ -222,8 +283,9 @@ function MesaPage() {
     }
   }, [mesa?.status, mesa?.id, navigate]);
 
-  // Register player in room
+  // Register player in room (only when inside the lobby, not during invite prompt)
   useEffect(() => {
+    if (inviteState !== "in_lobby") return;
     if (mesa && myName && id) {
       const isGameAlreadyActive = Boolean(
         mesa.status === "en-juego" && (mesa.drawnIdx ?? -1) >= 0 && !mesa.winner
@@ -260,7 +322,7 @@ function MesaPage() {
         if (roomDiscRef) roomDiscRef.cancel();
       };
     }
-  }, [mesa?.id, myName, id, mesa?.host, mesa?.status, mesa?.drawnIdx, mesa?.winner, isHostInLobby]);
+  }, [mesa?.id, myName, id, mesa?.host, mesa?.status, mesa?.drawnIdx, mesa?.winner, isHostInLobby, inviteState]);
 
   // Cargar tablas del jugador sin inventar barajas si no existen
   useEffect(() => {
@@ -304,14 +366,78 @@ function MesaPage() {
     return [];
   }, [mesa, tablas, id]);
 
-  // Check whitelist if enabled
+  // Check whitelist if enabled (matches by account email or name)
   const isWhitelisted = useMemo(() => {
     if (!mesa?.whitelistOnly || isHostInLobby) return true;
-    if (!mesa.registeredPlayers || mesa.registeredPlayers.length === 0) return true;
-    return mesa.registeredPlayers.some(
-      (p) => p.name.trim().toLowerCase() === myName.trim().toLowerCase()
-    );
-  }, [mesa?.whitelistOnly, mesa?.registeredPlayers, isHostInLobby, myName]);
+    if (normalizedRegistered.length === 0) return true;
+    return normalizedRegistered.some((p) => {
+      if (myEmail && p.email && p.email.toLowerCase() === myEmail) return true;
+      return p.name.trim().toLowerCase() === myName.trim().toLowerCase();
+    });
+  }, [mesa?.whitelistOnly, normalizedRegistered, isHostInLobby, myEmail, myName]);
+
+  async function handleAcceptVipInvite() {
+    if (!mesa || !myEmail || acceptingInvite) return;
+    setInviteError(null);
+    setAcceptingInvite(true);
+    try {
+      const existingIdx = normalizedRegistered.findIndex(
+        (p) =>
+          (p.email && p.email.toLowerCase() === myEmail) ||
+          p.name.trim().toLowerCase() === myName.trim().toLowerCase()
+      );
+
+      let nextRegistered: RegisteredPlayer[];
+      if (existingIdx >= 0) {
+        nextRegistered = normalizedRegistered.map((p, idx) =>
+          idx === existingIdx
+            ? { ...p, name: myName, email: myEmail, status: "confirmado" }
+            : p
+        );
+      } else {
+        if (mesa.whitelistOnly && normalizedRegistered.length > 0) {
+          setInviteError("Esta Sala VIP es exclusiva para invitados pre-registrados.");
+          setAcceptingInvite(false);
+          return;
+        }
+        nextRegistered = [
+          ...normalizedRegistered,
+          {
+            id: Math.random().toString(36).substring(2, 9),
+            name: myName,
+            email: myEmail,
+            status: "confirmado",
+            addedAt: Date.now(),
+          },
+        ];
+      }
+
+      await update(ref(database, `mesas/${id}`), {
+        registeredPlayers: nextRegistered,
+      });
+
+      try {
+        localStorage.setItem(`garza:registered:${id}`, "true");
+        sessionStorage.setItem(`garza:registered:${id}`, "true");
+        sessionStorage.setItem(`garza:vip_accepted:${id}`, "true");
+      } catch {}
+
+      const targetTs = mesa.isScheduled
+        ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
+        : null;
+      const isFutureScheduled = Boolean(mesa.isScheduled && targetTs && targetTs > Date.now());
+
+      if (isFutureScheduled) {
+        setInviteState("accepted_scheduled");
+      } else {
+        setInviteState("in_lobby");
+      }
+    } catch {
+      setInviteError("No se pudo confirmar tu invitación. Intenta de nuevo.");
+    } finally {
+      setAcceptingInvite(false);
+    }
+  }
 
   function copyCode() {
     if (!mesa) return;
@@ -468,38 +594,219 @@ function MesaPage() {
   const code = mesa.id.slice(0, 6).toUpperCase();
 
   function handleExitLobby() {
-    if (isHostInLobby) {
-      // Si el anfitrión sale del lobby, la partida desaparece por completo
+    if (isHostInLobby && !mesa?.isVip) {
+      // Si el anfitrión sale del lobby de una mesa normal, la partida desaparece
       remove(ref(database, `mesas/${id}`)).catch(() => {});
     } else {
       remove(ref(database, `mesas/${id}/players/${myName}`)).catch(() => {});
     }
     try {
-      localStorage.removeItem(`garza:host:${id}`);
-      sessionStorage.removeItem(`garza:host:${id}`);
-      localStorage.removeItem(`garza:registered:${id}`);
-      sessionStorage.removeItem(`garza:registered:${id}`);
-      localStorage.removeItem(`garza:selectedTablas:${id}`);
+      if (!mesa?.isVip) {
+        localStorage.removeItem(`garza:host:${id}`);
+        sessionStorage.removeItem(`garza:host:${id}`);
+        localStorage.removeItem(`garza:registered:${id}`);
+        sessionStorage.removeItem(`garza:registered:${id}`);
+        localStorage.removeItem(`garza:selectedTablas:${id}`);
+      }
     } catch {}
     navigate({ to: "/menu" });
   }
 
+  // Compute live VIP countdown
+  const vipTargetTs = mesa.isVip && mesa.isScheduled
+    ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
+    : null;
+  const vipDiffMs = vipTargetTs ? Math.max(0, vipTargetTs - now) : 0;
+  const vipDays = Math.floor(vipDiffMs / (1000 * 60 * 60 * 24));
+  const vipHours = Math.floor((vipDiffMs / (1000 * 60 * 60)) % 24);
+  const vipMinutes = Math.floor((vipDiffMs / (1000 * 60)) % 60);
+  const vipSeconds = Math.floor((vipDiffMs / 1000) % 60);
+  const pad2 = (n: number) => n.toString().padStart(2, "0");
+
+  // VIP INVITATION ACCEPTANCE / CONFIRMATION SCREEN (?invite=1)
+  if (mesa.isVip && (inviteState === "prompt" || inviteState === "accepted_scheduled")) {
+    const isFutureScheduled = Boolean(mesa.isScheduled && vipTargetTs && vipDiffMs > 0);
+    return (
+      <BrandBackground>
+        <VipGoldenSparkles />
+        <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-5 py-10 text-white">
+          <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#291b4a] via-[#170f2e] to-[#1e1307] border-2 border-amber-400/70 p-6 shadow-[0_15px_60px_rgba(245,158,11,0.35)] space-y-5 animate-modal-in">
+            <div className="text-center">
+              <div className="mx-auto mb-3 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 shadow-[0_0_30px_rgba(251,191,36,0.65)]">
+                <Crown className="h-9 w-9 fill-current" />
+              </div>
+
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-widest">
+                <Sparkles className="w-3 h-3" />
+                {inviteState === "accepted_scheduled" ? "¡Invitación Aceptada!" : "Invitación a Sala VIP"}
+              </span>
+
+              <h1 className="mt-2 text-2xl font-black bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400 bg-clip-text text-transparent">
+                {mesa.name}
+              </h1>
+              <p className="mt-1 text-xs text-white/75">
+                Anfitrión: <strong className="text-amber-300">{mesa.host}</strong> · 0 Anuncios
+              </p>
+            </div>
+
+            {/* Countdown / Immediate Banner */}
+            <div className="rounded-2xl bg-black/45 border border-amber-400/35 p-3.5 text-center space-y-2">
+              <div className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center justify-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5" />
+                {isFutureScheduled
+                  ? `Programada: ${mesa.scheduledDate} · ${mesa.scheduledTime} hrs`
+                  : "¡Partida inmediata lista para comenzar!"}
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { val: pad2(vipDays), lbl: "Días" },
+                  { val: pad2(vipHours), lbl: "Horas" },
+                  { val: pad2(vipMinutes), lbl: "Min" },
+                  { val: pad2(vipSeconds), lbl: "Seg" },
+                ].map((box) => (
+                  <div key={box.lbl} className="rounded-xl bg-white/[0.06] border border-amber-400/25 py-1.5">
+                    <div className="font-mono text-base font-black text-amber-300 leading-none">{box.val}</div>
+                    <div className="text-[9px] font-bold uppercase text-white/55 mt-1">{box.lbl}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {mesa.rounds && mesa.rounds.length > 0 && (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                {mesa.rounds.map((r, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2 border border-white/10 text-xs"
+                  >
+                    <span className="font-bold text-white truncate">
+                      R{r.roundNum || idx + 1}: {r.title}
+                    </span>
+                    <span className="text-amber-300 font-black shrink-0 ml-2">{r.prize || "—"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {inviteError && (
+              <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3 py-2 text-xs font-bold text-red-200 text-center">
+                {inviteError}
+              </div>
+            )}
+
+            {inviteState === "accepted_scheduled" ? (
+              <div className="space-y-2.5">
+                <p className="text-center text-xs text-emerald-300 font-bold">
+                  ¡Tu lugar quedó confirmado! Verás el conteo regresivo en tu menú principal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate({ to: "/menu" })}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-lg active:scale-95 transition cursor-pointer"
+                >
+                  Ir al Menú Principal (ver conteo)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInviteState("in_lobby")}
+                  className="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs border border-white/15 active:scale-95 transition cursor-pointer"
+                >
+                  Entrar al Pre-Lobby VIP
+                </button>
+              </div>
+            ) : !myEmail ? (
+              <div className="space-y-2.5">
+                <p className="text-center text-xs text-amber-200/90 font-semibold">
+                  Para aceptar una invitación VIP necesitas iniciar sesión o crear tu cuenta con tu correo.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowInviteAuthModal(true)}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-lg active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>Iniciar sesión / Crear cuenta</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate({ to: "/menu" })}
+                  className="w-full py-2.5 rounded-2xl bg-white/10 text-white/80 font-bold text-xs border border-white/10 cursor-pointer"
+                >
+                  Volver al menú
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  disabled={acceptingInvite}
+                  onClick={handleAcceptVipInvite}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-[0_0_25px_rgba(245,158,11,0.5)] active:scale-95 transition flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                >
+                  {acceptingInvite ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4" />
+                  )}
+                  <span>
+                    {acceptingInvite
+                      ? "Confirmando..."
+                      : isFutureScheduled
+                        ? "Aceptar Invitación VIP"
+                        : "Aceptar y Entrar al Pre-Lobby VIP"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate({ to: "/menu" })}
+                  className="w-full py-2.5 rounded-2xl bg-white/10 text-white/80 font-bold text-xs border border-white/10 cursor-pointer"
+                >
+                  Volver al menú
+                </button>
+              </div>
+            )}
+          </div>
+        </main>
+
+        <EmailAuthModal
+          open={showInviteAuthModal}
+          initialTab="login"
+          onClose={() => setShowInviteAuthModal(false)}
+          onSuccess={() => {
+            setShowInviteAuthModal(false);
+            setAuthVersion((v) => v + 1);
+          }}
+        />
+      </BrandBackground>
+    );
+  }
+
   return (
     <BrandBackground>
-      <PapelPicado count={7} />
+      {mesa.isVip ? <VipGoldenSparkles /> : <PapelPicado count={7} />}
       <header className="relative z-30 flex items-center justify-between gap-3 px-4 pt-16">
         <button
           type="button"
           aria-label="Volver"
           onClick={handleExitLobby}
-          className="grid h-11 w-11 place-items-center rounded-2xl bg-white/10 ring-1 ring-[color:var(--brand-gold)]/40 backdrop-blur transition hover:bg-white/20 active:scale-95"
+          className={`grid h-11 w-11 place-items-center rounded-2xl backdrop-blur transition hover:bg-white/20 active:scale-95 ${
+            mesa.isVip
+              ? "bg-amber-400/15 ring-1 ring-amber-400/60 shadow-[0_0_15px_rgba(245,158,11,0.25)]"
+              : "bg-white/10 ring-1 ring-[color:var(--brand-gold)]/40"
+          }`}
         >
           <ArrowLeft className="h-5 w-5 text-white" />
         </button>
 
-        <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-white ring-1 ring-[color:var(--brand-gold)]/40 backdrop-blur">
+        <span
+          className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[11px] font-black uppercase tracking-wider backdrop-blur ${
+            mesa.isVip
+              ? "bg-gradient-to-r from-amber-400/25 via-yellow-400/20 to-amber-500/25 text-amber-200 ring-1 ring-amber-400/60 shadow-[0_0_20px_rgba(245,158,11,0.3)]"
+              : "bg-white/10 text-white ring-1 ring-[color:var(--brand-gold)]/40 font-bold"
+          }`}
+        >
           <span className="h-2 w-2 rounded-full animate-pulse" style={{ background: status.color }} />
-          {mesa.isVip ? `👑 SALA VIP • ${status.label}` : status.label}
+          {mesa.isVip ? `👑 PRE-LOBBY VIP • ${status.label}` : status.label}
         </span>
         <div className="h-11 w-11" />
       </header>
@@ -508,32 +815,51 @@ function MesaPage() {
         {/* Header card */}
         <section
           className={`animate-slide-up-soft relative overflow-hidden rounded-3xl p-5 text-white shadow-[var(--shadow-card)] ring-1 ${mesa.isVip
-              ? "bg-gradient-to-br from-[#241a45] via-[#1a1236] to-[#2d1b0a] border-2 border-amber-400/50 ring-amber-400/30 shadow-[0_10px_35px_rgba(245,158,11,0.25)]"
+              ? "bg-gradient-to-br from-[#2a1d4f] via-[#1b1236] to-[#32200a] border-2 border-amber-400/75 ring-amber-300/40 shadow-[0_14px_45px_rgba(245,158,11,0.35)]"
               : "ring-white/15"
             }`}
           style={mesa.isVip ? {} : { background: "var(--gradient-brand)" }}
         >
           {mesa.isVip && (
-            <div className="absolute top-0 right-0 px-3 py-1 bg-amber-400 text-slate-950 font-black text-[9px] uppercase tracking-wider rounded-bl-xl shadow-md flex items-center gap-1">
-              <Crown className="w-3 h-3 fill-current" /> Evento VIP
+            <div className="absolute top-0 right-0 px-3 py-1 bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 font-black text-[9px] uppercase tracking-wider rounded-bl-xl shadow-md flex items-center gap-1">
+              <Sparkles className="w-3 h-3" /> Pre-Lobby VIP
             </div>
           )}
 
           <div className="flex items-start justify-between gap-3 pt-1">
             <div className="min-w-0 flex-1">
-              <span className="text-[11px] uppercase tracking-[0.22em] text-white/60">
-                {mesa.isVip ? "Sala VIP" : "Mesa"}
+              <span className={`text-[11px] uppercase tracking-[0.22em] ${mesa.isVip ? "text-amber-300 font-black" : "text-white/60"}`}>
+                {mesa.isVip ? "Sala VIP Dorada" : "Mesa"}
               </span>
-              <h1 className="mt-1 truncate text-2xl font-extrabold">{mesa.name}</h1>
-              <div className="mt-2 flex items-center gap-2 text-xs text-white/75">
-                <Crown className="h-3.5 w-3.5 text-[color:var(--brand-gold)]" />
+              <h1 className={`mt-1 truncate text-2xl font-extrabold ${mesa.isVip ? "bg-gradient-to-r from-amber-100 via-yellow-200 to-amber-300 bg-clip-text text-transparent" : ""}`}>
+                {mesa.name}
+              </h1>
+              <div className="mt-2 flex items-center gap-2 text-xs text-white/80">
+                <Crown className="h-3.5 w-3.5 text-[color:var(--brand-gold)] fill-current" />
                 <span>Host: {mesa.host}</span>
               </div>
             </div>
-            <div className="grid h-12 w-12 place-items-center rounded-2xl bg-white/15 ring-1 ring-white/20 backdrop-blur shrink-0">
-              <ModeIcon className="h-5 w-5 text-amber-300" />
+            <div className={`grid h-12 w-12 place-items-center rounded-2xl backdrop-blur shrink-0 ${
+              mesa.isVip
+                ? "bg-gradient-to-br from-amber-300 to-yellow-500 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.5)]"
+                : "bg-white/15 ring-1 ring-white/20"
+            }`}>
+              <ModeIcon className={`h-5 w-5 ${mesa.isVip ? "text-slate-950" : "text-amber-300"}`} />
             </div>
           </div>
+
+          {mesa.isVip && (
+            <div className="mt-4 rounded-2xl bg-black/40 border border-amber-400/35 p-2.5 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5" />
+                {vipDiffMs > 0 ? "Inicia en:" : "¡Lista para iniciar!"}
+              </span>
+              <span className="font-mono text-xs font-black text-amber-200 tracking-wider">
+                {vipDays > 0 ? `${vipDays}d ` : ""}
+                {pad2(vipHours)}:{pad2(vipMinutes)}:{pad2(vipSeconds)}
+              </span>
+            </div>
+          )}
 
           <div className={`mt-5 grid ${isHostInLobby ? "grid-cols-2" : "grid-cols-1"} gap-2 text-center`}>
             {isHostInLobby && (
@@ -680,36 +1006,44 @@ function MesaPage() {
 
         {/* Invite friends */}
         <section>
-          <button
-            onClick={async () => {
-              try {
-                const inviteText = mesa.isVip
-                  ? `¡Estás invitado a la Sala VIP "${mesa.name}" de Lotería La Garza!`
-                  : `¡Únete a mi mesa de Lotería!`;
-                if (navigator.share) {
-                  await navigator.share({
-                    title: mesa.name,
-                    text: inviteText,
-                    url: window.location.href,
-                  });
-                } else {
-                  navigator.clipboard.writeText(window.location.href);
-                  alert("¡Enlace copiado al portapapeles!");
-                }
-              } catch (e) { }
-            }}
-            className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white font-bold py-3.5 rounded-2xl border border-white/20 shadow-lg active:scale-95 transition-all text-sm"
-          >
-            <Share2 className="w-4 h-4" /> Invitar amigos
-          </button>
+          {mesa.isVip ? (
+            <VipInviteShareBar
+              roomId={mesa.id}
+              roomName={mesa.name}
+              isScheduled={mesa.isScheduled}
+              scheduledDate={mesa.scheduledDate}
+              scheduledTime={mesa.scheduledTime}
+            />
+          ) : (
+            <button
+              onClick={async () => {
+                try {
+                  const inviteText = `¡Únete a mi mesa de Lotería!`;
+                  if (navigator.share) {
+                    await navigator.share({
+                      title: mesa.name,
+                      text: inviteText,
+                      url: window.location.href,
+                    });
+                  } else {
+                    navigator.clipboard.writeText(window.location.href);
+                    alert("¡Enlace copiado al portapapeles!");
+                  }
+                } catch (e) { }
+              }}
+              className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white font-bold py-3.5 rounded-2xl border border-white/20 shadow-lg active:scale-95 transition-all text-sm"
+            >
+              <Share2 className="w-4 h-4" /> Invitar amigos
+            </button>
+          )}
         </section>
 
         {/* Players List */}
         <section className="mt-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-white/70" />
-              <h2 className="text-sm font-bold uppercase tracking-wider text-white/80">
+              <Users className={`h-4 w-4 ${mesa.isVip ? "text-amber-300" : "text-white/70"}`} />
+              <h2 className={`text-sm font-bold uppercase tracking-wider ${mesa.isVip ? "text-amber-200" : "text-white/80"}`}>
                 Jugadores en la Sala
               </h2>
             </div>
@@ -721,9 +1055,19 @@ function MesaPage() {
             {playersList.map((p, i) => (
               <div
                 key={`${p.name}-${i}`}
-                className="flex items-center gap-3 rounded-2xl bg-white/5 px-4 py-3 ring-1 ring-white/10"
+                className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${
+                  mesa.isVip
+                    ? "bg-gradient-to-r from-amber-500/10 via-white/5 to-transparent ring-1 ring-amber-400/35"
+                    : "bg-white/5 ring-1 ring-white/10"
+                }`}
               >
-                <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[color:var(--brand-cyan)] text-lg font-bold text-[color:var(--brand-navy-deep)]">
+                <div
+                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-lg font-bold ${
+                    mesa.isVip
+                      ? "bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 shadow"
+                      : "bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]"
+                  }`}
+                >
                   {p.name.charAt(0).toUpperCase()}
                 </div>
                 <div className="flex flex-1 flex-col truncate">
@@ -741,6 +1085,35 @@ function MesaPage() {
             ))}
           </div>
         </section>
+
+        {/* Invited Guests Status (VIP) */}
+        {mesa.isVip && normalizedRegistered.length > 0 && (
+          <section className="mt-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 p-3.5 space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5" /> Invitados VIP ({normalizedRegistered.length})
+              </span>
+              <span className="text-[10px] text-amber-200/75 font-bold">
+                {normalizedRegistered.filter((p) => p.status === "confirmado").length} confirmados
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {normalizedRegistered.map((g) => (
+                <span
+                  key={g.id}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                    g.status === "confirmado"
+                      ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
+                      : "bg-white/10 text-white/80 border-white/15"
+                  }`}
+                >
+                  {g.status === "confirmado" && <Check className="w-3 h-3 text-emerald-300" />}
+                  <span>{g.name}</span>
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Tablas Preview */}
         <section className="mt-4">
@@ -962,40 +1335,5 @@ function MesaPage() {
         </div>
       )}
     </BrandBackground>
-  );
-}
-
-function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
-  const cols = size === "4x4" ? 4 : 5;
-  return (
-    <div
-      className="grid gap-0 overflow-hidden"
-      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-    >
-      {cards.map((c, i) => {
-        const card = getThemedCard(c);
-        return (
-          <div key={i} className="relative aspect-[3/4] overflow-hidden rounded-none">
-            {card ? (
-              <img
-                src={card.image}
-                alt={card.name}
-                decoding="async"
-                onError={(e) => {
-                  if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
-                    e.currentTarget.src = card.fallbackImage;
-                  }
-                }}
-                className="block h-full w-full object-fill rounded-none"
-              />
-            ) : (
-              <div className="grid h-full w-full place-items-center bg-white/10 text-[8px] text-white/50">
-                {c}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
   );
 }

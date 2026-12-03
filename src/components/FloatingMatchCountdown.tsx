@@ -1,8 +1,13 @@
 import { useState, useEffect, useMemo } from "react";
 import { Crown, Calendar, Clock, X, ChevronRight, Sparkles, Trophy, Minus, Maximize2, ShieldCheck } from "lucide-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ref, onValue } from "firebase/database";
 import { database } from "@/lib/firebase";
+import { getCurrentUser } from "@/lib/auth";
+import {
+  isUserPartOfVipMesa,
+  parseScheduledTimestamp,
+} from "@/lib/vipInvites";
 
 interface ScheduledMatch {
   id: string;
@@ -20,6 +25,13 @@ interface ScheduledMatch {
 
 export function FloatingMatchCountdown() {
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isSuppressedRoute =
+    pathname === "/" ||
+    pathname === "/menu" ||
+    pathname === "/menu/" ||
+    pathname.includes("/jugar");
+
   const [matches, setMatches] = useState<ScheduledMatch[]>([]);
   const [dismissedIds, setDismissedIds] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
@@ -36,15 +48,16 @@ export function FloatingMatchCountdown() {
   });
   const [now, setNow] = useState(Date.now());
 
-  // Update clock every second for live real-time countdown
+  // Listen to Firebase mesas only when the floating countdown can actually be shown
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+    if (isSuppressedRoute) {
+      setMatches([]);
+      return;
+    }
 
-  // Listen to Firebase mesas to find registered upcoming matches
-  useEffect(() => {
-    const userName = (typeof window !== "undefined" ? localStorage.getItem("garza:name") || "" : "").trim();
+    const currentUser = getCurrentUser();
+    const userEmail = (currentUser?.email || "").trim().toLowerCase();
+    const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") || "" : "")).trim();
     const mesasRef = ref(database, "mesas");
 
     const unsubscribe = onValue(mesasRef, (snapshot) => {
@@ -55,52 +68,25 @@ export function FloatingMatchCountdown() {
       }
 
       const activeList: ScheduledMatch[] = [];
+      const nowMs = Date.now();
 
       Object.values(data).forEach((m: any) => {
-        if (!m || (m.status !== "programada" && !m.isScheduled) || !m.scheduledDate) return;
+        if (!m || m.status === "terminada") return;
+        const isImmediateVip = Boolean(m.isVip && !m.isScheduled);
+        if (!isImmediateVip && (m.status !== "programada" && !m.isScheduled)) return;
 
-        // Parse date and time (formats supported: YYYY-MM-DD or DD/MM/YYYY)
-        const timeStr = m.scheduledTime || "12:00";
-        const dateStr = m.scheduledDate; // "YYYY-MM-DD"
-        let target = new Date(`${dateStr}T${timeStr}:00`).getTime();
+        const target = m.isScheduled
+          ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime)
+          : nowMs;
 
-        // Fallback parsing if date has slashes
-        if (isNaN(target) && typeof dateStr === "string" && dateStr.includes("/")) {
-          const parts = dateStr.split("/");
-          if (parts.length === 3) {
-            target = new Date(`${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}T${timeStr}:00`).getTime();
-          }
+        if (m.isScheduled) {
+          if (!target || target < nowMs - 30 * 60 * 1000) return;
+        } else if (m.createdAt && nowMs - m.createdAt > 24 * 3600 * 1000) {
+          return;
         }
 
-        // Must be in the future or started within the last 30 minutes
-        if (isNaN(target) || target < Date.now() - 30 * 60 * 1000) return;
-
-        // Check if current user is registered for this match
-        const lowerName = userName.toLowerCase();
-        const isHost = Boolean(m.host && lowerName && m.host.toLowerCase() === lowerName);
-        const isPlayer = Boolean(
-          m.players &&
-          lowerName &&
-          Object.keys(m.players).some((k) => k.toLowerCase() === lowerName)
-        );
-        const registeredFound =
-          m.registeredPlayers &&
-          Array.isArray(m.registeredPlayers) &&
-          lowerName &&
-          m.registeredPlayers.find((p: any) => {
-            const pName = typeof p === "string" ? p : p?.name;
-            return pName && pName.trim().toLowerCase() === lowerName;
-          });
-
-        const isRegistered = Boolean(registeredFound);
-
-        // Check local storage records (if created or visited from this device)
-        const isLocalHost = typeof window !== "undefined" && localStorage.getItem(`garza:host:${m.id}`) === "true";
-        const isLocalRegistered = typeof window !== "undefined" && localStorage.getItem(`garza:registered:${m.id}`) === "true";
-
-        // If user has a name and matches registration OR device participated in this room
-        if (isHost || isPlayer || isRegistered || isLocalHost || isLocalRegistered) {
-          // Calculate prize sum or display text
+        const { matched, isHost, playerRecord } = isUserPartOfVipMesa(m, userEmail, userName);
+        if (matched) {
           let prizeText = "";
           if (m.rounds && Array.isArray(m.rounds) && m.rounds.length > 0) {
             const firstPrize = m.rounds[0]?.prize;
@@ -111,14 +97,14 @@ export function FloatingMatchCountdown() {
             id: m.id,
             name: m.name || "Partida Programada",
             isVip: Boolean(m.isVip),
-            scheduledDate: dateStr,
-            scheduledTime: timeStr,
-            targetTimestamp: target,
+            scheduledDate: m.scheduledDate || "",
+            scheduledTime: m.scheduledTime || "",
+            targetTimestamp: target ?? nowMs,
             roundsCount: m.rounds?.length || 1,
             totalPrize: prizeText,
             host: m.host,
-            isHost: isHost || isLocalHost,
-            registeredPlayerName: typeof registeredFound === "object" ? registeredFound?.name : userName,
+            isHost,
+            registeredPlayerName: playerRecord?.name || userName,
           });
         }
       });
@@ -129,19 +115,29 @@ export function FloatingMatchCountdown() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [isSuppressedRoute]);
 
   // Pick the soonest match that hasn't been dismissed by the user
   const currentMatch = useMemo(() => {
     return matches.find((m) => !dismissedIds.includes(m.id)) || null;
   }, [matches, dismissedIds]);
 
-  // Don't show if no upcoming match
-  if (!currentMatch) return null;
+  const needsLiveTick = Boolean(
+    !isSuppressedRoute &&
+      currentMatch &&
+      !pathname.includes(`/mesa/${currentMatch.id}`) &&
+      currentMatch.targetTimestamp > Date.now()
+  );
 
-  // Don't show if user is actively in the game board of any match (don't obstruct cards)
-  const pathname = typeof window !== "undefined" ? window.location.pathname : "";
-  if (pathname.includes("/jugar")) return null;
+  // Only tick every second when an active future countdown is actually visible
+  useEffect(() => {
+    if (!needsLiveTick) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [needsLiveTick]);
+
+  // Don't show if suppressed or no upcoming match
+  if (isSuppressedRoute || !currentMatch) return null;
 
   // If already in the lobby of THIS scheduled match, the main screen already has the full info
   if (pathname.includes(`/mesa/${currentMatch.id}`) && !pathname.includes("/jugar")) {

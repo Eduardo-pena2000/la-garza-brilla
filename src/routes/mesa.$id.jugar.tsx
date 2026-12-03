@@ -20,19 +20,18 @@ import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 import { soundManager, playSfx } from "@/lib/soundManager";
+import {
+  loadTablas,
+  MAX_TABLAS,
+  shuffleArray as shuffle,
+  type Mode,
+  type Size,
+  type Tabla,
+} from "@/lib/tablas";
 
 export const Route = createFileRoute("/mesa/$id/jugar")({
   component: JugarPage,
 });
-
-type Size = "4x4" | "5x5";
-type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
-
-const MAX_TABLAS = 8;
-
-interface Tabla {
-  id: string; size: Size; cards: number[]; createdAt: number;
-}
 export interface VictoryPayload {
   round: number;
   winnerName: string;
@@ -78,7 +77,7 @@ interface Mesa {
   nextRoundAt?: number;
   isVip?: boolean; hostVip?: boolean; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
   rounds?: any[]; currentRound?: number;
-  whitelistOnly?: boolean; registeredPlayers?: { name: string }[];
+  whitelistOnly?: boolean; registeredPlayers?: { id?: string; name: string; email?: string; status?: string }[];
   hostLeft?: boolean;
 }
 interface ChatMsg {
@@ -88,35 +87,6 @@ interface ChatMsg {
   timestamp: number;
   type?: "text" | "victory";
   victory?: VictoryPayload;
-}
-
-const TABLAS_KEY = "garza:tablas";
-
-function loadTablas(): Tabla[] {
-  try {
-    const raw = localStorage.getItem(TABLAS_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw) as Tabla[];
-  } catch { return []; }
-}
-
-function randomCards(size: Size): number[] {
-  const total = size === "4x4" ? 16 : 25;
-  const pool = Array.from({ length: 54 }, (_, i) => i + 1);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, total);
-}
-
-function shuffle<T>(arr: T[]): T[] {
-  const out = [...arr];
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
 }
 
 const SPEED_OPTIONS = [2, 3, 4, 5, 6, 8, 10];
@@ -647,11 +617,18 @@ function JugarPage() {
     }
     if (isHost) return false;
 
-    if (mesa.whitelistOnly && mesa.registeredPlayers && mesa.registeredPlayers.length > 0) {
-      const allowed = mesa.registeredPlayers.some(
-        (p) => p.name.trim().toLowerCase() === userName.trim().toLowerCase()
-      );
-      if (!allowed) return true;
+    if (mesa.whitelistOnly && mesa.registeredPlayers) {
+      const regList = Array.isArray(mesa.registeredPlayers)
+        ? mesa.registeredPlayers
+        : Object.values(mesa.registeredPlayers as Record<string, any>);
+      if (regList.length > 0) {
+        const myEmail = (user?.email || "").trim().toLowerCase();
+        const allowed = regList.some((p: any) => {
+          if (myEmail && p?.email && String(p.email).trim().toLowerCase() === myEmail) return true;
+          return p?.name && String(p.name).trim().toLowerCase() === userName.trim().toLowerCase();
+        });
+        if (!allowed) return true;
+      }
     }
 
     const wasInLobby = typeof window !== "undefined" && (

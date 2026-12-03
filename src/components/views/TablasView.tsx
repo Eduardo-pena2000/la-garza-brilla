@@ -3,54 +3,8 @@ import { DECK, getCard } from "@/lib/deck";
 import { getThemedCard, getEquippedDeckSkin } from "@/lib/deckSkins";
 import { Plus, Trash2, CheckCircle, RefreshCcw, LayoutGrid, X, Pencil, ArrowLeft, Sparkles, Pointer, ChevronRight } from "lucide-react";
 import { createPortal } from "react-dom";
-import { ref, update } from "firebase/database";
-import { database } from "@/lib/firebase";
-import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
-
-type Size = "4x4" | "5x5";
-
-interface Tabla {
-  id: string;
-  size: Size;
-  cards: number[]; // card indexes 1..54
-  createdAt: number;
-}
-
-const STORAGE_KEY = "garza:tablas";
-
-function loadTablas(): Tabla[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as Tabla[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveTablas(list: Tabla[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-    const user = getCurrentUser();
-    if (user && user.email) {
-      const key = encodeEmailKey(user.email);
-      update(ref(database, `users/${key}`), { tablas: list }).catch(() => {});
-    }
-  } catch {
-    /* ignore */
-  }
-}
-
-function randomCards(size: Size): number[] {
-  const total = size === "4x4" ? 16 : 25;
-  const pool = Array.from({ length: 54 }, (_, i) => i + 1);
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-  return pool.slice(0, total);
-}
+import { CardTile, TablaPreview } from "@/components/TablaPreview";
+import { loadTablas, saveTablas, randomCards, type Size, type Tabla } from "@/lib/tablas";
 
 export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, navigateToMenu?: () => void }) {
   const [tablas, setTablas] = useState<Tabla[]>([]);
@@ -298,39 +252,6 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
           }}
         />
       )}
-    </div>
-  );
-}
-
-function TablaPreview({ cards, size }: { cards: number[]; size: Size }) {
-  const cols = size === "4x4" ? 4 : 5;
-  return (
-    <div
-      className="grid gap-0 bg-black/20 overflow-hidden"
-      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-    >
-      {cards.map((n, i) => (
-        <CardTile key={i} n={n} />
-      ))}
-    </div>
-  );
-}
-
-function CardTile({ n }: { n: number }) {
-  const card = getThemedCard(n);
-  return (
-    <div className="relative w-full h-full aspect-[3/4] bg-black/20 rounded-none overflow-hidden">
-      <img
-        src={card?.image}
-        alt={card?.name ?? `Carta ${n}`}
-        decoding="async"
-        onError={(e) => {
-          if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
-            e.currentTarget.src = card.fallbackImage;
-          }
-        }}
-        className="block h-full w-full object-fill rounded-none"
-      />
     </div>
   );
 }

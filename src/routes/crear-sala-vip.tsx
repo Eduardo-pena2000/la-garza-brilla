@@ -27,13 +27,21 @@ import {
   CheckCircle2,
   Flame,
   AlertCircle,
+  Mail,
+  Loader2,
 } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
+import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { ref, push, set, onValue, remove } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import {
+  isValidEmail,
+  lookupRegisteredAccountByEmail,
+  type VipRegisteredPlayer,
+} from "@/lib/vipInvites";
 
 export const Route = createFileRoute("/crear-sala-vip")({
   head: () => ({
@@ -57,12 +65,7 @@ interface VipRound {
   prize: string;
 }
 
-interface RegisteredPlayer {
-  id: string;
-  name: string;
-  status: "registrado" | "confirmado";
-  addedAt: number;
-}
+type RegisteredPlayer = VipRegisteredPlayer;
 
 const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "normal", label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
@@ -179,6 +182,14 @@ function CrearSalaVipPage() {
 
   // Host info
   const [hostName, setHostName] = useState("Anfitrión VIP");
+  const [hostEmail, setHostEmail] = useState("");
+  const [draftMesaId, setDraftMesaId] = useState<string>(() => {
+    try {
+      return push(ref(database, "mesas")).key || `vip_${Date.now()}`;
+    } catch {
+      return `vip_${Date.now()}`;
+    }
+  });
 
   // Room config state
   const [roomName, setRoomName] = useState("");
@@ -196,8 +207,9 @@ function CrearSalaVipPage() {
   const size: Size = "4x4";
   const [perPlayer, setPerPlayer] = useState(2);
 
-  // Registered players list
-  const [newPlayerName, setNewPlayerName] = useState("");
+  // Registered players list (by verified account email)
+  const [newPlayerEmail, setNewPlayerEmail] = useState("");
+  const [checkingEmail, setCheckingEmail] = useState(false);
   const [registeredPlayers, setRegisteredPlayers] = useState<RegisteredPlayer[]>([]);
 
   // Rounds configuration
@@ -209,7 +221,13 @@ function CrearSalaVipPage() {
 
   // Loading & Submission
   const [submitting, setSubmitting] = useState(false);
-  const [successModal, setSuccessModal] = useState<{ id: string; name: string } | null>(null);
+  const [successModal, setSuccessModal] = useState<{
+    id: string;
+    name: string;
+    isScheduled: boolean;
+    scheduledDate: string;
+    scheduledTime: string;
+  } | null>(null);
 
   // Derived active round for Round Studio
   const safeRoundIdx = Math.min(activeRoundIdx, Math.max(0, rounds.length - 1));
@@ -244,6 +262,7 @@ function CrearSalaVipPage() {
 
       const resolvedName = (currentUser?.name || nameStored || "Anfitrión VIP").trim();
       setHostName(resolvedName);
+      setHostEmail(currentUser?.email ? currentUser.email.trim().toLowerCase() : "");
 
       const userId = currentUser?.email ? encodeEmailKey(currentUser.email) : undefined;
       checkVipStatus(userId).then((active) => {
@@ -263,7 +282,11 @@ function CrearSalaVipPage() {
       const data = snapshot.val();
       if (data) {
         const list = Object.values(data)
-          .filter((m: any) => m.isVip && m.host === hostName)
+          .filter(
+            (m: any) =>
+              m.isVip &&
+              (m.host === hostName || (hostEmail && m.hostEmail === hostEmail))
+          )
           .sort((a: any, b: any) => b.createdAt - a.createdAt);
         setMyVipRooms(list);
       } else {
@@ -272,54 +295,100 @@ function CrearSalaVipPage() {
       setLoadingRooms(false);
     });
     return () => unsubscribe();
-  }, [hostName]);
+  }, [hostName, hostEmail]);
 
-  // Add registered player(s) - supports comma-separated bulk input
-  const handleAddPlayer = () => {
+  // Add registered player(s) by verified account email
+  const handleAddPlayer = async () => {
+    if (checkingEmail) return;
     setFormError(null);
-    const raw = newPlayerName.trim();
+    const raw = newPlayerEmail.trim();
     if (!raw) return;
 
     const candidates = raw
-      .split(",")
-      .map((s) => s.trim())
+      .split(/[\s,;]+/)
+      .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
 
     if (candidates.length === 0) return;
 
-    const existingNames = new Set(registeredPlayers.map((p) => p.name.toLowerCase()));
-    const toAdd: RegisteredPlayer[] = [];
+    const invalid = candidates.filter((c) => !isValidEmail(c));
+    if (invalid.length > 0) {
+      setFormError(`Ingresa un correo electrónico válido (ej. jugador@correo.com).`);
+      return;
+    }
+
+    const existingEmails = new Set(
+      registeredPlayers.map((p) => (p.email || p.name).toLowerCase())
+    );
+    const uniqueCandidates: string[] = [];
     let skippedDuplicate = false;
     let reachedLimit = false;
 
-    for (const candidate of candidates) {
-      if (registeredPlayers.length + toAdd.length >= maxPlayers) {
+    for (const email of candidates) {
+      if (registeredPlayers.length + uniqueCandidates.length >= maxPlayers) {
         reachedLimit = true;
         break;
       }
-      const lower = candidate.toLowerCase();
-      if (existingNames.has(lower)) {
+      if (existingEmails.has(email)) {
         skippedDuplicate = true;
         continue;
       }
-      existingNames.add(lower);
-      toAdd.push({
-        id: Math.random().toString(36).substring(2, 9),
-        name: candidate,
-        status: "registrado",
-        addedAt: Date.now(),
-      });
+      existingEmails.add(email);
+      uniqueCandidates.push(email);
     }
 
-    if (toAdd.length > 0) {
-      setRegisteredPlayers((prev) => [...prev, ...toAdd]);
-      setNewPlayerName("");
+    if (uniqueCandidates.length === 0) {
+      if (reachedLimit) {
+        setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
+      } else if (skippedDuplicate) {
+        setFormError("Este correo ya está agregado en la lista de invitados.");
+      }
+      return;
     }
 
-    if (reachedLimit) {
-      setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
-    } else if (skippedDuplicate && toAdd.length === 0) {
-      setFormError("Este jugador ya está registrado en la lista.");
+    setCheckingEmail(true);
+    try {
+      const results = await Promise.all(
+        uniqueCandidates.map(async (email) => ({
+          email,
+          account: await lookupRegisteredAccountByEmail(email),
+        }))
+      );
+
+      const toAdd: RegisteredPlayer[] = [];
+      const notFound: string[] = [];
+
+      for (const res of results) {
+        if (res.account) {
+          toAdd.push({
+            id: Math.random().toString(36).substring(2, 9),
+            name: res.account.name,
+            email: res.account.email,
+            status: "registrado",
+            addedAt: Date.now(),
+          });
+        } else {
+          notFound.push(res.email);
+        }
+      }
+
+      if (toAdd.length > 0) {
+        setRegisteredPlayers((prev) => [...prev, ...toAdd]);
+      }
+
+      if (notFound.length > 0) {
+        setNewPlayerEmail(notFound.join(", "));
+        setFormError(
+          `No se encontró una cuenta creada con: ${notFound.join(", ")}. Cada invitado debe tener su cuenta registrada en la aplicación.`
+        );
+      } else {
+        setNewPlayerEmail("");
+        if (reachedLimit) {
+          setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
+        }
+      }
+    } finally {
+      setCheckingEmail(false);
     }
   };
 
@@ -418,15 +487,16 @@ function CrearSalaVipPage() {
 
     setSubmitting(true);
     try {
-      const newMesaRef = push(ref(database, "mesas"));
-      const mesaId = newMesaRef.key;
+      const mesaId = draftMesaId || push(ref(database, "mesas")).key;
       if (!mesaId) throw new Error("No se pudo generar ID");
+      const targetMesaRef = ref(database, `mesas/${mesaId}`);
 
       const vipMesaData = {
         id: mesaId,
         name: roomName.trim(),
         isVip: true,
         host: hostName,
+        ...(hostEmail ? { hostEmail } : {}),
         hostVip: true,
         status: isScheduled ? "programada" : "abierta",
         isScheduled,
@@ -457,14 +527,26 @@ function CrearSalaVipPage() {
         createdAt: Date.now(),
       };
 
-      await set(newMesaRef, vipMesaData);
+      await set(targetMesaRef, vipMesaData);
 
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
         sessionStorage.setItem(`garza:host:${mesaId}`, "true");
       } catch {}
 
-      setSuccessModal({ id: mesaId, name: roomName.trim() });
+      setSuccessModal({
+        id: mesaId,
+        name: roomName.trim(),
+        isScheduled,
+        scheduledDate,
+        scheduledTime,
+      });
+
+      try {
+        setDraftMesaId(push(ref(database, "mesas")).key || `vip_${Date.now()}`);
+      } catch {
+        setDraftMesaId(`vip_${Date.now()}`);
+      }
     } catch (err) {
       console.error(err);
       setFormError("Error al crear la sala VIP. Inténtalo de nuevo.");
@@ -1100,11 +1182,12 @@ function CrearSalaVipPage() {
                       </div>
                     </section>
 
-                    {/* Registered Players */}
-                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
+                    {/* Registered Players by Account Email + Social Invite Link */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3.5">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-black uppercase tracking-wider text-amber-300">
-                          Lista de invitados ({registeredPlayers.length}/{maxPlayers})
+                        <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                          <Mail className="w-3.5 h-3.5" />
+                          Invitados por correo ({registeredPlayers.length}/{maxPlayers})
                         </span>
                         {registeredPlayers.length > 0 && (
                           <button
@@ -1119,10 +1202,10 @@ function CrearSalaVipPage() {
 
                       <div className="flex gap-2">
                         <input
-                          type="text"
-                          value={newPlayerName}
+                          type="email"
+                          value={newPlayerEmail}
                           onChange={(e) => {
-                            setNewPlayerName(e.target.value);
+                            setNewPlayerEmail(e.target.value);
                             if (formError) setFormError(null);
                           }}
                           onKeyDown={(e) => {
@@ -1131,37 +1214,52 @@ function CrearSalaVipPage() {
                               handleAddPlayer();
                             }
                           }}
-                          placeholder="Ej. Ana, Luis, Sofía..."
+                          placeholder="correo@ejemplo.com"
                           className="flex-1 rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
                         />
                         <button
                           type="button"
                           onClick={handleAddPlayer}
-                          className="px-4 py-2.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 active:scale-95 transition cursor-pointer shrink-0"
+                          disabled={checkingEmail}
+                          className="px-4 py-2.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 active:scale-95 transition cursor-pointer shrink-0 disabled:opacity-60"
                         >
-                          <UserPlus className="w-4 h-4" />
-                          <span>Añadir</span>
+                          {checkingEmail ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <UserPlus className="w-4 h-4" />
+                          )}
+                          <span>{checkingEmail ? "Validando..." : "Añadir"}</span>
                         </button>
                       </div>
-                      <p className="text-[10px] text-white/50">
-                        Tip: puedes añadir varios nombres a la vez separándolos por comas.
+                      <p className="text-[10px] text-white/55">
+                        Ingresa el correo electrónico de cada jugador (debe tener una cuenta creada en la aplicación).
                       </p>
 
                       {registeredPlayers.length > 0 && (
-                        <div className="flex flex-wrap gap-2 max-h-44 overflow-y-auto pt-1">
+                        <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pt-1">
                           {registeredPlayers.map((player) => (
                             <div
                               key={player.id}
-                              className="inline-flex items-center gap-2 rounded-full bg-white/[0.08] pl-1.5 pr-2.5 py-1 border border-white/15 text-xs"
+                              className="inline-flex items-center gap-2 rounded-2xl bg-white/[0.08] pl-2 pr-2.5 py-1.5 border border-amber-400/25 text-xs"
                             >
-                              <span className="w-5 h-5 rounded-full bg-amber-400/25 text-amber-300 font-black flex items-center justify-center text-[10px]">
+                              <span className="w-6 h-6 rounded-full bg-amber-400/25 text-amber-300 font-black flex items-center justify-center text-[10px] shrink-0">
                                 {player.name.charAt(0).toUpperCase()}
                               </span>
-                              <span className="font-bold text-white max-w-[130px] truncate">{player.name}</span>
+                              <div className="min-w-0 leading-tight">
+                                <div className="font-bold text-white max-w-[140px] truncate flex items-center gap-1">
+                                  <span className="truncate">{player.name}</span>
+                                  <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                                </div>
+                                {player.email && (
+                                  <div className="text-[10px] text-amber-200/75 max-w-[160px] truncate">
+                                    {player.email}
+                                  </div>
+                                )}
+                              </div>
                               <button
                                 type="button"
                                 onClick={() => handleRemovePlayer(player.id)}
-                                className="text-white/45 hover:text-red-400 transition cursor-pointer"
+                                className="text-white/45 hover:text-red-400 transition cursor-pointer ml-0.5"
                                 aria-label={`Quitar a ${player.name}`}
                               >
                                 <X className="w-3.5 h-3.5" />
@@ -1170,6 +1268,15 @@ function CrearSalaVipPage() {
                           ))}
                         </div>
                       )}
+
+                      <VipInviteShareBar
+                        roomId={draftMesaId}
+                        roomName={roomName.trim() || "Sala VIP La Garza"}
+                        isScheduled={isScheduled}
+                        scheduledDate={scheduledDate}
+                        scheduledTime={scheduledTime}
+                        isDraft
+                      />
                     </section>
                   </div>
                 )}
@@ -1414,34 +1521,21 @@ function CrearSalaVipPage() {
                       )}
 
                       {/* Action buttons */}
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const code = room.id.slice(0, 6).toUpperCase();
-                            const shareUrl = `${window.location.origin}/mesa/${room.id}`;
-                            if (navigator.share) {
-                              navigator.share({
-                                title: `Sala VIP: ${room.name}`,
-                                text: `¡Estás invitado a la Sala VIP "${room.name}" de Lotería La Garza! Código: ${code}`,
-                                url: shareUrl,
-                              });
-                            } else {
-                              navigator.clipboard.writeText(shareUrl);
-                              alert("Enlace copiado al portapapeles.");
-                            }
-                          }}
-                          className="flex-1 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                          Compartir Invitación
-                        </button>
+                      <div className="space-y-2.5">
+                        <VipInviteShareBar
+                          roomId={room.id}
+                          roomName={room.name}
+                          isScheduled={room.isScheduled}
+                          scheduledDate={room.scheduledDate}
+                          scheduledTime={room.scheduledTime}
+                          compact
+                        />
                         <button
                           type="button"
                           onClick={() => navigate({ to: "/mesa/$id", params: { id: room.id } })}
-                          className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md transition active:scale-95"
+                          className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 shadow-md transition active:scale-95 cursor-pointer"
                         >
-                          Abrir Lobby VIP
+                          Abrir Pre-Lobby VIP
                           <ChevronRight className="w-4 h-4" />
                         </button>
                       </div>
@@ -1505,22 +1599,24 @@ function CrearSalaVipPage() {
                 La sala <strong>"{successModal.name}"</strong> está lista y registrada en el sistema.
               </p>
 
-              <div className="my-4 rounded-2xl bg-white/5 border border-amber-400/30 p-3">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">
-                  Código de Invitación VIP
-                </span>
-                <span className="text-2xl font-black tracking-widest text-white">
-                  {successModal.id.slice(0, 6).toUpperCase()}
-                </span>
+              <div className="my-3 text-left">
+                <VipInviteShareBar
+                  roomId={successModal.id}
+                  roomName={successModal.name}
+                  isScheduled={successModal.isScheduled}
+                  scheduledDate={successModal.scheduledDate}
+                  scheduledTime={successModal.scheduledTime}
+                  compact
+                />
               </div>
 
               <div className="space-y-2">
                 <button
                   type="button"
                   onClick={() => navigate({ to: "/mesa/$id", params: { id: successModal.id } })}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm active:scale-95 transition shadow-lg"
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm active:scale-95 transition shadow-lg cursor-pointer"
                 >
-                  Ir al Lobby de la Sala VIP
+                  Ir al Pre-Lobby VIP
                 </button>
                 <button
                   type="button"

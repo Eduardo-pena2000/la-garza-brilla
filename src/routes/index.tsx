@@ -59,10 +59,14 @@ function LoginPage() {
         {redirectTarget && (
           <div className="w-full mb-4 p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/25 via-yellow-500/20 to-amber-500/25 border-2 border-amber-400/60 backdrop-blur-md text-center animate-pop-in shadow-[0_0_20px_rgba(245,158,11,0.3)]">
             <div className="text-[11px] font-black uppercase tracking-widest text-amber-300 mb-0.5">
-              ¡Te han invitado a una partida!
+              {redirectTarget.includes("invite=1")
+                ? "👑 ¡Te han invitado a una Sala VIP!"
+                : "¡Te han invitado a una partida!"}
             </div>
             <p className="text-xs text-white/95 font-medium leading-snug">
-              Inicia sesión o escribe tu nombre como invitado para unirte de inmediato a la mesa.
+              {redirectTarget.includes("invite=1")
+                ? "Inicia sesión o crea tu cuenta con tu correo para aceptar la invitación y ver el conteo en tu menú."
+                : "Inicia sesión o escribe tu nombre como invitado para unirte de inmediato a la mesa."}
             </p>
           </div>
         )}

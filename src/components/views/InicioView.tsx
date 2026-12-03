@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { 
   Plus, Star, ChevronRight, Layers, Pointer, Users, Coins, Crown, Sparkles, 
   Calendar, Trophy, LayoutGrid, Lock, Globe, Flame, Package, X, AlertCircle, 
-  ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift 
+  ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift, Play 
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { ref, onValue } from "firebase/database";
@@ -24,6 +24,23 @@ import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { getCurrentUser } from "@/lib/auth";
 import { CHESTS, openChest, type ChestConfig, type RewardItem } from "@/lib/chests";
 import { getThemedCard } from "@/lib/deckSkins";
+import {
+  isUserPartOfVipMesa,
+  parseScheduledTimestamp,
+} from "@/lib/vipInvites";
+
+interface VipMenuMatch {
+  id: string;
+  name: string;
+  host: string;
+  isHost: boolean;
+  isScheduled: boolean;
+  scheduledDate: string | null;
+  scheduledTime: string | null;
+  targetTimestamp: number | null;
+  roundsCount: number;
+  firstPrize?: string;
+}
 
 function MiniTablaThumb() {
   const [cards, setCards] = useState<number[]>([1, 3, 8, 11]);
@@ -92,6 +109,9 @@ export function InicioView({
   const [tutorialStep, setTutorialStep] = useState<"none" | "tabla" | "roulette">("none");
   const isTutorial = tutorialStep !== "none";
   const [publicMesas, setPublicMesas] = useState<any[]>([]);
+  const [myVipMatches, setMyVipMatches] = useState<VipMenuMatch[]>([]);
+  const [selectedVipMatch, setSelectedVipMatch] = useState<VipMenuMatch | null>(null);
+  const [vipNow, setVipNow] = useState(() => Date.now());
   const [pendingJoinMesa, setPendingJoinMesa] = useState<any>(null);
 
   // Password Modal State for Locked Mesas
@@ -148,12 +168,56 @@ export function InicioView({
         });
 
         setPublicMesas(ranked.slice(0, 8));
+
+        // Salas VIP propias o donde el usuario aceptó invitación (con conteo regresivo o en 0 si es inmediata)
+        const currentUser = getCurrentUser();
+        const userEmail = (currentUser?.email || "").trim().toLowerCase();
+        const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
+        const vipList: VipMenuMatch[] = [];
+
+        Object.values(data).forEach((m: any) => {
+          if (!m || !m.isVip || m.status === "terminada") return;
+          const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
+          if (!matched) return;
+
+          const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
+          if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
+          if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
+
+          const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+          vipList.push({
+            id: m.id,
+            name: m.name || "Sala VIP",
+            host: m.host || "Anfitrión",
+            isHost,
+            isScheduled: Boolean(m.isScheduled && targetTs),
+            scheduledDate: m.scheduledDate || null,
+            scheduledTime: m.scheduledTime || null,
+            targetTimestamp: targetTs,
+            roundsCount: roundsArr.length || 1,
+            firstPrize: typeof (roundsArr[0] as any)?.prize === "string" ? (roundsArr[0] as any).prize : undefined,
+          });
+        });
+
+        vipList.sort((a, b) => (a.targetTimestamp ?? 0) - (b.targetTimestamp ?? 0));
+        setMyVipMatches(vipList);
       } else {
         setPublicMesas([]);
+        setMyVipMatches([]);
       }
     });
     return () => unsubscribe();
   }, []);
+
+  const hasFutureVipCountdown = myVipMatches.some((m) =>
+    Boolean(m.targetTimestamp && m.targetTimestamp > Date.now())
+  );
+
+  useEffect(() => {
+    if (!hasFutureVipCountdown) return;
+    const t = setInterval(() => setVipNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [hasFutureVipCountdown]);
 
   useEffect(() => {
     const loadState = () => {
@@ -206,14 +270,17 @@ export function InicioView({
     };
   }, []);
 
-  // Timer for Daily Roulette cooldown
+  // Refresh Daily Roulette cooldown without triggering 1s re-renders of the entire InicioView
   useEffect(() => {
-    setRouletteCooldown(getRouletteCooldown());
-    const t = setInterval(() => {
+    const cd = getRouletteCooldown();
+    setRouletteCooldown(cd);
+    if (cd.canSpinFree || cd.remainingMs <= 0) return;
+    const waitMs = Math.min(cd.remainingMs + 50, 60000);
+    const t = setTimeout(() => {
       setRouletteCooldown(getRouletteCooldown());
-    }, 1000);
-    return () => clearInterval(t);
-  }, [showRouletteModal]);
+    }, waitMs);
+    return () => clearTimeout(t);
+  }, [showRouletteModal, rouletteCooldown.canSpinFree, rouletteCooldown.remainingMs]);
 
   const features = [
     { img: null, isTablaThumb: false, title: "Crear mesa", desc: "Inicia tu propia partida", onClick: () => navigate({ to: "/abrir-mesa" }) },
@@ -621,6 +688,78 @@ export function InicioView({
         })}
       </section>
 
+      {/* TUS SALAS VIP (CONTEO REGRESIVO O LISTAS EN 00:00:00 PARA UNIRSE) */}
+      {myVipMatches.length > 0 && !isTutorial && (
+        <section className="mt-5 px-4 relative z-20 space-y-2.5 animate-slide-up-soft">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <Crown className="w-3.5 h-3.5 fill-current text-amber-400" /> Tus Salas VIP
+            </span>
+            <span className="text-[10px] font-bold text-amber-200/75">
+              Toca para unirte
+            </span>
+          </div>
+
+          {myVipMatches.map((match) => {
+            const diff = match.targetTimestamp ? Math.max(0, match.targetTimestamp - vipNow) : 0;
+            const isReady = diff === 0;
+            const d = Math.floor(diff / (1000 * 60 * 60 * 24));
+            const h = Math.floor((diff / (1000 * 60 * 60)) % 24);
+            const m = Math.floor((diff / (1000 * 60)) % 60);
+            const s = Math.floor((diff / 1000) % 60);
+            const p2 = (n: number) => n.toString().padStart(2, "0");
+
+            return (
+              <button
+                key={match.id}
+                type="button"
+                onClick={() => setSelectedVipMatch(match)}
+                className="w-full text-left relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#281b4b] via-[#170f2e] to-[#2b1a09] border-2 border-amber-400/70 p-4 shadow-[0_10px_30px_rgba(245,158,11,0.28)] hover:border-amber-300 active:scale-[0.99] transition cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 font-black text-[9px] uppercase tracking-wider">
+                    <Crown className="w-3 h-3 fill-current" /> SALA VIP
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${
+                      isReady
+                        ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/40 animate-pulse"
+                        : "bg-amber-400/15 text-amber-200 border-amber-400/30"
+                    }`}
+                  >
+                    {isReady ? "¡Lista ahora!" : match.isHost ? "Tu Sala" : "Confirmado"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-black text-white truncate">{match.name}</h3>
+                    <p className="text-[11px] text-amber-200/80 truncate">
+                      Host: {match.host} · {match.isScheduled ? `${match.scheduledDate} ${match.scheduledTime || ""}` : "Partida inmediata"}
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-amber-300 shrink-0" />
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5 text-center">
+                  {[
+                    { val: p2(d), lbl: "Días" },
+                    { val: p2(h), lbl: "Horas" },
+                    { val: p2(m), lbl: "Min" },
+                    { val: p2(s), lbl: "Seg" },
+                  ].map((box) => (
+                    <div key={box.lbl} className="rounded-xl bg-black/50 border border-amber-400/30 py-1.5">
+                      <div className="font-mono text-sm font-black text-amber-300 leading-none">{box.val}</div>
+                      <div className="text-[8px] font-bold uppercase text-white/55 mt-1">{box.lbl}</div>
+                    </div>
+                  ))}
+                </div>
+              </button>
+            );
+          })}
+        </section>
+      )}
+
       {/* VIP Administrative Room Highlight Banner */}
       <section className={`mx-4 mt-4 relative z-10 shrink-0 ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
         {!hasAccount && (
@@ -914,6 +1053,96 @@ export function InicioView({
           ))}
         </div>
       </section>
+
+      {/* Modal de Sala VIP al tocar el conteo en el Menú Principal */}
+      {selectedVipMatch && typeof document !== "undefined" && createPortal(
+        (() => {
+          const diff = selectedVipMatch.targetTimestamp
+            ? Math.max(0, selectedVipMatch.targetTimestamp - vipNow)
+            : 0;
+          const d = Math.floor(diff / (1000 * 60 * 60 * 24));
+          const h = Math.floor((diff / (1000 * 60 * 60)) % 24);
+          const m = Math.floor((diff / (1000 * 60)) % 60);
+          const s = Math.floor((diff / 1000) % 60);
+          const p2 = (n: number) => n.toString().padStart(2, "0");
+
+          return (
+            <div
+              onClick={() => setSelectedVipMatch(null)}
+              className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-fade-in"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-[#281b4b] via-[#170f2e] to-[#1e1307] border-2 border-amber-400/75 p-6 text-white shadow-[0_15px_55px_rgba(245,158,11,0.4)] space-y-4 animate-modal-in"
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectedVipMatch(null)}
+                  className="absolute top-3.5 right-3.5 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/75 hover:text-white cursor-pointer"
+                  aria-label="Cerrar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+
+                <div className="text-center">
+                  <div className="mx-auto mb-3 w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-[0_0_25px_rgba(251,191,36,0.6)]">
+                    <Crown className="w-8 h-8 fill-current" />
+                  </div>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[10px] font-black uppercase tracking-wider">
+                    Sala VIP · {selectedVipMatch.roundsCount} {selectedVipMatch.roundsCount === 1 ? "Ronda" : "Rondas"}
+                  </span>
+                  <h3 className="mt-2 text-xl font-black text-white">{selectedVipMatch.name}</h3>
+                  <p className="text-xs text-white/70 mt-0.5">
+                    Anfitrión: <strong className="text-amber-300">{selectedVipMatch.host}</strong>
+                  </p>
+                  {selectedVipMatch.firstPrize && (
+                    <p className="text-xs text-amber-200 font-bold mt-1">
+                      Premio R1: {selectedVipMatch.firstPrize}
+                    </p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-4 gap-1.5 text-center">
+                  {[
+                    { val: p2(d), lbl: "Días" },
+                    { val: p2(h), lbl: "Horas" },
+                    { val: p2(m), lbl: "Min" },
+                    { val: p2(s), lbl: "Seg" },
+                  ].map((box) => (
+                    <div key={box.lbl} className="rounded-xl bg-black/50 border border-amber-400/35 py-2">
+                      <div className="font-mono text-base font-black text-amber-300 leading-none">{box.val}</div>
+                      <div className="text-[9px] font-bold uppercase text-white/55 mt-1">{box.lbl}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = selectedVipMatch.id;
+                      setSelectedVipMatch(null);
+                      navigate({ to: "/mesa/$id", params: { id: targetId } });
+                    }}
+                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-slate-950 font-black text-sm shadow-lg active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    <span>Unirse al Pre-Lobby VIP</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedVipMatch(null)}
+                    className="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white/80 font-bold text-xs border border-white/10 cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })(),
+        document.body
+      )}
 
       {/* Modal de Contenido del Cofre e Interacción de Apertura */}
       {selectedPromoOffer && typeof document !== "undefined" && createPortal(
