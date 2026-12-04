@@ -342,6 +342,9 @@ export function InicioView({
     window.dispatchEvent(new Event("garza:coins-updated"));
 
     if (promo.type === "chest") {
+      try {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+      } catch {}
       const chestConfig = CHESTS.find((c) => c.id === promo.chestId) || CHESTS[0];
       const generated = openChest(chestConfig);
       setSelectedPromoOffer(null);
@@ -1152,7 +1155,7 @@ export function InicioView({
         >
           <div 
             onClick={(e) => e.stopPropagation()}
-            className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-5 ring-2 ring-amber-400/50 shadow-2xl animate-pop-in border border-white/20 relative overflow-hidden flex flex-col max-h-[90vh]"
+            className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-5 ring-2 ring-amber-400/50 shadow-2xl border border-white/20 relative overflow-hidden flex flex-col max-h-[90vh]"
           >
             {/* Ambient Background Aura */}
             <div 
@@ -1191,10 +1194,14 @@ export function InicioView({
                 <img
                   src={selectedPromoOffer.image}
                   alt={selectedPromoOffer.title}
-                  className="w-full h-full object-cover animate-pulse"
+                  className={
+                    selectedPromoOffer.type === "chest"
+                      ? "max-h-full max-w-full object-contain p-3 drop-shadow-[0_10px_20px_rgba(0,0,0,0.85)]"
+                      : "w-full h-full object-cover"
+                  }
                 />
               ) : selectedPromoOffer.iconComponent ? (
-                <selectedPromoOffer.iconComponent className="w-20 h-20 text-amber-300 fill-current drop-shadow-[0_0_25px_rgba(251,191,36,0.7)] animate-pulse" />
+                <selectedPromoOffer.iconComponent className="w-20 h-20 text-amber-300 fill-current drop-shadow-[0_0_25px_rgba(251,191,36,0.7)]" />
               ) : null}
 
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent pointer-events-none" />

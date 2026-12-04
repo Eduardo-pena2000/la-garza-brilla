@@ -20,6 +20,7 @@ import {
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
+import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { RewardedAdModal } from "@/components/RewardedAdModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { Capacitor } from "@capacitor/core";
@@ -65,6 +66,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
   const [pendingPackageToBuy, setPendingPackageToBuy] = useState<{ productId: string; pkg?: PurchasesPackage } | null>(null);
 
   // Chest System & Rewarded Ad State
+  const [previewChest, setPreviewChest] = useState<ChestConfig | null>(null);
   const [activeChest, setActiveChest] = useState<ChestConfig | null>(null);
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
   const [showRewardedAd, setShowRewardedAd] = useState(false);
@@ -190,7 +192,18 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     }
   };
 
+  const openChestPreview = (chest: ChestConfig) => {
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    } catch {}
+    setPreviewChest(chest);
+  };
+
   const handleOpenChest = (chest: ChestConfig) => {
+    setPreviewChest(null);
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    } catch {}
     const hasInInventory = (chestInventory[chest.id] || 0) > 0;
 
     if (hasInInventory) {
@@ -427,18 +440,26 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
           <div className="grid grid-cols-2 gap-3">
             {CHESTS.map((chest) => {
               const ownedCount = chestInventory[chest.id] || 0;
-              const canAfford = coins >= chest.price || ownedCount > 0;
               const isGold = chest.id === "oro";
 
               return (
                 <div
                   key={chest.id}
-                  className={`relative rounded-3xl p-3.5 border-2 flex flex-col justify-between overflow-hidden shadow-xl transition-all group ${
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openChestPreview(chest)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openChestPreview(chest);
+                    }
+                  }}
+                  className={`relative rounded-3xl p-3.5 border-2 flex flex-col justify-between overflow-hidden shadow-xl transition-all group cursor-pointer active:scale-[0.98] focus:outline-none ${
                     ownedCount > 0
                       ? "bg-gradient-to-br from-[#133026] via-[#10241e] to-[#0a1614] border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.3)] ring-2 ring-emerald-400/40"
                       : isGold
-                      ? "surface-card border-amber-400/60 bg-gradient-to-b from-[#2a1d0b] to-[#120b03]"
-                      : "surface-card border-slate-400/40 bg-gradient-to-b from-[#1a2234] to-[#0d111c]"
+                      ? "surface-card border-amber-400/60 bg-gradient-to-b from-[#2a1d0b] to-[#120b03] hover:border-amber-300"
+                      : "surface-card border-slate-400/40 bg-gradient-to-b from-[#1a2234] to-[#0d111c] hover:border-slate-300"
                   }`}
                 >
                   {/* Badge */}
@@ -463,7 +484,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     </span>
                   </div>
 
-                  {/* 3D Chest Artwork (floating, with glow) */}
+                  {/* 3D Chest Artwork */}
                   <div className="w-full aspect-square my-1 relative flex items-center justify-center group-hover:scale-105 transition-transform duration-300">
                     <div
                       className="absolute inset-2 rounded-full blur-2xl opacity-40 pointer-events-none"
@@ -499,31 +520,18 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     </div>
                   </div>
 
-                  {/* Purchase Button: Real 3D Video Game Button */}
+                  {/* Preview / Price Pill (Always opens preview modal first, never sticks yellow) */}
                   <div className="flex justify-center mt-1">
                     {ownedCount > 0 ? (
-                      <button
-                        onClick={() => handleOpenChest(chest)}
-                        className="btn-clash-green px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1 uppercase tracking-wide transition-all shadow-[0_0_15px_rgba(34,197,94,0.6)] cursor-pointer active:translate-y-[2px] max-w-[130px]"
-                      >
+                      <span className="btn-clash-green px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1 uppercase tracking-wide shadow-[0_0_15px_rgba(34,197,94,0.6)] max-w-[130px]">
                         <Sparkles className="w-3.5 h-3.5 fill-current" />
                         <span>¡ABRIR ({ownedCount})!</span>
-                      </button>
+                      </span>
                     ) : (
-                      <button
-                        onClick={() => handleOpenChest(chest)}
-                        disabled={!canAfford}
-                        className={`px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1 uppercase tracking-wide transition-all max-w-[115px] ${
-                          canAfford
-                            ? isGold
-                              ? "btn-clash-yellow cursor-pointer active:translate-y-[2px]"
-                              : "btn-clash-green cursor-pointer active:translate-y-[2px]"
-                            : "bg-white/10 text-white/30 border border-white/10 cursor-not-allowed opacity-50"
-                        }`}
-                      >
+                      <span className="px-4 py-1.5 rounded-full font-game text-[11px] inline-flex items-center justify-center gap-1.5 uppercase tracking-wide bg-black/55 hover:bg-black/70 text-white border border-white/15 shadow-inner">
                         <CoinAnimation className="w-3.5 h-3.5 drop-shadow-sm" />
                         <span>{chest.price.toLocaleString()}</span>
-                      </button>
+                      </span>
                     )}
                   </div>
                 </div>
@@ -867,6 +875,15 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
           setShowVipModal(false);
           navigate({ to: "/crear-sala-vip" });
         }}
+      />
+
+      {/* Static Chest Preview & Purchase Pop-up */}
+      <ChestPreviewModal
+        chest={previewChest}
+        coins={coins}
+        ownedCount={previewChest ? (chestInventory[previewChest.id] || 0) : 0}
+        onClose={() => setPreviewChest(null)}
+        onConfirmPurchase={handleOpenChest}
       />
 
       {/* Clash Royale Chest Opening Modal */}
