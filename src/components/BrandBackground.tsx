@@ -65,21 +65,21 @@ export function BrandBackground({
         };
       case "wp_michis":
         return {
-          background: "linear-gradient(180deg, #190522 0%, #350b3d 45%, #0f0214 100%)",
-          orb1: "#ec4899", // Neon pink
-          orb2: "#f59e0b", // Sun gold
-          texture: "radial-gradient(rgba(236, 72, 153, 0.15) 1px, transparent 1px)",
+          background: "linear-gradient(180deg, #3b1230 0%, #61204f 45%, #23091d 100%)",
+          orb1: "#f472b6", // Kawaii Berry Pink
+          orb2: "#fbbf24", // Twinkling Gold
+          texture: "radial-gradient(rgba(244, 114, 182, 0.14) 1px, transparent 1px)",
           textureSize: "28px 28px",
-          overlayGlow: "radial-gradient(ellipse at 50% 0%, rgba(236,72,153,0.2) 0%, transparent 70%)",
+          overlayGlow: "radial-gradient(ellipse at 50% 0%, rgba(244,114,182,0.22) 0%, transparent 70%)",
         };
       case "wp_lomitos":
         return {
-          background: "linear-gradient(180deg, #07190f 0%, #0d2f1d 45%, #040f09 100%)",
-          orb1: "#10b981", // Emerald
-          orb2: "#f97316", // Amber
-          texture: "radial-gradient(rgba(16, 185, 129, 0.15) 1px, transparent 1px)",
+          background: "linear-gradient(180deg, #0a3c42 0%, #115e63 45%, #062529 100%)",
+          orb1: "#2dd4bf", // Meadow Teal
+          orb2: "#fb923c", // Playful Coral-Orange
+          texture: "radial-gradient(rgba(45, 212, 191, 0.14) 1px, transparent 1px)",
           textureSize: "28px 28px",
-          overlayGlow: "radial-gradient(ellipse at 50% 0%, rgba(16,185,129,0.2) 0%, transparent 70%)",
+          overlayGlow: "radial-gradient(ellipse at 50% 0%, rgba(45,212,191,0.22) 0%, transparent 70%)",
         };
       case "wp_casino_oro":
         return {
@@ -115,13 +115,13 @@ export function BrandBackground({
         <>
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-700 opacity-60"
+            className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-700 opacity-75"
             style={{ backgroundImage: `url(${wallpaper.backgroundImage})` }}
           />
           {/* Subtle dark gradient overlay to guarantee perfect card and tabla readability */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/50 via-black/30 to-black/70 backdrop-blur-[0.5px]"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-black/25 to-black/55 backdrop-blur-[0.5px]"
           />
         </>
       )}

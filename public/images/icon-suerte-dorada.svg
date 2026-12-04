@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bgLuck" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#122620"/>
+      <stop offset="100%" stop-color="#071117"/>
+    </linearGradient>
+    <linearGradient id="goldLuckRim" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff3b0"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="luckAura" cx="50%" cy="50%" r="45%">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cloverGrad" x1="88" y1="70" x2="168" y2="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ade80"/>
+      <stop offset="55%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#047857"/>
+    </linearGradient>
+    <linearGradient id="shoeGold" x1="56" y1="54" x2="200" y2="202" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Badge Base -->
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#bgLuck)" stroke="url(#goldLuckRim)" stroke-width="6"/>
+  <rect x="19" y="19" width="218" height="218" rx="46" stroke="#fde68a" stroke-opacity="0.28" stroke-width="2"/>
+  <circle cx="128" cy="128" r="95" fill="url(#luckAura)"/>
+
+  <!-- 24k Golden Horseshoe -->
+  <path d="M72 62 C52 86 48 124 60 156 C72 188 98 204 128 204 C158 204 184 188 196 156 C208 124 204 86 184 62 L160 78 C174 96 176 122 168 144 C160 164 146 174 128 174 C110 174 96 164 88 144 C80 122 82 96 96 78 Z"
+        fill="url(#shoeGold)" stroke="#78350f" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Horseshoe End Caps -->
+  <rect x="64" y="54" width="32" height="18" rx="6" transform="rotate(-24 80 63)" fill="#fde68a" stroke="#78350f" stroke-width="3"/>
+  <rect x="160" y="54" width="32" height="18" rx="6" transform="rotate(24 176 63)" fill="#fde68a" stroke="#78350f" stroke-width="3"/>
+
+  <!-- Studded Gems on Horseshoe -->
+  <circle cx="68" cy="124" r="5" fill="#22d3ee" stroke="#78350f" stroke-width="2"/>
+  <circle cx="82" cy="166" r="5" fill="#ec4899" stroke="#78350f" stroke-width="2"/>
+  <circle cx="128" cy="189" r="6" fill="#22d3ee" stroke="#78350f" stroke-width="2"/>
+  <circle cx="174" cy="166" r="5" fill="#ec4899" stroke="#78350f" stroke-width="2"/>
+  <circle cx="188" cy="124" r="5" fill="#22d3ee" stroke="#78350f" stroke-width="2"/>
+
+  <!-- Luminous Emerald Four-Leaf Clover -->
+  <g transform="translate(128 112)">
+    <path d="M0 0 C-18 -8 -32 -28 -18 -42 C-6 -54 8 -34 0 0 Z" fill="url(#cloverGrad)" stroke="#ecfdf5" stroke-width="3"/>
+    <path d="M0 0 C8 -34 22 -54 34 -42 C48 -28 34 -8 0 0 Z" transform="rotate(0)" fill="url(#cloverGrad)" stroke="#ecfdf5" stroke-width="3"/>
+    <path d="M0 0 C34 -8 48 12 34 26 C22 38 8 18 0 0 Z" fill="url(#cloverGrad)" stroke="#ecfdf5" stroke-width="3"/>
+    <path d="M0 0 C-8 18 -22 38 -34 26 C-48 12 -34 -8 0 0 Z" fill="url(#cloverGrad)" stroke="#ecfdf5" stroke-width="3"/>
+    <path d="M-2 6 C-6 26 -14 38 -24 44" stroke="#34d399" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="0" cy="-2" r="7" fill="#fef08a" stroke="#047857" stroke-width="2.5"/>
+  </g>
+
+  <!-- Sparkles -->
+  <path d="M128 34 L132 45 L143 49 L132 53 L128 64 L124 53 L113 49 L124 45 Z" fill="#fef08a"/>
+  <path d="M46 184 L49 192 L57 195 L49 198 L46 206 L43 198 L35 195 L43 192 Z" fill="#67e8f9"/>
+  <path d="M210 182 L213 190 L221 193 L213 196 L210 204 L207 196 L199 193 L207 190 Z" fill="#fef08a"/>
+</svg>

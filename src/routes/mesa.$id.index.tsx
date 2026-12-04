@@ -38,6 +38,7 @@ import { PapelPicado } from "@/components/Fiesta";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { TablaPreview } from "@/components/TablaPreview";
+import { CoinAnimation } from "@/components/CoinAnimation";
 import { soundManager } from "@/lib/soundManager";
 import {
   loadTablas,
@@ -879,6 +880,29 @@ function MesaPage() {
               Cambiar tablas ({mesaTablas.length})
             </button>
           </div>
+
+          {!mesa.isVip && (mesa.cost ?? 0) > 0 && (
+            <div className="mt-3 rounded-2xl bg-black/35 border border-amber-400/35 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs text-white/85">
+                <Trophy className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="font-bold">Pozo acumulado:</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <CoinAnimation className="w-4 h-4" />
+                <span className="font-black text-sm text-amber-300">
+                  {Object.values(mesa.players || {})
+                    .reduce(
+                      (sum, p) => sum + ((p.tablesCount || 1) * Number(mesa.cost ?? 0)),
+                      0
+                    )
+                    .toLocaleString()}
+                </span>
+                <span className="text-[10px] text-white/55 font-semibold">
+                  ({mesa.cost}/tabla)
+                </span>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* VIP 0-Ads Guarantee Pill for All Players */}

@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ChevronLeft,
   Package,
-  Layers,
   Smile,
   CheckCircle2,
   Lock,
@@ -569,7 +568,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <Layers className="w-4 h-4" style={{ color: equippedWp.accentColor }} />
+                    <img src="/images/icon-tapetes.svg" alt={equippedWp.name} className="w-8 h-8 object-contain drop-shadow" />
                   )}
                   <span className="absolute bottom-0 inset-x-0 bg-black/70 text-[7px] font-game text-center text-cyan-300">
                     ACTIVO
@@ -823,7 +822,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
               <h3 className="text-xs font-game game-title uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5" />
+                <img src="/images/icon-tapetes.svg" alt="Tapetes" className="w-5 h-5 object-contain drop-shadow" />
                 Tapetes de Mesa (Fondos de Partida)
               </h3>
               <span className="text-[11px] font-game text-white/60">
@@ -895,7 +894,11 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                         />
                       ) : (
-                        <Layers className="w-8 h-8 drop-shadow" style={{ color: wp.accentColor }} />
+                        <img
+                          src="/images/icon-tapetes.svg"
+                          alt={wp.name}
+                          className="w-12 h-12 object-contain drop-shadow-lg group-hover:scale-110 transition-transform"
+                        />
                       )}
                     </div>
 
@@ -1653,9 +1656,10 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                       className="absolute inset-0 w-full h-full object-cover"
                     />
                   ) : (
-                    <Layers
-                      className="w-14 h-14 drop-shadow-[0_8px_16px_rgba(0,0,0,0.8)]"
-                      style={{ color: inspectItem.wallpaperConfig.accentColor }}
+                    <img
+                      src="/images/icon-tapetes.svg"
+                      alt={inspectItem.wallpaperConfig.name}
+                      className="w-16 h-16 object-contain drop-shadow-[0_8px_16px_rgba(0,0,0,0.8)]"
                     />
                   )}
                   <span className="text-[10px] font-game text-white/90 uppercase tracking-widest mt-auto px-2.5 py-0.5 rounded-full bg-black/70 border border-white/20 relative z-10">

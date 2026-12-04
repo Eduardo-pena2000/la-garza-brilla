@@ -434,6 +434,151 @@ class SoundManager {
   }
 
   /**
+   * Plays the "¡Corre y se va corriendo!" intro callout (b0.mp3) and awaits completion
+   * so the first drawn card does not cut it off.
+   */
+  async playIntroCallout(
+    voice: string = "default",
+    volume: number = 1.0,
+    maxWaitMs: number = 3500
+  ): Promise<void> {
+    enablePlaybackAudioSession();
+    const token = ++this.voicePlayToken;
+    const primaryUrl = voice === "default" ? "/audio/cards/b0.mp3" : `/audio/cards/${voice}/b0.mp3`;
+    const fallbackUrl = "/audio/cards/b0.mp3";
+
+    if (this.activeVoiceSource) {
+      try {
+        this.activeVoiceSource.stop();
+        this.activeVoiceSource.disconnect();
+      } catch {}
+      this.activeVoiceSource = null;
+    }
+    if (this.voiceAudioEl) {
+      try {
+        this.voiceAudioEl.pause();
+      } catch {}
+    }
+
+    const waitWithGuard = (promise: Promise<void>) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, maxWaitMs);
+        promise.finally(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+
+    const playHtmlAndWait = async (url: string): Promise<"ok" | "blocked" | "error"> => {
+      const el = this.getOrCreateVoiceAudioEl();
+      if (!el) return "error";
+      const res = await this.playViaHtmlAudio(url, volume, token);
+      if (res !== "ok" || token !== this.voicePlayToken) return res;
+
+      await waitWithGuard(
+        new Promise<void>((resolve) => {
+          const done = () => {
+            el.removeEventListener("ended", done);
+            el.removeEventListener("error", done);
+            el.removeEventListener("pause", done);
+            resolve();
+          };
+          el.addEventListener("ended", done, { once: true });
+          el.addEventListener("error", done, { once: true });
+          el.addEventListener("pause", done, { once: true });
+        })
+      );
+      return "ok";
+    };
+
+    if (this.isIOS) {
+      const res = await playHtmlAndWait(primaryUrl);
+      if (res === "ok" || token !== this.voicePlayToken) return;
+      if (res === "error" && primaryUrl !== fallbackUrl) {
+        const fb = await playHtmlAndWait(fallbackUrl);
+        if (fb === "ok" || token !== this.voicePlayToken) return;
+      }
+      if (res === "blocked") {
+        this.pendingVoice = { cardNumber: 0, voice, volume, timestamp: Date.now() };
+        this.setAudioBlocked(true);
+        return;
+      }
+    }
+
+    const ctx = this.getContext();
+    if (ctx) {
+      if (ctx.state !== "running") {
+        await ctx.resume().catch(() => {});
+      }
+      if (token !== this.voicePlayToken) return;
+      if (ctx.state === "running") {
+        try {
+          let buffer = this.bufferCache.get(primaryUrl) ?? (await this.loadBuffer(primaryUrl));
+          if (!buffer && primaryUrl !== fallbackUrl) {
+            buffer = this.bufferCache.get(fallbackUrl) ?? (await this.loadBuffer(fallbackUrl));
+          }
+          if (token !== this.voicePlayToken) return;
+          if (buffer && ctx.state === "running") {
+            const source = ctx.createBufferSource();
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(volume, ctx.currentTime);
+            source.buffer = buffer;
+            source.connect(gain);
+            gain.connect(ctx.destination);
+            this.activeVoiceSource = source;
+
+            await waitWithGuard(
+              new Promise<void>((resolve) => {
+                source.onended = () => {
+                  if (this.activeVoiceSource === source) {
+                    this.activeVoiceSource = null;
+                  }
+                  resolve();
+                };
+                source.start(0);
+              })
+            );
+            this.setAudioBlocked(false);
+            this.pendingVoice = null;
+            return;
+          }
+        } catch {}
+      }
+    }
+
+    if (token !== this.voicePlayToken) return;
+    const htmlRes = await playHtmlAndWait(primaryUrl);
+    if (htmlRes === "ok" || token !== this.voicePlayToken) return;
+    if (htmlRes === "error" && primaryUrl !== fallbackUrl) {
+      const fb = await playHtmlAndWait(fallbackUrl);
+      if (fb === "ok" || token !== this.voicePlayToken) return;
+    }
+    if (htmlRes === "blocked") {
+      this.pendingVoice = { cardNumber: 0, voice, volume, timestamp: Date.now() };
+      this.setAudioBlocked(true);
+      return;
+    }
+
+    // Last-resort Web Speech API fallback if audio files failed to load
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      await waitWithGuard(
+        new Promise<void>((resolve) => {
+          try {
+            const utter = new SpeechSynthesisUtterance("¡Corre y se va corriendo!");
+            utter.lang = "es-MX";
+            utter.rate = 1.05;
+            utter.onend = () => resolve();
+            utter.onerror = () => resolve();
+            window.speechSynthesis.speak(utter);
+          } catch {
+            resolve();
+          }
+        })
+      );
+    }
+  }
+
+  /**
    * Synthesized crisp wooden/casino wheel peg clack synchronized with wheel rotation.
    */
   playWheelTick(velocity01: number = 1) {

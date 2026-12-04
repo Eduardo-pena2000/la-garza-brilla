@@ -483,11 +483,15 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     <span className="text-[10px] text-amber-200/80 font-game uppercase tracking-wide inline-flex items-center gap-1">
                       {isGold ? (
                         <>
+                          <img src="/images/icon-objetos-sorpresa.svg" alt="" className="w-3.5 h-3.5 object-contain" />
                           <span>2 obj +</span>
                           <CoinAnimation className="w-3 h-3" />
                         </>
                       ) : (
-                        "1 objeto"
+                        <>
+                          <img src="/images/icon-regalo-asegurado.png" alt="" className="w-3.5 h-3.5 object-contain" />
+                          <span>1 objeto</span>
+                        </>
                       )}
                     </span>
                   </div>
@@ -521,7 +525,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                         </>
                       ) : (
                         <>
-                          <Sparkles className="w-3 h-3 text-cyan-300" />
+                          <img src="/images/icon-regalo-asegurado.png" alt="" className="w-4 h-4 object-contain drop-shadow" />
                           <span>1 objeto al azar</span>
                         </>
                       )}

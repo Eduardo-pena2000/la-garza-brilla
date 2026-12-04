@@ -15,7 +15,12 @@ import { CoinAnimation } from "@/components/CoinAnimation";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { increment } from "firebase/database";
 import { AdInterstitialModal } from "@/components/AdInterstitialModal";
-import { getEquippedMarker, getOwnedItemIds } from "@/lib/loot";
+import {
+  getEquippedMarker,
+  setEquippedMarker,
+  getOwnedMarkers,
+  type MarkerCatalogItem,
+} from "@/lib/loot";
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
@@ -79,6 +84,8 @@ interface Mesa {
   rounds?: any[]; currentRound?: number;
   whitelistOnly?: boolean; registeredPlayers?: { id?: string; name: string; email?: string; status?: string }[];
   hostLeft?: boolean;
+  roundPaidPlayers?: Record<string, number>;
+  introStartedAt?: number;
 }
 interface ChatMsg {
   id: string;
@@ -90,6 +97,36 @@ interface ChatMsg {
 }
 
 const SPEED_OPTIONS = [2, 3, 4, 5, 6, 8, 10];
+
+function getEffectiveTableCost(m: Mesa | null | undefined): number {
+  if (!m) return 0;
+  if (m.isVip && (m.cost === undefined || m.cost === 0)) return 0;
+  return Math.max(0, Number(m.cost ?? 10));
+}
+
+function computeEstimatedPool(currentMesa: Mesa | null | undefined): number {
+  if (!currentMesa) return 0;
+  const tableCost = getEffectiveTableCost(currentMesa);
+  if (tableCost <= 0) return 0;
+  return Object.values(currentMesa.players || {}).reduce((acc: number, p: any) => {
+    if (p?.role === "spectator" || p?.status === "spectator") return acc;
+    const count = Number(p?.tablesCount || p?.tablas?.length || 1);
+    return acc + count * tableCost;
+  }, 0);
+}
+
+function computeFinalPrize(currentMesa: Mesa | null | undefined): number {
+  if (!currentMesa) return 0;
+  const tableCost = getEffectiveTableCost(currentMesa);
+  if (tableCost <= 0) return 0;
+  const recordedPool = Number(currentMesa.prizePool || 0);
+  const paidMapTotal = Object.values(currentMesa.roundPaidPlayers || {}).reduce(
+    (sum: number, v: any) => sum + Number(v || 0),
+    0
+  );
+  const activePlayersTotal = computeEstimatedPool(currentMesa);
+  return Math.max(recordedPool, paidMapTotal, activePlayersTotal);
+}
 
 function speedFor(mesa?: { speed?: number } | null): number {
   return (mesa?.speed && mesa.speed >= 1 ? mesa.speed : 4) * 1000;
@@ -380,6 +417,8 @@ function JugarPage() {
   }, [mesa?.serverPaused, mesa?.status]);
 
   const [settings, setSettings] = useState(() => {
+    const savedVoice =
+      typeof window !== "undefined" ? localStorage.getItem("garza:voice") || "default" : "default";
     try {
       const eq = getEquippedMarker();
       return {
@@ -388,7 +427,7 @@ function JugarPage() {
         confetti: true,
         vibration: true,
         marker: eq?.image || eq?.emoji || "/markers/ifrijol.png",
-        voice: "default",
+        voice: savedVoice,
       };
     } catch {
       return {
@@ -397,15 +436,19 @@ function JugarPage() {
         confetti: true,
         vibration: true,
         marker: "/markers/ifrijol.png",
-        voice: "default",
+        voice: savedVoice,
       };
     }
   });
+
+  const [ownedMarkers, setOwnedMarkers] = useState<MarkerCatalogItem[]>(() => getOwnedMarkers());
+  const [equippedMarkerId, setEquippedMarkerId] = useState<string>(() => getEquippedMarker().id);
 
   useEffect(() => {
     const applyMarker = () => {
       try {
         const marker = getEquippedMarker();
+        setEquippedMarkerId(marker.id);
         if (marker.image) {
           setSettings((prev) => ({ ...prev, marker: marker.image! }));
         } else if (marker.emoji) {
@@ -413,9 +456,19 @@ function JugarPage() {
         }
       } catch {}
     };
+    const refreshOwned = () => {
+      try {
+        setOwnedMarkers(getOwnedMarkers());
+      } catch {}
+    };
     applyMarker();
+    refreshOwned();
     window.addEventListener("garza:marker-updated", applyMarker);
-    return () => window.removeEventListener("garza:marker-updated", applyMarker);
+    window.addEventListener("garza:loot-updated", refreshOwned);
+    return () => {
+      window.removeEventListener("garza:marker-updated", applyMarker);
+      window.removeEventListener("garza:loot-updated", refreshOwned);
+    };
   }, []);
 
   const [deckSkin, setDeckSkin] = useState(() => getEquippedDeckSkin());
@@ -814,19 +867,46 @@ function JugarPage() {
     handleSetSpeed(nextSpeed);
   };
 
-  const handleStartGame = () => {
+  const [isStartingIntro, setIsStartingIntro] = useState(false);
+  const lastPlayedIntroRef = useRef<number>(0);
+  const creditedWinTsRef = useRef<number>(0);
+  const paidRoundKeyRef = useRef<string>("");
+
+  const handleStartGame = async () => {
     soundManager.unlock();
     dismissTutorial();
     if (!isHost && !isCaller) return;
-    if (drawnIdx < 0) {
+    if (drawnIdx >= 0 || isStartingIntro) return;
+
+    setIsStartingIntro(true);
+    try {
       const newDeck = mesa?.deck && mesa.deck.length > 0 ? mesa.deck : shuffle(DECK.map((c) => c.n));
-      update(ref(database, `mesas/${id}`), {
+      const introTs = Date.now();
+      lastPlayedIntroRef.current = introTs;
+
+      await update(ref(database, `mesas/${id}`), {
+        status: "en-juego",
+        serverPaused: true,
+        deck: newDeck,
+        introStartedAt: introTs,
+        drawnIdx: -1,
+      }).catch(() => {});
+
+      if (settings.audio) {
+        await soundManager.playIntroCallout(settings.voice);
+      } else {
+        await new Promise((r) => setTimeout(r, 1400));
+      }
+
+      await update(ref(database, `mesas/${id}`), {
         status: "en-juego",
         serverPaused: false,
         deck: newDeck,
         drawnIdx: 0,
       }).catch(() => {});
       setPaused(false);
+    } finally {
+      setIsStartingIntro(false);
     }
   };
 
@@ -854,13 +934,27 @@ function JugarPage() {
     }).catch(() => {});
   };
 
-  // Pre-carga anticipada de audios en memoria con Web Audio API para cero latencia
+  // Pre-carga anticipada de audios en memoria con Web Audio API para cero latencia (incluye b0 intro)
   useEffect(() => {
-    if (!deck || deck.length === 0 || !settings.audio) return;
+    if (!settings.audio) return;
     const start = Math.max(0, drawnIdx);
-    const nextBatch = deck.slice(start, start + 8);
-    soundManager.preloadCardVoices(nextBatch, settings.voice);
+    const nextBatch = deck && deck.length > 0 ? deck.slice(start, start + 8) : [];
+    const batchWithIntro = drawnIdx < 0 ? [0, ...nextBatch] : nextBatch;
+    if (batchWithIntro.length > 0) {
+      soundManager.preloadCardVoices(batchWithIntro, settings.voice);
+    }
   }, [deck, drawnIdx, settings.audio, settings.voice]);
+
+  // Escuchar inicio de ronda ("¡Corre y se va corriendo!") para todos los jugadores
+  useEffect(() => {
+    const introTs = mesa?.introStartedAt;
+    if (!introTs || lastPlayedIntroRef.current === introTs) return;
+    if (Date.now() - introTs > 6000) return;
+    lastPlayedIntroRef.current = introTs;
+    if (settings.audio) {
+      soundManager.playIntroCallout(settings.voice).catch(() => {});
+    }
+  }, [mesa?.introStartedAt, settings.audio, settings.voice]);
 
   const [audioBlocked, setAudioBlocked] = useState(() => soundManager.isBlocked());
 
@@ -932,17 +1026,66 @@ function JugarPage() {
       setWinDismissed(false);
       setMarked(new Set());
       setRoundPaid(false);
+      paidRoundKeyRef.current = "";
     }
   }, [drawnIdx]);
 
   useEffect(() => {
-    if (drawnIdx === 0 && !roundPaid && tablasActivas.length > 0 && mesa && !isSpectator) {
-      const myCost = tablasActivas.length * (mesa.cost || 10);
-      setCoins(prev => prev - myCost);
+    if (!mesa || mesa.winner || isSpectator || tablasActivas.length === 0) return;
+    if (drawnIdx < 0 || roundPaid) return;
+
+    const currentRoundKey = `${id}-r${mesa.currentRound || 1}`;
+    if (paidRoundKeyRef.current === currentRoundKey || mesa.roundPaidPlayers?.[userName] !== undefined) {
+      paidRoundKeyRef.current = currentRoundKey;
       setRoundPaid(true);
-      update(ref(database, `mesas/${id}`), { prizePool: increment(myCost) }).catch(() => {});
+      return;
     }
-  }, [drawnIdx, roundPaid, tablasActivas.length, mesa?.cost, id, isSpectator]);
+
+    const tableCost = getEffectiveTableCost(mesa);
+    const myCost = tablasActivas.length * tableCost;
+    paidRoundKeyRef.current = currentRoundKey;
+    setRoundPaid(true);
+
+    if (myCost > 0) {
+      const storedCoins = parseInt(localStorage.getItem("garza:coins") || String(coins), 10);
+      const currentBalance = Number.isFinite(storedCoins) ? Math.max(0, storedCoins) : Math.max(0, coins);
+      const actualPaid = Math.min(currentBalance, myCost);
+
+      if (actualPaid > 0) {
+        setCoins((prev) => Math.max(0, prev - actualPaid));
+      }
+      update(ref(database, `mesas/${id}`), {
+        prizePool: increment(actualPaid),
+        [`roundPaidPlayers/${userName}`]: actualPaid,
+      }).catch(() => {});
+    } else {
+      update(ref(database, `mesas/${id}/roundPaidPlayers`), {
+        [userName]: 0,
+      }).catch(() => {});
+    }
+  }, [drawnIdx, roundPaid, tablasActivas.length, mesa, id, isSpectator, userName, coins]);
+
+  // Acreditar premio al ganador si ganó por bot o fin de baraja sin haber sido acreditado localmente
+  useEffect(() => {
+    const win = mesa?.winner;
+    if (!win || !win.timestamp || win.name !== userName) return;
+    const prize = Number(win.prize || 0);
+    if (prize <= 0) return;
+    if (creditedWinTsRef.current === win.timestamp) return;
+
+    creditedWinTsRef.current = win.timestamp;
+    setCoins((prev) => {
+      const nextCoins = prev + prize;
+      localStorage.setItem("garza:coins", nextCoins.toString());
+      window.dispatchEvent(new Event("garza:coins-updated"));
+      const u = getCurrentUser();
+      if (u && u.email) {
+        const key = encodeEmailKey(u.email);
+        update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
+      }
+      return nextCoins;
+    });
+  }, [mesa?.winner, userName]);
 
   function resolveRoundPrizeLabel(currentMesa: Mesa, round: number, numericPrize: number): string | undefined {
     if (currentMesa.isVip && currentMesa.rounds) {
@@ -992,15 +1135,9 @@ function JugarPage() {
     const winningTabla = tablasActivas.find(t => checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`)));
     if (winningTabla) {
       setWon(true);
-      // Calcular premio entregado correctamente al ganador
-      let prize = mesa.prizePool || 0;
-      if (prize <= 0) {
-        const tableCost = mesa.cost || 10;
-        const totalTablesInGame = Object.values(mesa.players || {}).reduce((acc: number, p: any) => acc + (p.tablesCount || p.tablas?.length || 1), 0);
-        prize = Math.max(tableCost * tablasActivas.length, tableCost * (totalTablesInGame || 1));
-      }
-
+      const prize = computeFinalPrize(mesa);
       const nowTs = Date.now();
+      creditedWinTsRef.current = nowTs;
       const round = mesa.currentRound || 1;
       const markedCards = winningTabla.cards.filter((c) => marked.has(`${winningTabla.id}-${c}`));
       const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
@@ -1178,6 +1315,9 @@ function JugarPage() {
       serverPaused: true,
       winner: null,
       nextRoundAt: null,
+      prizePool: 0,
+      roundPaidPlayers: null,
+      introStartedAt: null,
       currentRound: nextRound,
       mode: nextMode,
     });
@@ -1306,7 +1446,7 @@ function JugarPage() {
           const playersList = Object.values(mesa.players || {});
           if (playersList.length > 0) {
             const randomWinner = playersList[Math.floor(Math.random() * playersList.length)];
-            const prize = mesa.prizePool || 0;
+            const prize = computeFinalPrize(mesa);
             const nowTs = Date.now();
             const round = mesa.currentRound || 1;
             const pMarks = new Set(randomWinner.marked || []);
@@ -1420,7 +1560,7 @@ function JugarPage() {
 
         if (winningTabla && !mesa.winner) {
           winnerDeclared = true;
-          const prize = mesa.prizePool || 0;
+          const prize = computeFinalPrize(mesa);
           const nowTs = Date.now();
           const round = mesa.currentRound || 1;
           const markedCards = winningTabla.cards.filter((c) => playerMarkedSet.has(`${winningTabla.id}-${c}`));
@@ -1840,22 +1980,111 @@ function JugarPage() {
                         }}
                       />
                     </div>
-                    <div className="flex items-center justify-between p-4 border-b border-white/10">
-                      <div>
-                        <p className="font-bold text-[color:var(--brand-cyan)]">Voz del gritón</p>
-                        <select 
-                          className="text-xs text-white/70 bg-[color:var(--brand-navy-deep)] border border-white/10 rounded px-2 py-1 outline-none mt-1"
-                          value={settings.voice}
-                          onChange={(e) => setSettings({...settings, voice: e.target.value})}
-                        >
-                          {VOICES
-                            .filter(v => v.id === "default" || localStorage.getItem(`garza:unlocked:voice:${v.id}`) === "true")
-                            .map(v => <option key={v.id} value={v.id}>{v.name}</option>)
-                          }
-                        </select>
+                    <div className="p-4 border-b border-white/10">
+                      <div className="flex items-center justify-between mb-2">
+                        <div>
+                          <p className="font-bold text-[color:var(--brand-cyan)]">Voz del gritón</p>
+                          <p className="text-xs text-white/50">Cambia la voz al instante en la partida</p>
+                        </div>
+                        <div className="w-8 h-8 bg-white/10 rounded-full flex items-center justify-center text-lg border border-white/10">
+                          {VOICES.find((v) => v.id === settings.voice)?.icon}
+                        </div>
                       </div>
-                      <div className="w-8 h-8 bg-white/10 rounded-full flex items-center justify-center text-lg border border-white/10">
-                        {VOICES.find(v => v.id === settings.voice)?.icon}
+                      <div className="grid grid-cols-3 gap-1.5 mt-2">
+                        {VOICES.map((v) => {
+                          const isSelected = settings.voice === v.id;
+                          return (
+                            <button
+                              key={v.id}
+                              type="button"
+                              onClick={() => {
+                                soundManager.unlock();
+                                try {
+                                  localStorage.setItem("garza:voice", v.id);
+                                } catch {}
+                                setSettings((prev) => ({ ...prev, voice: v.id }));
+                                const preloadBatch =
+                                  drawnIdx < 0
+                                    ? [0, ...deck.slice(0, 6)]
+                                    : deck.slice(drawnIdx, drawnIdx + 6);
+                                if (preloadBatch.length > 0) {
+                                  soundManager.preloadCardVoices(preloadBatch, v.id);
+                                }
+                                if (settings.audio && drawnIdx < 0) {
+                                  soundManager.playCardVoice(0, v.id).catch(() => {});
+                                }
+                              }}
+                              className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl text-xs font-bold border transition active:scale-95 cursor-pointer ${
+                                isSelected
+                                  ? "bg-cyan-400/20 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                                  : "bg-white/5 border-white/10 text-white/75 hover:bg-white/15"
+                              }`}
+                            >
+                              <span>{v.icon}</span>
+                              <span className="truncate">{v.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="p-4 border-b border-white/10">
+                      <div className="flex items-center justify-between mb-2">
+                        <div>
+                          <p className="font-bold text-[color:var(--brand-cyan)]">Ficha / Marcador</p>
+                          <p className="text-xs text-white/50">Cambia tu frijolito o ficha en tiempo real</p>
+                        </div>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">
+                          {ownedMarkers.length} disponibles
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 mt-2">
+                        {ownedMarkers.map((m) => {
+                          const isSelected = equippedMarkerId === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => {
+                                setEquippedMarker({
+                                  id: m.id,
+                                  name: m.name,
+                                  image: m.image,
+                                  emoji: m.emoji,
+                                });
+                                setEquippedMarkerId(m.id);
+                                setSettings((prev) => ({
+                                  ...prev,
+                                  marker: m.image || m.emoji,
+                                }));
+                                if (settings.effects) playSfx("marcar", 0.5);
+                              }}
+                              className={`relative flex flex-col items-center justify-center gap-1 p-2 rounded-2xl border transition active:scale-95 cursor-pointer ${
+                                isSelected
+                                  ? "bg-amber-400/20 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(245,158,11,0.35)]"
+                                  : "bg-white/5 border-white/10 text-white/80 hover:bg-white/15"
+                              }`}
+                            >
+                              {isSelected && (
+                                <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center shadow">
+                                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                </span>
+                              )}
+                              {m.image ? (
+                                <img
+                                  src={m.image}
+                                  alt={m.shortName}
+                                  className="w-8 h-8 object-contain drop-shadow"
+                                />
+                              ) : (
+                                <span className="text-2xl leading-none">{m.emoji}</span>
+                              )}
+                              <span className="text-[10px] font-bold truncate max-w-full">
+                                {m.shortName}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                     <div className="flex items-center justify-between p-4 border-b border-white/10">
@@ -2305,7 +2534,16 @@ function JugarPage() {
             </div>
             <div className="flex items-center gap-1 bg-[color:var(--brand-gold)]/20 rounded-full px-2 py-1 border border-[color:var(--brand-gold)]/40">
               <span>🏆</span>
-              <span className="text-[color:var(--brand-gold)]">{mesa?.prizePool || 0}</span>
+              <CoinAnimation className="w-3.5 h-3.5" />
+              <span className="text-[color:var(--brand-gold)] font-extrabold">
+                {(
+                  (mesa?.prizePool && mesa.prizePool > 0)
+                    ? mesa.prizePool
+                    : mesa?.winner
+                      ? mesa.winner.prize || 0
+                      : computeEstimatedPool(mesa)
+                ).toLocaleString()}
+              </span>
             </div>
             {mesa?.isVip && (
               <div className="flex items-center gap-1 bg-gradient-to-r from-amber-400/25 to-yellow-500/25 rounded-full px-2 py-0.5 border border-amber-400/50 text-[9px] text-amber-300 font-black shadow-sm">
@@ -2947,9 +3185,9 @@ function JugarPage() {
             
             <button
               type="button"
-              disabled={Boolean(mesa?.winner)}
+              disabled={Boolean(mesa?.winner) || isStartingIntro}
               onClick={() => {
-                if (mesa?.winner) return;
+                if (mesa?.winner || isStartingIntro) return;
                 if (drawnIdx < 0) {
                   handleStartGame();
                 } else {
@@ -2959,7 +3197,7 @@ function JugarPage() {
                 }
               }}
               className={`bg-[#F25A2A] w-[44px] h-[44px] shrink-0 rounded-full flex items-center justify-center shadow-lg border border-[#F25A2A] transition-transform ${
-                mesa?.winner
+                mesa?.winner || isStartingIntro
                   ? "opacity-40 cursor-not-allowed"
                   : "hover:bg-[#ff6838] active:scale-95 cursor-pointer"
               }`}
@@ -2984,10 +3222,13 @@ function JugarPage() {
             ) : drawnIdx < 0 ? (
               <button 
                 type="button"
+                disabled={isStartingIntro}
                 onClick={handleStartGame}
-                className="flex-1 bg-[color:var(--brand-gold)] text-[color:var(--brand-navy-deep)] font-extrabold py-3 rounded-full shadow-[0_0_20px_rgba(255,215,0,0.5)] animate-pulse active:scale-95 text-sm sm:text-base tracking-wide transition-transform cursor-pointer"
+                className={`flex-1 bg-[color:var(--brand-gold)] text-[color:var(--brand-navy-deep)] font-extrabold py-3 rounded-full shadow-[0_0_20px_rgba(255,215,0,0.5)] active:scale-95 text-sm sm:text-base tracking-wide transition-transform cursor-pointer ${
+                  isStartingIntro ? "opacity-80 cursor-wait" : "animate-pulse"
+                }`}
               >
-                ¡CORRE Y SE VA CORRIENDO!
+                {isStartingIntro ? "¡CORRE Y SE VA CORRIENDO!..." : "¡CORRE Y SE VA CORRIENDO!"}
               </button>
             ) : (
               <button

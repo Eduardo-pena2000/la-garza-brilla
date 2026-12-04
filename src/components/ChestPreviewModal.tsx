@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { X, Package, Sparkles, Layers, Gift, Crown } from "lucide-react";
+import { X, Package, Sparkles, Crown } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import type { ChestConfig } from "@/lib/chests";
 
@@ -35,7 +35,7 @@ export function ChestPreviewModal({
           rowBg: "from-amber-500/20 to-yellow-500/5 border-amber-400/40",
         },
         {
-          kind: "sparkles" as const,
+          kind: "objects" as const,
           title: "2 Objetos Sorpresa",
           sub: "Stickers, fichas, tapetes o barajas completas",
           tag: "x2 OBJETOS",
@@ -43,7 +43,7 @@ export function ChestPreviewModal({
           rowBg: "from-fuchsia-500/20 to-purple-500/5 border-fuchsia-400/40",
         },
         {
-          kind: "crown" as const,
+          kind: "luck" as const,
           title: "Suerte Dorada",
           sub: "Mayor chance de tapetes exclusivos de partida",
           tag: "MEJORADO",
@@ -61,7 +61,7 @@ export function ChestPreviewModal({
           rowBg: "from-cyan-500/20 to-blue-500/5 border-cyan-400/40",
         },
         {
-          kind: "layers" as const,
+          kind: "tapetes" as const,
           title: "Tapetes de Mesa",
           sub: "Con suerte desbloquea un fondo para partidas",
           tag: "¡SUERTE!",
@@ -69,7 +69,7 @@ export function ChestPreviewModal({
           rowBg: "from-amber-500/15 to-orange-500/5 border-amber-400/35",
         },
         {
-          kind: "sparkles" as const,
+          kind: "objects" as const,
           title: "100% Coleccionable",
           sub: "Sin monedas — puro premio especial para tu perfil",
           tag: "BOTÍN",
@@ -150,17 +150,43 @@ export function ChestPreviewModal({
                   key={idx}
                   className={`flex items-center gap-2.5 p-2.5 rounded-2xl bg-gradient-to-r border-2 ${item.rowBg}`}
                 >
-                  <div className="w-10 h-10 rounded-xl bg-black/45 border border-white/15 flex items-center justify-center shrink-0 shadow-inner">
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 overflow-hidden ${
+                      item.kind === "coins"
+                        ? "bg-black/45 border border-white/15 p-1.5 shadow-inner"
+                        : "drop-shadow-[0_4px_10px_rgba(0,0,0,0.65)]"
+                    }`}
+                  >
                     {item.kind === "coins" ? (
-                      <CoinAnimation className="w-6 h-6" />
-                    ) : item.kind === "sparkles" ? (
-                      <Sparkles className="w-5 h-5 text-fuchsia-300" />
-                    ) : item.kind === "crown" ? (
-                      <Crown className="w-5 h-5 text-amber-300 fill-current" />
-                    ) : item.kind === "layers" ? (
-                      <Layers className="w-5 h-5 text-amber-300" />
+                      <CoinAnimation className="w-7 h-7" />
+                    ) : item.kind === "objects" ? (
+                      <img
+                        src="/images/icon-objetos-sorpresa.svg"
+                        alt="Objetos Coleccionables"
+                        className="w-full h-full object-contain"
+                        draggable={false}
+                      />
+                    ) : item.kind === "luck" ? (
+                      <img
+                        src="/images/icon-suerte-dorada.svg"
+                        alt="Suerte Dorada"
+                        className="w-full h-full object-contain"
+                        draggable={false}
+                      />
+                    ) : item.kind === "tapetes" ? (
+                      <img
+                        src="/images/icon-tapetes.svg"
+                        alt="Tapetes de Mesa"
+                        className="w-full h-full object-contain"
+                        draggable={false}
+                      />
                     ) : (
-                      <Gift className="w-5 h-5 text-cyan-300" />
+                      <img
+                        src="/images/icon-regalo-asegurado.png"
+                        alt="Objeto Asegurado"
+                        className="w-full h-full object-contain"
+                        draggable={false}
+                      />
                     )}
                   </div>
                   <div className="flex-1 min-w-0">

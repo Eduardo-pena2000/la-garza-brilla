@@ -99,6 +99,88 @@ export function getLootHistory(): LootHistoryEntry[] {
   }
 }
 
+export interface MarkerCatalogItem {
+  id: string;
+  name: string;
+  shortName: string;
+  image?: string;
+  emoji: string;
+  rarity: "comun" | "especial" | "epica" | "legendaria";
+}
+
+export const CATALOG_MARKERS: MarkerCatalogItem[] = [
+  {
+    id: "marker_frijol",
+    name: "Frijol Tradicional",
+    shortName: "Frijolito",
+    image: "/markers/ifrijol.png",
+    emoji: "🫘",
+    rarity: "comun",
+  },
+  {
+    id: "marker_ficha",
+    name: "Ficha Roja de Casino",
+    shortName: "Ficha",
+    image: "/markers/ficha.png",
+    emoji: "🔴",
+    rarity: "comun",
+  },
+  {
+    id: "marker_moneda",
+    name: "Moneda de Oro Imperial",
+    shortName: "Moneda",
+    image: "/markers/imoneda.png",
+    emoji: "🪙",
+    rarity: "especial",
+  },
+  {
+    id: "marker_rock",
+    name: "Gema Obsidiana",
+    shortName: "Gema",
+    image: "/markers/irock.png",
+    emoji: "💎",
+    rarity: "epica",
+  },
+  {
+    id: "skin_corona_real",
+    name: "Corona de Oro Real",
+    shortName: "Corona",
+    emoji: "👑✨",
+    rarity: "legendaria",
+  },
+  {
+    id: "skin_frijol_oro",
+    name: "Frijol de Oro Puro",
+    shortName: "Frijol Oro",
+    emoji: "✨🫘",
+    rarity: "especial",
+  },
+  {
+    id: "skin_moneda_jade",
+    name: "Moneda de Jade Ancestral",
+    shortName: "Jade",
+    emoji: "🟢🪙",
+    rarity: "epica",
+  },
+  {
+    id: "skin_calavera_neon",
+    name: "Calavera Neón",
+    shortName: "Calavera",
+    emoji: "💀⚡",
+    rarity: "epica",
+  },
+];
+
+/**
+ * Obtener los marcadores desbloqueados que posee el jugador
+ */
+export function getOwnedMarkers(): MarkerCatalogItem[] {
+  const owned = new Set(getOwnedItemIds());
+  owned.add("marker_frijol");
+  owned.add("marker_ficha");
+  return CATALOG_MARKERS.filter((m) => owned.has(m.id));
+}
+
 /**
  * Obtener el marcador equipado para las partidas
  */

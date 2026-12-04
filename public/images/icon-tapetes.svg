@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172347"/>
+      <stop offset="100%" stop-color="#090e1f"/>
+    </linearGradient>
+    <linearGradient id="goldRim" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff3b0"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="matGlow" cx="50%" cy="52%" r="42%">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="matCloth" x1="60" y1="54" x2="196" y2="200" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="52%" stop-color="#0f766e"/>
+      <stop offset="100%" stop-color="#064e3b"/>
+    </linearGradient>
+    <linearGradient id="plumTrim" x1="50" y1="150" x2="206" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#9d174d"/>
+    </linearGradient>
+    <linearGradient id="woodRod" x1="42" y1="0" x2="214" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Badge Base -->
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#bgGrad)" stroke="url(#goldRim)" stroke-width="6"/>
+  <rect x="19" y="19" width="218" height="218" rx="46" stroke="#fbbf24" stroke-opacity="0.28" stroke-width="2"/>
+  <circle cx="128" cy="130" r="95" fill="url(#matGlow)"/>
+
+  <!-- Shadow under scroll -->
+  <ellipse cx="128" cy="204" rx="76" ry="12" fill="#000000" fill-opacity="0.45"/>
+
+  <!-- Unrolled Tapete Cloth -->
+  <path d="M58 64 C58 56 64 50 72 50 L184 50 C192 50 198 56 198 64 L198 182 C198 190 192 196 184 196 L72 196 C64 196 58 190 58 182 Z"
+        fill="url(#matCloth)" stroke="#fcd34d" stroke-width="4"/>
+
+  <!-- Inner Golden Filigree Frame -->
+  <rect x="70" y="64" width="116" height="114" rx="14" stroke="#fde68a" stroke-opacity="0.65" stroke-width="2.5" stroke-dasharray="6 4"/>
+
+  <!-- Festive Sarape Accent Band across bottom of cloth -->
+  <rect x="60" y="158" width="136" height="12" fill="url(#plumTrim)"/>
+  <rect x="60" y="170" width="136" height="6" fill="#fbbf24"/>
+  <rect x="60" y="176" width="136" height="6" fill="#22d3ee"/>
+
+  <!-- Center Emblem: Golden 4-Point Star & Paw/Diamond Motif -->
+  <path d="M128 84 L136 108 L160 116 L136 124 L128 148 L120 124 L96 116 L120 108 Z"
+        fill="#fde68a" stroke="#b45309" stroke-width="2.5" stroke-linejoin="round"/>
+  <circle cx="128" cy="116" r="9" fill="#ec4899" stroke="#fffbeb" stroke-width="2"/>
+
+  <!-- Corner Golden Embellishments -->
+  <circle cx="80" cy="74" r="4" fill="#fde68a"/>
+  <circle cx="176" cy="74" r="4" fill="#fde68a"/>
+
+  <!-- Top Scroll Rod & Finials -->
+  <rect x="44" y="42" width="168" height="18" rx="9" fill="url(#woodRod)" stroke="#78350f" stroke-width="2.5"/>
+  <circle cx="42" cy="51" r="10" fill="#fbbf24" stroke="#78350f" stroke-width="2.5"/>
+  <circle cx="214" cy="51" r="10" fill="#fbbf24" stroke="#78350f" stroke-width="2.5"/>
+  <rect x="56" y="45" width="144" height="4" rx="2" fill="#fffbeb" fill-opacity="0.5"/>
+
+  <!-- Bottom Rolled Scroll Cylinder -->
+  <rect x="44" y="182" width="168" height="22" rx="11" fill="url(#woodRod)" stroke="#78350f" stroke-width="2.5"/>
+  <circle cx="42" cy="193" r="11" fill="#fbbf24" stroke="#78350f" stroke-width="2.5"/>
+  <circle cx="214" cy="193" r="11" fill="#fbbf24" stroke="#78350f" stroke-width="2.5"/>
+  <rect x="58" y="186" width="140" height="5" rx="2.5" fill="#fffbeb" fill-opacity="0.5"/>
+
+  <!-- Magical Sparkles -->
+  <path d="M206 78 L210 88 L220 92 L210 96 L206 106 L202 96 L192 92 L202 88 Z" fill="#fef08a"/>
+  <path d="M46 112 L49 119 L56 122 L49 125 L46 132 L43 125 L36 122 L43 119 Z" fill="#67e8f9"/>
+  <circle cx="198" cy="128" r="3.5" fill="#f472b6"/>
+  <circle cx="52" cy="82" r="3" fill="#fde68a"/>
+</svg>

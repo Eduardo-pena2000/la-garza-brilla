@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bgObj" x1="128" y1="12" x2="128" y2="244" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c1542"/>
+      <stop offset="100%" stop-color="#09071a"/>
+    </linearGradient>
+    <linearGradient id="goldBorder" x1="20" y1="20" x2="236" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fff3b0"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="auraObj" cx="50%" cy="50%" r="44%">
+      <stop offset="0%" stop-color="#e879f9" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#e879f9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cardTurq" x1="48" y1="52" x2="132" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="cardMag" x1="118" y1="48" x2="206" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f472b6"/>
+      <stop offset="100%" stop-color="#9333ea"/>
+    </linearGradient>
+    <linearGradient id="gemFace" x1="96" y1="114" x2="160" y2="202" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbcfe8"/>
+      <stop offset="45%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#831843"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded Badge Base -->
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#bgObj)" stroke="url(#goldBorder)" stroke-width="6"/>
+  <rect x="19" y="19" width="218" height="218" rx="46" stroke="#fde68a" stroke-opacity="0.28" stroke-width="2"/>
+  <circle cx="128" cy="128" r="95" fill="url(#auraObj)"/>
+
+  <!-- Left Fanned Card -->
+  <g transform="rotate(-14 96 122)">
+    <rect x="52" y="54" width="88" height="126" rx="16" fill="url(#cardTurq)" stroke="#fde68a" stroke-width="4.5"/>
+    <rect x="61" y="63" width="70" height="108" rx="10" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2"/>
+    <path d="M96 92 L103 110 L121 117 L103 124 L96 142 L89 124 L71 117 L89 110 Z" fill="#fef08a"/>
+  </g>
+
+  <!-- Right Fanned Card -->
+  <g transform="rotate(13 160 122)">
+    <rect x="116" y="54" width="88" height="126" rx="16" fill="url(#cardMag)" stroke="#fde68a" stroke-width="4.5"/>
+    <rect x="125" y="63" width="70" height="108" rx="10" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2"/>
+    <circle cx="160" cy="117" r="18" fill="#fef08a" fill-opacity="0.92"/>
+    <circle cx="160" cy="117" r="9" fill="#a855f7"/>
+  </g>
+
+  <!-- Center Faceted Collectible Gem -->
+  <polygon points="128,118 164,146 150,196 106,196 92,146" fill="url(#gemFace)" stroke="#fde68a" stroke-width="4" stroke-linejoin="round"/>
+  <polygon points="128,118 148,146 128,172 108,146" fill="#fdf2f8" fill-opacity="0.45"/>
+  <polygon points="128,172 148,146 150,196 106,196 108,146" fill="#be185d" fill-opacity="0.45"/>
+
+  <!-- Starburst Sparkles -->
+  <path d="M128 32 L133 45 L146 50 L133 55 L128 68 L123 55 L110 50 L123 45 Z" fill="#fef08a"/>
+  <path d="M46 148 L50 157 L59 161 L50 165 L46 174 L42 165 L33 161 L42 157 Z" fill="#67e8f9"/>
+  <path d="M208 144 L212 153 L221 157 L212 161 L208 170 L204 161 L195 157 L204 153 Z" fill="#fde68a"/>
+  <circle cx="62" cy="52" r="4" fill="#67e8f9"/>
+  <circle cx="196" cy="54" r="4" fill="#f472b6"/>
+</svg>
