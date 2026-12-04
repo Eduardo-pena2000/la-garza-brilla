@@ -3,7 +3,6 @@ import {
   ShieldCheck,
   FileText,
   Copyright,
-  Coins,
   X,
   Lock,
   Sparkles,
@@ -11,6 +10,7 @@ import {
   Users,
   CheckCircle,
 } from "lucide-react";
+import { CoinAnimation } from "@/components/CoinAnimation";
 
 export type LegalTab = "privacidad" | "terminos" | "copyright" | "monedas";
 
@@ -113,7 +113,7 @@ export function LegalNoticeModal({
                 : "text-white/60 hover:text-white"
             }`}
           >
-            <Coins className="w-4 h-4" />
+            <CoinAnimation className="w-4 h-4" />
             <span className="truncate">Monedas</span>
           </button>
         </div>
@@ -278,7 +278,7 @@ export function LegalNoticeModal({
           {activeTab === "monedas" && (
             <div className="space-y-3.5">
               <div className="p-3.5 rounded-2xl bg-emerald-500/15 border border-emerald-400/30 flex items-start gap-3">
-                <Coins className="w-5 h-5 text-emerald-300 shrink-0 mt-0.5" />
+                <CoinAnimation className="w-5 h-5 shrink-0 mt-0.5" />
                 <div>
                   <h3 className="font-black text-emerald-200 text-sm">
                     Moneda Virtual y Juego de Entretenimiento

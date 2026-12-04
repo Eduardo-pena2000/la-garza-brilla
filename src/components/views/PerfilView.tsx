@@ -26,8 +26,8 @@ import {
   AlertTriangle,
   FileText,
   Copyright,
-  Coins,
 } from "lucide-react";
+import { CoinAnimation } from "@/components/CoinAnimation";
 import { useNavigate } from "@tanstack/react-router";
 import { getCurrentUser, logoutUser, deleteUserAccount, type UserAccount } from "@/lib/auth";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
@@ -1017,7 +1017,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
           <div className="space-y-2">
             <div className="flex items-center justify-between px-1">
               <h3 className="text-xs font-game game-title uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                <span>🪙</span>
+                <CoinAnimation className="w-4 h-4" />
                 Fichas y Marcadores para Tablas
               </h3>
               <span className="text-[11px] font-game text-white/60">
@@ -1430,7 +1430,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
             <RowSelect
               title="Aviso de Moneda Virtual"
               subtitle="Juego social sin apuestas reales"
-              right={<Coins className="w-5 h-5 text-yellow-400" />}
+              right={<CoinAnimation className="w-5 h-5" />}
               onClick={() => setLegalModalTab("monedas")}
             />
           </div>

@@ -104,7 +104,10 @@ export function resetEphemeralLocalState(): void {
       "garza:onboarding_roulette_done",
       "garza:countdown_minimized",
     ];
-    keysToRemove.forEach((k) => localStorage.removeItem(k));
+    keysToRemove.forEach((k) => {
+      localStorage.removeItem(k);
+      sessionStorage.removeItem(k);
+    });
 
     Object.keys(localStorage).forEach((k) => {
       if (
@@ -206,7 +209,11 @@ export function applyUserSession(user: UserAccount): void {
       "garza:onboarding_roulette_pending",
       "garza:onboarding_roulette_done",
       "garza:equipped_marker",
-    ].forEach((k) => localStorage.removeItem(k));
+      "garza:equipped_wallpaper",
+    ].forEach((k) => {
+      localStorage.removeItem(k);
+      sessionStorage.removeItem(k);
+    });
 
     localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
     localStorage.setItem("garza:name", user.name);

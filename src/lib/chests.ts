@@ -292,6 +292,7 @@ export function openChest(chest: ChestConfig): RewardItem[] {
     description: "Premio asegurado del Cofre de Oro",
     amount: coinAmount,
     rarity: "especial",
+    image: "/images/peso_mexicano.png",
     emoji: "🪙",
   });
 

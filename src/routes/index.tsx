@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PartyPopper, Mail } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { BrandLogo } from "@/components/BrandLogo";
@@ -7,7 +7,7 @@ import { NameModal } from "@/components/NameModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { OAuthModal } from "@/components/OAuthModal";
 import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
-import { loginAsGuest, type UserAccount } from "@/lib/auth";
+import { clearGuestSession, getCurrentUser, loginAsGuest, type UserAccount } from "@/lib/auth";
 
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } => {
@@ -36,6 +36,12 @@ function LoginPage() {
   const [oauthProvider, setOauthProvider] = useState<"google" | "apple" | null>(null);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
 
+  useEffect(() => {
+    if (!getCurrentUser()?.email) {
+      clearGuestSession();
+    }
+  }, []);
+
   const handleAuthSuccess = (_user: UserAccount) => {
     if (redirectTarget) {
       window.location.href = redirectTarget;
@@ -45,7 +51,7 @@ function LoginPage() {
   };
 
   return (
-    <BrandBackground>
+    <BrandBackground forceDefault>
       <main className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center px-6 pb-10 pt-20">
         <div className="mx-auto mb-6 flex items-center justify-center animate-pop-in">
           <BrandLogo size={224} />

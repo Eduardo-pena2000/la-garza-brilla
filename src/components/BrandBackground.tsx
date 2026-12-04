@@ -1,14 +1,27 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { getEquippedWallpaper, type WallpaperConfig } from "@/lib/wallpapers";
+import { WALLPAPERS, getEquippedWallpaper, type WallpaperConfig } from "@/lib/wallpapers";
 import { cleanupStaleGuestDataIfNeeded } from "@/lib/auth";
 
-export function BrandBackground({ children, className = "" }: { children: ReactNode; className?: string }) {
+export function BrandBackground({
+  children,
+  className = "",
+  forceDefault = false,
+}: {
+  children: ReactNode;
+  className?: string;
+  forceDefault?: boolean;
+}) {
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => {
+    if (forceDefault) return WALLPAPERS[0];
     cleanupStaleGuestDataIfNeeded();
     return getEquippedWallpaper();
   });
 
   useEffect(() => {
+    if (forceDefault) {
+      setWallpaper(WALLPAPERS[0]);
+      return;
+    }
     cleanupStaleGuestDataIfNeeded();
     setWallpaper(getEquippedWallpaper());
 
@@ -18,7 +31,7 @@ export function BrandBackground({ children, className = "" }: { children: ReactN
 
     window.addEventListener("garza:wallpaper-updated", handleUpdate);
     return () => window.removeEventListener("garza:wallpaper-updated", handleUpdate);
-  }, []);
+  }, [forceDefault]);
 
   // Visual styling based on equipped wallpaper
   const getWallpaperStyles = () => {

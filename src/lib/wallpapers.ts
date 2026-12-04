@@ -113,13 +113,36 @@ export const WALLPAPERS: WallpaperConfig[] = [
 ];
 
 const EQUIPPED_KEY = "garza:equipped_wallpaper";
-const OWNED_KEY = "garza:owned";
+
+function hasLoggedInCloudAccount(): boolean {
+  try {
+    const raw = localStorage.getItem("garza:user");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed.email === "string" && parsed.email.trim().length > 0);
+  } catch {
+    return false;
+  }
+}
 
 export function getEquippedWallpaper(): WallpaperConfig {
   try {
-    const raw = localStorage.getItem(EQUIPPED_KEY);
-    const found = WALLPAPERS.find((w) => w.id === raw);
-    return found || WALLPAPERS[0];
+    if (hasLoggedInCloudAccount()) {
+      const raw = localStorage.getItem(EQUIPPED_KEY);
+      const found = WALLPAPERS.find((w) => w.id === raw);
+      return found || WALLPAPERS[0];
+    }
+
+    if (
+      typeof window !== "undefined" &&
+      sessionStorage.getItem("garza:session_active") === "true"
+    ) {
+      const sessionRaw = sessionStorage.getItem(EQUIPPED_KEY);
+      const found = WALLPAPERS.find((w) => w.id === sessionRaw);
+      return found || WALLPAPERS[0];
+    }
+
+    return WALLPAPERS[0];
   } catch {
     return WALLPAPERS[0];
   }
@@ -127,7 +150,12 @@ export function getEquippedWallpaper(): WallpaperConfig {
 
 export function setEquippedWallpaper(id: string): void {
   try {
-    localStorage.setItem(EQUIPPED_KEY, id);
+    if (hasLoggedInCloudAccount()) {
+      localStorage.setItem(EQUIPPED_KEY, id);
+    } else {
+      sessionStorage.setItem(EQUIPPED_KEY, id);
+      localStorage.removeItem(EQUIPPED_KEY);
+    }
     window.dispatchEvent(new Event("garza:wallpaper-updated"));
   } catch {}
 }

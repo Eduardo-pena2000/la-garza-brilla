@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Users, Coins, Search, Lock, X, AlertCircle, LayoutGrid, Crown, Calendar } from "lucide-react";
+import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid, Crown, Calendar } from "lucide-react";
+import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
@@ -211,7 +212,7 @@ function LobbyBrowserPage() {
                     
                     <div className="mt-2 flex items-center justify-between w-full pt-2.5 border-t border-white/10 relative z-10">
                       <span className="flex items-center gap-1.5 text-sm font-bold text-[color:var(--brand-gold)]">
-                        <Coins className="size-4" /> {m.cost} c/u
+                        <CoinAnimation className="size-4" /> {m.cost} c/u
                       </span>
                       <span className={`text-xs uppercase font-bold px-4 py-1.5 rounded-full shadow-sm ${
                         m.locked 

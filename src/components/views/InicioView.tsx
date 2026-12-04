@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { 
-  Plus, Star, ChevronRight, Layers, Pointer, Users, Coins, Crown, Sparkles, 
+  Plus, Star, ChevronRight, Layers, Pointer, Users, Crown, Sparkles, 
   Calendar, Trophy, LayoutGrid, Lock, Globe, Flame, Package, X, AlertCircle, 
   ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift, Play 
 } from "lucide-react";
@@ -9,7 +9,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { ref, onValue } from "firebase/database";
 import { database } from "@/lib/firebase";
 import cardsFan from "@/assets/cards-fan.png";
-import trophy from "@/assets/trophy.png";
 import featureJoin from "@/assets/feature-join.png";
 import featureDecks from "@/assets/feature-decks.png";
 import featureShop from "@/assets/feature-shop.png";
@@ -19,10 +18,19 @@ import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
+import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { getCurrentUser } from "@/lib/auth";
-import { CHESTS, openChest, type ChestConfig, type RewardItem } from "@/lib/chests";
+import {
+  CHESTS,
+  openChest,
+  getChestInventory,
+  consumeChestFromInventory,
+  type ChestConfig,
+  type ChestInventory,
+  type RewardItem,
+} from "@/lib/chests";
 import { getThemedCard } from "@/lib/deckSkins";
 import {
   isUserPartOfVipMesa,
@@ -121,6 +129,8 @@ export function InicioView({
 
   // Seasonal Clash Royale Offers State
   const [selectedPromoOffer, setSelectedPromoOffer] = useState<any>(null);
+  const [previewChest, setPreviewChest] = useState<ChestConfig | null>(null);
+  const [chestInventory, setChestInventory] = useState<ChestInventory>({ plata: 0, oro: 0 });
   const [purchaseSuccessMessage, setPurchaseSuccessMessage] = useState<string>("");
   const [activeChest, setActiveChest] = useState<ChestConfig | null>(null);
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
@@ -235,6 +245,7 @@ export function InicioView({
         const storedVIP = localStorage.getItem("garza:vip");
         setIsVIP(storedVIP === "true");
         setHasAccount(Boolean(getCurrentUser()?.email));
+        setChestInventory(getChestInventory());
 
         const storedTablas = localStorage.getItem("garza:tablas");
         const parsedTablas = storedTablas ? JSON.parse(storedTablas) : [];
@@ -261,12 +272,14 @@ export function InicioView({
     window.addEventListener("garza:coins-updated", loadState);
     window.addEventListener("garza:roulette-updated", loadState);
     window.addEventListener("garza:auth-updated", loadState);
+    window.addEventListener("garza:chest-inventory-updated", loadState);
     return () => {
       window.removeEventListener("garza:tablas-updated", loadState);
       window.removeEventListener("garza:vip-updated", loadState);
       window.removeEventListener("garza:coins-updated", loadState);
       window.removeEventListener("garza:roulette-updated", loadState);
       window.removeEventListener("garza:auth-updated", loadState);
+      window.removeEventListener("garza:chest-inventory-updated", loadState);
     };
   }, []);
 
@@ -317,6 +330,29 @@ export function InicioView({
     localStorage.setItem("garza:owned", JSON.stringify(owned));
     setActiveChest(null);
     setChestRewards([]);
+  };
+
+  const handleConfirmChestFromPreview = (chestConfig: ChestConfig) => {
+    setPreviewChest(null);
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    } catch {}
+
+    const ownedCount = chestInventory[chestConfig.id] || 0;
+    if (ownedCount > 0) {
+      consumeChestFromInventory(chestConfig.id);
+      setChestInventory(getChestInventory());
+    } else {
+      if (coins < chestConfig.price) return;
+      const updatedCoins = coins - chestConfig.price;
+      setCoins(updatedCoins);
+      localStorage.setItem("garza:coins", updatedCoins.toString());
+      window.dispatchEvent(new Event("garza:coins-updated"));
+    }
+
+    const generated = openChest(chestConfig);
+    setActiveChest(chestConfig);
+    setChestRewards(generated);
   };
 
   // Compra directa de oferta de temporada
@@ -393,7 +429,7 @@ export function InicioView({
       desc: "Consigue un sticker, marcador o con suerte un tapete de mesa",
       price: 250,
       isCoins: true,
-      badge: "🪙 PLATA",
+      badge: "✨ PLATA",
       badgeColor: "bg-slate-400/25 text-slate-200 border-slate-300/40",
       image: "/chests/chest_silver_closed.png",
       glowColor: "rgba(148, 163, 184, 0.5)",
@@ -627,7 +663,7 @@ export function InicioView({
               onClick={() => setShowRouletteModal(true)}
               className="btn-gold flex w-full sm:w-[80%] items-center justify-center gap-3 rounded-full py-4 px-6 text-base sm:text-lg font-black tracking-wide hover:scale-105 active:scale-95 transition shadow-[0_0_35px_rgba(255,215,0,0.6)] border-2 border-amber-300 animate-pop-in touch-manipulation cursor-pointer"
             >
-              <Coins className="size-6" />
+              <CoinAnimation className="size-6" />
               GIRAR RULETA GRATIS
             </button>
             <p className="mt-2 text-xs font-bold text-amber-200">
@@ -818,41 +854,6 @@ export function InicioView({
         </div>
       </section>
 
-      {/* Tournament */}
-      <section className={`surface-card mx-4 mt-4 flex items-center gap-2 rounded-3xl p-3 relative z-10 shrink-0 ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
-        <img
-          src={trophy}
-          alt="Trofeo del torneo"
-          width={96}
-          height={96}
-          decoding="async"
-          onError={(e) => {
-            if (e.currentTarget.src !== "/images/trophy.png") {
-              e.currentTarget.src = "/images/trophy.png";
-            }
-          }}
-          className="size-24 shrink-0 object-contain"
-        />
-        <div className="min-w-0 flex-1 text-center">
-          <span className="inline-block rounded-full bg-accent px-3 py-1 text-[10px] font-bold tracking-wide text-white">
-            TORNEO DE ESTA SEMANA
-          </span>
-          <p className="mt-1 text-lg font-extrabold">GRAN PREMIO</p>
-          <p className="text-3xl leading-none font-extrabold text-[color:var(--gold)]">
-            $5,000 <span className="text-sm">MXN</span>
-          </p>
-        </div>
-        <div className="w-[5.5rem] shrink-0 text-center">
-          <div className="rounded-2xl bg-secondary px-2 py-2">
-            <p className="text-[10px] font-bold text-[color:var(--secondary-foreground)]">TERMINA EN</p>
-            <p className="text-sm font-bold text-[color:var(--gold)]">2d 14h</p>
-          </div>
-          <button className="btn-gold mt-2 w-full rounded-full py-1.5 text-xs font-bold hover:scale-105 active:scale-95 transition">
-            Participar
-          </button>
-        </div>
-      </section>
-
       {/* Public Mesas (Comunitarias: con o sin contraseña, sin VIPs) */}
       <section className={`mt-5 relative z-10 shrink-0 mb-6 ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
         <div className="flex items-center justify-between px-4 mb-3">
@@ -926,7 +927,7 @@ export function InicioView({
                   {/* Cost & Players Count */}
                   <div className="mt-2 flex items-center justify-between w-full pt-2 border-t border-white/5">
                     <span className="flex items-center gap-1 text-[11px] font-black text-amber-300">
-                      <Coins className="size-3" /> {m.cost || 0} c/u
+                      <CoinAnimation className="size-3.5" /> {m.cost || 0} c/u
                     </span>
                     <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold ${
                       isFull ? "bg-red-500/20 text-red-300 border border-red-500/30" : "bg-white/10 text-white/80"
@@ -994,7 +995,16 @@ export function InicioView({
           {seasonalStorePromos.map((promo) => (
             <div
               key={promo.id}
-              onClick={() => setSelectedPromoOffer(promo)}
+              onClick={() => {
+                if (promo.type === "chest" && promo.chestId) {
+                  const found = CHESTS.find((c) => c.id === promo.chestId);
+                  if (found) {
+                    setPreviewChest(found);
+                    return;
+                  }
+                }
+                setSelectedPromoOffer(promo);
+              }}
               className="relative w-56 shrink-0 rounded-3xl p-3 border-2 border-white/10 bg-gradient-to-b from-[#1c1335] via-[#130b24] to-[#090514] shadow-xl snap-start cursor-pointer transition-all duration-200 hover:scale-[1.03] active:scale-95 flex flex-col justify-between overflow-hidden group hover:border-amber-400/50"
             >
               {/* Contenedor grande donde la imagen del cofre abarca todo el card */}
@@ -1228,7 +1238,7 @@ export function InicioView({
                   <div key={idx} className="flex items-center gap-2.5 p-2 rounded-xl bg-white/5 border border-white/5">
                     <div className="w-8 h-8 rounded-lg bg-amber-400/20 text-amber-300 flex items-center justify-center shrink-0 border border-amber-400/30">
                       {item.icon === "coins" ? (
-                        <Coins className="w-4 h-4 text-amber-300" />
+                        <CoinAnimation className="w-5 h-5" />
                       ) : item.icon === "cards" ? (
                         <Layers className="w-4 h-4 text-cyan-300" />
                       ) : item.icon === "sparkles" ? (
@@ -1273,7 +1283,7 @@ export function InicioView({
                       }}
                       className="w-full py-3.5 rounded-2xl font-black text-xs bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center gap-1.5 transition active:scale-95"
                     >
-                      <Coins className="w-4 h-4 text-amber-300" />
+                      <CoinAnimation className="w-4 h-4" />
                       <span>Conseguir Monedas en la Tienda</span>
                     </button>
                   </div>
@@ -1305,6 +1315,15 @@ export function InicioView({
         </div>,
         document.body
       )}
+
+      {/* Static Cartoon Chest Preview Modal */}
+      <ChestPreviewModal
+        chest={previewChest}
+        coins={coins}
+        ownedCount={previewChest ? (chestInventory[previewChest.id] || 0) : 0}
+        onClose={() => setPreviewChest(null)}
+        onConfirmPurchase={handleConfirmChestFromPreview}
+      />
 
       {/* Chest Opening Animation Modal (cuando se compra un cofre en Inicio) */}
       <ChestOpeningModal

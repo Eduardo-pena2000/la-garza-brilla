@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { X, Sparkles, Check, Coins, Package } from "lucide-react";
+import { X, Sparkles, Check, Package, Clock } from "lucide-react";
 import { recordLootClaim } from "@/lib/loot";
 import { playWheelTick, playRewardChime } from "@/lib/soundManager";
 import { addChestToInventory, type ChestId } from "@/lib/chests";
@@ -23,36 +23,35 @@ export interface RoulettePrize {
 }
 
 export const WELCOME_COIN_PRIZES: RoulettePrize[] = [
-  { id: "w_50_a", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/imoneda.png", color: "#059669", weight: 38 },
-  { id: "w_100_a", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/imoneda.png", color: "#7c3aed", weight: 24 },
-  { id: "w_50_b", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/imoneda.png", color: "#2563eb", weight: 36 },
-  { id: "w_200_a", type: "coins", label: "200 Monedas", shortLabel: "+200", sub: "Premio de Fortuna", amount: 200, image: "/images/imoneda.png", color: "#db2777", weight: 4 },
-  { id: "w_100_b", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/imoneda.png", color: "#ea580c", weight: 22 },
-  { id: "w_150_a", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/imoneda.png", color: "#0891b2", weight: 7 },
-  { id: "w_50_c", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/imoneda.png", color: "#ca8a04", weight: 34 },
-  { id: "w_300", type: "coins", label: "300 Monedas", shortLabel: "+300", sub: "¡Gran Botín de Oro!", amount: 300, image: "/images/imoneda.png", color: "#9333ea", weight: 2.5 },
-  { id: "w_100_c", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/imoneda.png", color: "#0d9488", weight: 20 },
-  { id: "w_150_b", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/imoneda.png", color: "#e11d48", weight: 7 },
-  { id: "w_200_b", type: "coins", label: "200 Monedas", shortLabel: "+200", sub: "Premio de Fortuna", amount: 200, image: "/images/imoneda.png", color: "#4f46e5", weight: 4 },
-  { id: "w_500", type: "coins", label: "500 Monedas", shortLabel: "+500", sub: "★ ¡PREMIO MAYOR DE ORO! ★", amount: 500, image: "/images/imoneda.png", color: "#d97706", weight: 1.5 },
+  { id: "w_50_a", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/peso_mexicano.png", color: "#059669", weight: 38 },
+  { id: "w_100_a", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/peso_mexicano.png", color: "#7c3aed", weight: 24 },
+  { id: "w_50_b", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/peso_mexicano.png", color: "#2563eb", weight: 36 },
+  { id: "w_200_a", type: "coins", label: "200 Monedas", shortLabel: "+200", sub: "Premio de Fortuna", amount: 200, image: "/images/peso_mexicano.png", color: "#db2777", weight: 4 },
+  { id: "w_100_b", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/peso_mexicano.png", color: "#ea580c", weight: 22 },
+  { id: "w_150_a", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/peso_mexicano.png", color: "#0891b2", weight: 7 },
+  { id: "w_50_c", type: "coins", label: "50 Monedas", shortLabel: "+50", sub: "Oro de Bienvenida", amount: 50, image: "/images/peso_mexicano.png", color: "#ca8a04", weight: 34 },
+  { id: "w_300", type: "coins", label: "300 Monedas", shortLabel: "+300", sub: "¡Gran Botín de Oro!", amount: 300, image: "/images/peso_mexicano.png", color: "#9333ea", weight: 2.5 },
+  { id: "w_100_c", type: "coins", label: "100 Monedas", shortLabel: "+100", sub: "Oro de Bienvenida", amount: 100, image: "/images/peso_mexicano.png", color: "#0d9488", weight: 20 },
+  { id: "w_150_b", type: "coins", label: "150 Monedas", shortLabel: "+150", sub: "Oro de Bienvenida", amount: 150, image: "/images/peso_mexicano.png", color: "#e11d48", weight: 7 },
+  { id: "w_200_b", type: "coins", label: "200 Monedas", shortLabel: "+200", sub: "Premio de Fortuna", amount: 200, image: "/images/peso_mexicano.png", color: "#4f46e5", weight: 4 },
+  { id: "w_500", type: "coins", label: "500 Monedas", shortLabel: "+500", sub: "★ ¡PREMIO MAYOR DE ORO! ★", amount: 500, image: "/images/peso_mexicano.png", color: "#d97706", weight: 1.5 },
 ];
 
 export const ROULETTE_PRIZES: RoulettePrize[] = [
-  { id: "p_50_a", type: "coins", label: "50 Monedas", shortLabel: "50", sub: "Oro de la Suerte", amount: 50, image: "/images/imoneda.png", color: "#059669", weight: 32 },
+  { id: "p_50_a", type: "coins", label: "50 Monedas", shortLabel: "50", sub: "Oro de la Suerte", amount: 50, image: "/images/peso_mexicano.png", color: "#059669", weight: 32 },
   { id: "stk_garza_victoria", type: "sticker", label: "Sticker Victoria", shortLabel: "Sticker", sub: "Coleccionable para Chat", image: "/stickers/63.png", color: "#7c3aed", weight: 3.5 },
-  { id: "p_100_a", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/imoneda.png", color: "#2563eb", weight: 20 },
+  { id: "p_100_a", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/peso_mexicano.png", color: "#2563eb", weight: 20 },
   { id: "chest_silver", type: "chest", label: "Cofre de Plata", shortLabel: "Plata", sub: "1 objeto aleatorio en la Tienda", image: "/chests/chest_silver_closed.png", openImage: "/chests/chest_silver_open.png", chestId: "plata", color: "#475569", weight: 3 },
-  { id: "p_50_b", type: "coins", label: "50 Monedas", shortLabel: "50", sub: "Oro de la Suerte", amount: 50, image: "/images/imoneda.png", color: "#0d9488", weight: 30 },
+  { id: "p_50_b", type: "coins", label: "50 Monedas", shortLabel: "50", sub: "Oro de la Suerte", amount: 50, image: "/images/peso_mexicano.png", color: "#0d9488", weight: 30 },
   { id: "marker_frijol", type: "marker", label: "Frijol de la Suerte", shortLabel: "Ficha", sub: "Marcador de Cartas", image: "/markers/ifrijol.png", color: "#ca8a04", weight: 2.5 },
-  { id: "p_200", type: "coins", label: "200 Monedas", shortLabel: "200", sub: "Premio de Fortuna", amount: 200, image: "/images/imoneda.png", color: "#ea580c", weight: 4 },
+  { id: "p_200", type: "coins", label: "200 Monedas", shortLabel: "200", sub: "Premio de Fortuna", amount: 200, image: "/images/peso_mexicano.png", color: "#ea580c", weight: 4 },
   { id: "emoji_suerte", type: "emoji", label: "Pack Emojis Suerte", shortLabel: "Emojis", sub: "Reacciones para el Chat", image: "/stickers/29.png", color: "#db2777", weight: 2.5 },
-  { id: "p_100_b", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/imoneda.png", color: "#4f46e5", weight: 18 },
+  { id: "p_100_b", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/peso_mexicano.png", color: "#4f46e5", weight: 18 },
   { id: "stk_diablo_fuego", type: "sticker", label: "Sticker Diablito", shortLabel: "Sticker", sub: "Sticker Travieso", image: "/stickers/71.png", color: "#e11d48", weight: 2.5 },
   { id: "chest_gold", type: "chest", label: "Cofre de Oro", shortLabel: "Oro", sub: "2 objetos + 100-300 monedas", image: "/chests/chest_gold_closed.png", openImage: "/chests/chest_gold_open.png", chestId: "oro", color: "#b45309", weight: 1 },
-  { id: "p_500", type: "coins", label: "500 Monedas", shortLabel: "500", sub: "★ ¡PREMIO MAYOR DE ORO! ★", amount: 500, image: "/images/imoneda.png", color: "#d97706", weight: 1 },
+  { id: "p_500", type: "coins", label: "500 Monedas", shortLabel: "500", sub: "★ ¡PREMIO MAYOR DE ORO! ★", amount: 500, image: "/images/peso_mexicano.png", color: "#d97706", weight: 1 },
 ];
 
-const SPIN_COST = 150;
 const COOLDOWN_MS = 12 * 60 * 60 * 1000; // 12 hours
 const SPIN_DURATION_MS = 4600;
 
@@ -205,19 +204,11 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     } catch {}
   };
 
-  const handleSpin = (isFree: boolean) => {
-    if (isSpinning) return;
+  const handleSpin = () => {
+    if (isSpinning || !cooldown.canSpinFree) return;
 
-    if (!isFree) {
-      if (coins < SPIN_COST) return;
-      const nextCoins = coins - SPIN_COST;
-      localStorage.setItem("garza:coins", nextCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      syncCoinsToCloud(nextCoins);
-    } else {
-      markRouletteFreeUsed();
-      setCooldown(getRouletteCooldown());
-    }
+    markRouletteFreeUsed();
+    setCooldown(getRouletteCooldown());
 
     setIsSpinning(true);
     setWinningPrize(null);
@@ -317,6 +308,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
             description: isWelcomeMode ? "Premio de Bienvenida" : "Premio de la Ruleta (12h)",
             amount: winningPrize.amount,
             rarity: winningPrize.amount >= 500 ? "legendaria" : winningPrize.amount >= 200 ? "epica" : "comun",
+            image: "/images/peso_mexicano.png",
             emoji: "🪙",
           },
         ],
@@ -527,7 +519,7 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
           cooldown.canSpinFree ? (
             <button
               type="button"
-              onClick={() => handleSpin(true)}
+              onClick={handleSpin}
               disabled={isSpinning}
               className="btn-clash-green px-6 py-2.5 rounded-full text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
             >
@@ -537,23 +529,12 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
             </button>
           ) : (
             <div className="flex flex-col items-center gap-1.5 w-full">
-              <button
-                type="button"
-                onClick={() => handleSpin(false)}
-                disabled={isSpinning || coins < SPIN_COST}
-                className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xl max-w-[160px] mx-auto active:translate-y-[2px] disabled:opacity-50"
-              >
-                <Coins className="w-3.5 h-3.5" />
-                <span>
-                  {isSpinning
-                    ? "GIRANDO..."
-                    : coins >= SPIN_COST
-                    ? `GIRAR (${SPIN_COST})`
-                    : `SIN MONEDAS`}
-                </span>
-              </button>
-              <p className="text-center text-[10px] text-white/50 font-medium">
-                Tiro gratis en {formatTimer(cooldown.remainingMs)}
+              <div className="px-5 py-2.5 rounded-full text-xs inline-flex items-center justify-center gap-2 bg-white/10 border border-white/15 text-amber-200 font-bold">
+                <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>Próximo tiro gratis en {formatTimer(cooldown.remainingMs)}</span>
+              </div>
+              <p className="text-center text-[10px] text-white/55 font-medium">
+                La ruleta es 100% gratis cada 12 horas
               </p>
             </div>
           )

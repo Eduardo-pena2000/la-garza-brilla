@@ -232,6 +232,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
           description: "Recompensa por ver anuncio corto",
           amount,
           rarity: "comun",
+          image: "/images/peso_mexicano.png",
           emoji: "🪙",
         },
       ],
@@ -479,8 +480,15 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                         {chest.badge}
                       </span>
                     )}
-                    <span className="text-[10px] text-amber-200/80 font-game uppercase tracking-wide">
-                      {isGold ? "2 obj + 🪙" : "1 objeto"}
+                    <span className="text-[10px] text-amber-200/80 font-game uppercase tracking-wide inline-flex items-center gap-1">
+                      {isGold ? (
+                        <>
+                          <span>2 obj +</span>
+                          <CoinAnimation className="w-3 h-3" />
+                        </>
+                      ) : (
+                        "1 objeto"
+                      )}
                     </span>
                   </div>
 
@@ -508,8 +516,8 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
                     <div className={`mt-1 text-[11px] font-game flex items-center justify-center gap-1 ${isGold ? "text-amber-300" : "text-cyan-300"}`}>
                       {isGold ? (
                         <>
-                          <Star className="w-3 h-3 fill-current text-amber-400" />
-                          <span>100 - 300 🪙 + 2 obj</span>
+                          <CoinAnimation className="w-3.5 h-3.5" />
+                          <span>100 - 300 + 2 obj</span>
                         </>
                       ) : (
                         <>
