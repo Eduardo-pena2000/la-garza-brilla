@@ -84,7 +84,7 @@ interface Mesa {
   speed?: number;
   winner?: MesaWinner;
   nextRoundAt?: number;
-  isVip?: boolean; hostVip?: boolean; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
+  isVip?: boolean; hostVip?: boolean; hostEmail?: string; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
   rounds?: any[]; currentRound?: number;
   whitelistOnly?: boolean; registeredPlayers?: { id?: string; name: string; email?: string; status?: string }[];
   hostLeft?: boolean;
@@ -665,6 +665,20 @@ function JugarPage() {
   const isGameActive = Boolean(mesa && mesa.status === "en-juego" && drawnIdx >= 0 && !mesa.winner);
   const isAdFreeRoom = Boolean(mesa?.isVip || mesa?.hostVip);
 
+  const isVipAuthorized = useMemo(() => {
+    if (!mesa?.isVip) return true;
+    if (isHost) return true;
+    const myEmail = (user?.email || "").trim().toLowerCase();
+    if (!myEmail) return false;
+    if (mesa.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail) return true;
+    const regList = Array.isArray(mesa.registeredPlayers)
+      ? mesa.registeredPlayers
+      : mesa.registeredPlayers
+        ? Object.values(mesa.registeredPlayers as Record<string, any>)
+        : [];
+    return regList.some((p: any) => p?.email && String(p.email).trim().toLowerCase() === myEmail);
+  }, [mesa?.isVip, mesa?.hostEmail, mesa?.registeredPlayers, isHost, user?.email]);
+
   // Determinar si entra como espectador:
   // 1. Si no ha iniciado la baraja o ya hay ganador, nadie es espectador (todos juegan)
   // 2. Si la sala tiene whitelist y no está incluido
@@ -734,7 +748,7 @@ function JugarPage() {
 
   // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control
   useEffect(() => {
-    if (!id || !playerKey || tablasActivas.length === 0) return;
+    if (!id || !playerKey || tablasActivas.length === 0 || !isVipAuthorized) return;
 
     const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
     const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
@@ -1718,6 +1732,26 @@ function JugarPage() {
   }, [isAdFreeRoom]);
 
   if (loading) return <BrandBackground><div className="grid min-h-[100dvh] place-items-center text-white">Cargando...</div></BrandBackground>;
+
+  if (mesa && !isVipAuthorized) {
+    return (
+      <BrandBackground>
+        <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
+          <Lock className="w-14 h-14 text-amber-400 mb-4" />
+          <h2 className="text-2xl font-black text-white mb-2">Acceso Exclusivo VIP</h2>
+          <p className="text-white/75 mb-8 max-w-sm text-sm">
+            Solo los jugadores que aceptaron su enlace único o fueron invitados por el anfitrión pueden entrar a esta Sala VIP.
+          </p>
+          <button
+            onClick={() => navigate({ to: "/menu" })}
+            className="bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black px-8 py-3.5 rounded-full shadow-lg active:scale-95 transition-transform cursor-pointer"
+          >
+            Volver al Menú
+          </button>
+        </div>
+      </BrandBackground>
+    );
+  }
   
   if (!mesa || tablasActivas.length === 0) {
     return (

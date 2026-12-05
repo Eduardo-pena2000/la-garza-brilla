@@ -1,6 +1,11 @@
-import { useState } from "react";
-import { Share2, Copy, Check, MessageCircle, Link2 } from "lucide-react";
-import { buildVipInviteSharePayload } from "@/lib/vipInvites";
+import { useEffect, useState } from "react";
+import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck } from "lucide-react";
+import {
+  buildVipInviteSharePayload,
+  createVipInviteToken,
+  saveVipInviteTokenToRoom,
+  type VipInviteToken,
+} from "@/lib/vipInvites";
 
 interface VipInviteShareBarProps {
   roomId: string;
@@ -10,6 +15,8 @@ interface VipInviteShareBarProps {
   scheduledTime?: string | null;
   isDraft?: boolean;
   compact?: boolean;
+  createdBy?: string;
+  onTokenGenerated?: (token: VipInviteToken) => void;
 }
 
 export function VipInviteShareBar({
@@ -20,18 +27,57 @@ export function VipInviteShareBar({
   scheduledTime,
   isDraft = false,
   compact = false,
+  createdBy,
+  onTokenGenerated,
 }: VipInviteShareBarProps) {
   const [copied, setCopied] = useState(false);
+  const [issuedCount, setIssuedCount] = useState(0);
+  const [currentToken, setCurrentToken] = useState<VipInviteToken>(() =>
+    createVipInviteToken(createdBy)
+  );
 
-  const payload = buildVipInviteSharePayload({
+  useEffect(() => {
+    setCurrentToken(createVipInviteToken(createdBy));
+    setIssuedCount(0);
+  }, [roomId, createdBy]);
+
+  const previewPayload = buildVipInviteSharePayload({
     roomId,
     roomName: roomName || "Sala VIP La Garza",
+    token: currentToken.id,
     isScheduled,
     scheduledDate,
     scheduledTime,
   });
 
+  const commitAndRotateToken = async () => {
+    const tokenToShare = currentToken;
+    const nextToken = createVipInviteToken(createdBy);
+    setCurrentToken(nextToken);
+    setIssuedCount((c) => c + 1);
+
+    if (isDraft) {
+      onTokenGenerated?.(tokenToShare);
+    } else {
+      try {
+        await saveVipInviteTokenToRoom(roomId, tokenToShare);
+      } catch {
+        // Fallback if offline
+      }
+    }
+
+    return buildVipInviteSharePayload({
+      roomId,
+      roomName: roomName || "Sala VIP La Garza",
+      token: tokenToShare.id,
+      isScheduled,
+      scheduledDate,
+      scheduledTime,
+    });
+  };
+
   const handleCopy = async () => {
+    const payload = await commitAndRotateToken();
     try {
       await navigator.clipboard.writeText(payload.url);
       setCopied(true);
@@ -42,6 +88,7 @@ export function VipInviteShareBar({
   };
 
   const handleNativeShare = async () => {
+    const payload = await commitAndRotateToken();
     if (typeof navigator !== "undefined" && navigator.share) {
       try {
         await navigator.share({
@@ -54,10 +101,15 @@ export function VipInviteShareBar({
         if (err?.name === "AbortError") return;
       }
     }
-    await handleCopy();
+    try {
+      await navigator.clipboard.writeText(payload.url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {}
   };
 
-  const handleWhatsApp = () => {
+  const handleWhatsApp = async () => {
+    const payload = await commitAndRotateToken();
     window.open(payload.whatsappUrl, "_blank", "noopener,noreferrer");
   };
 
@@ -70,21 +122,26 @@ export function VipInviteShareBar({
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
           <Link2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          Compartir enlace de invitación VIP
+          Enlace único de invitación VIP
         </span>
-        <span className="text-[10px] font-mono font-bold text-amber-200/80 bg-black/40 px-2 py-0.5 rounded-md border border-amber-400/25">
-          #{payload.code}
+        <span className="text-[9px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-500/15 px-2 py-0.5 rounded-md border border-emerald-400/35 flex items-center gap-1 shrink-0">
+          <ShieldCheck className="w-3 h-3" /> 1 solo uso
         </span>
       </div>
 
-      {isDraft && (
-        <p className="text-[10px] text-amber-100/75 leading-snug">
-          Mándalo por WhatsApp, Instagram o cualquier app; se activará automáticamente al publicar la sala.
-        </p>
-      )}
+      <p className="text-[10px] text-amber-100/75 leading-snug">
+        {isDraft
+          ? "Cada enlace funciona para 1 sola persona (1 clic). Al enviarlo o copiarlo se genera uno nuevo para el siguiente invitado."
+          : "Cada enlace funciona para 1 sola persona (1 clic). Al compartirlo se genera automáticamente otro distinto."}
+      </p>
 
-      <div className="flex items-center gap-2 rounded-xl bg-black/40 border border-white/10 px-3 py-1.5 text-[11px] text-white/75 font-mono truncate">
-        <span className="truncate">{payload.url}</span>
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-black/40 border border-white/10 px-3 py-1.5 text-[11px] text-white/75 font-mono">
+        <span className="truncate">{previewPayload.url}</span>
+        {issuedCount > 0 && (
+          <span className="shrink-0 text-[9px] font-sans font-black text-amber-300 bg-amber-400/15 px-1.5 py-0.5 rounded">
+            +{issuedCount} enviado{issuedCount === 1 ? "" : "s"}
+          </span>
+        )}
       </div>
 
       <div className="grid grid-cols-3 gap-2">

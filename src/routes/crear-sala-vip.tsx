@@ -43,6 +43,7 @@ import {
   isValidEmail,
   lookupRegisteredAccountByEmail,
   type VipRegisteredPlayer,
+  type VipInviteToken,
 } from "@/lib/vipInvites";
 
 export const Route = createFileRoute("/crear-sala-vip")({
@@ -203,11 +204,11 @@ function CrearSalaVipPage() {
   });
   const [scheduledTime, setScheduledTime] = useState("20:00");
   const [maxPlayers, setMaxPlayers] = useState(16);
-  const [whitelistOnly, setWhitelistOnly] = useState(false);
-  const [hasPassword, setHasPassword] = useState(false);
-  const [password, setPassword] = useState("");
   const size: Size = "4x4";
   const [perPlayer, setPerPlayer] = useState(2);
+  const [draftInviteTokens, setDraftInviteTokens] = useState<Record<string, VipInviteToken>>({});
+  const [roomToDelete, setRoomToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [deletingRoom, setDeletingRoom] = useState(false);
 
   // Registered players list (by verified account email)
   const [newPlayerEmail, setNewPlayerEmail] = useState("");
@@ -507,16 +508,17 @@ function CrearSalaVipPage() {
         scheduledDate: isScheduled ? scheduledDate : null,
         scheduledTime: isScheduled ? scheduledTime : null,
         maxPlayers,
-        whitelistOnly,
+        whitelistOnly: true,
         registeredPlayers,
+        inviteTokens: draftInviteTokens,
         rounds,
         currentRound: 1,
         mode: rounds[0]?.mode || "normal",
         size,
         perPlayer: 8,
         cost: 0,
-        locked: hasPassword,
-        password: hasPassword ? password : "",
+        locked: false,
+        password: "",
         tablaIds: [],
         players: {
           [hostKey]: {
@@ -548,6 +550,7 @@ function CrearSalaVipPage() {
         scheduledDate,
         scheduledTime,
       });
+      setDraftInviteTokens({});
 
       try {
         setDraftMesaId(push(ref(database, "mesas")).key || `vip_${Date.now()}`);
@@ -562,13 +565,25 @@ function CrearSalaVipPage() {
     }
   };
 
-  // Delete VIP room
-  const handleDeleteRoom = async (id: string) => {
-    if (!confirm("¿Seguro que deseas eliminar esta sala VIP?")) return;
+  // Confirm & Delete VIP room in "Mis salas"
+  const confirmDeleteRoom = async () => {
+    if (!roomToDelete || deletingRoom) return;
+    setDeletingRoom(true);
+    const targetId = roomToDelete.id;
     try {
-      await removeMesaResources(id);
+      await removeMesaResources(targetId);
+      setMyVipRooms((prev) => prev.filter((r) => r.id !== targetId));
+      try {
+        localStorage.removeItem(`garza:host:${targetId}`);
+        sessionStorage.removeItem(`garza:host:${targetId}`);
+        localStorage.removeItem(`garza:registered:${targetId}`);
+        sessionStorage.removeItem(`garza:registered:${targetId}`);
+      } catch {}
+      setRoomToDelete(null);
     } catch (e) {
       console.error(e);
+    } finally {
+      setDeletingRoom(false);
     }
   };
 
@@ -1150,46 +1165,7 @@ function CrearSalaVipPage() {
                       </div>
                     </section>
 
-                    {/* Access & Security Toggles */}
-                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
-                      <div className="flex items-center justify-between rounded-2xl bg-white/[0.03] p-3.5 border border-white/10 gap-3">
-                        <div>
-                          <div className="text-xs font-black text-white">Solo invitados pre-registrados</div>
-                          <div className="text-[11px] text-white/60">Solo quienes estén en tu lista podrán entrar.</div>
-                        </div>
-                        <VipToggle
-                          checked={whitelistOnly}
-                          onChange={setWhitelistOnly}
-                          label="Restringir solo a pre-registrados"
-                        />
-                      </div>
-
-                      <div className="rounded-2xl bg-white/[0.03] p-3.5 border border-white/10 space-y-3">
-                        <div className="flex items-center justify-between gap-3">
-                          <div>
-                            <div className="text-xs font-black text-white">Contraseña de acceso</div>
-                            <div className="text-[11px] text-white/60">Protege la entrada con una clave secreta.</div>
-                          </div>
-                          <VipToggle
-                            checked={hasPassword}
-                            onChange={setHasPassword}
-                            label="Contraseña de acceso"
-                          />
-                        </div>
-
-                        {hasPassword && (
-                          <input
-                            type="text"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Ingresa la contraseña..."
-                            className="w-full rounded-xl bg-white/10 px-3.5 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
-                          />
-                        )}
-                      </div>
-                    </section>
-
-                    {/* Registered Players by Account Email + Social Invite Link */}
+                    {/* Registered Players by Account Email + Single-Use Social Invite Link */}
                     <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3.5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
@@ -1282,6 +1258,10 @@ function CrearSalaVipPage() {
                         isScheduled={isScheduled}
                         scheduledDate={scheduledDate}
                         scheduledTime={scheduledTime}
+                        createdBy={hostEmail || hostName}
+                        onTokenGenerated={(t) =>
+                          setDraftInviteTokens((prev) => ({ ...prev, [t.id]: t }))
+                        }
                         isDraft
                       />
                     </section>
@@ -1336,8 +1316,8 @@ function CrearSalaVipPage() {
                         </div>
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Acceso</div>
-                          <div className="text-xs font-black text-white mt-0.5">
-                            {hasPassword ? "Con clave" : whitelistOnly ? "Lista VIP" : "Abierta"}
+                          <div className="text-xs font-black text-emerald-300 mt-0.5">
+                            Enlace único
                           </div>
                         </div>
                       </div>
@@ -1474,11 +1454,12 @@ function CrearSalaVipPage() {
 
                         <button
                           type="button"
-                          onClick={() => handleDeleteRoom(room.id)}
-                          className="p-2 rounded-xl bg-red-500/10 text-red-400 hover:bg-red-500/20 transition"
-                          title="Eliminar sala"
+                          onClick={() => setRoomToDelete({ id: room.id, name: room.name || "Sala VIP" })}
+                          className="px-3 py-2 rounded-xl bg-red-500/15 border border-red-400/30 text-red-300 hover:bg-red-500/25 transition flex items-center gap-1.5 text-[11px] font-black cursor-pointer shrink-0 active:scale-95"
+                          title="Eliminar sala VIP"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
                         </button>
                       </div>
 
@@ -1634,6 +1615,48 @@ function CrearSalaVipPage() {
                   className="w-full py-2.5 text-xs text-white/70 hover:text-white transition"
                 >
                   Ver mis Salas Programadas
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Delete VIP Room Confirmation Modal */}
+        {roomToDelete && (
+          <div
+            onClick={() => !deletingRoom && setRoomToDelete(null)}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl bg-[#160f2e] border-2 border-red-400/45 p-6 text-center shadow-2xl space-y-4 animate-modal-in"
+            >
+              <div className="w-14 h-14 rounded-2xl bg-red-500/20 border border-red-400/40 text-red-400 flex items-center justify-center mx-auto">
+                <Trash2 className="w-7 h-7" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-white">¿Eliminar Sala VIP?</h3>
+                <p className="text-xs text-white/70 mt-1">
+                  Se eliminará <strong className="text-amber-300">"{roomToDelete.name}"</strong> y sus invitaciones ya no funcionarán.
+                </p>
+              </div>
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingRoom}
+                  onClick={() => setRoomToDelete(null)}
+                  className="flex-1 py-3 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingRoom}
+                  onClick={confirmDeleteRoom}
+                  className="flex-1 py-3 rounded-2xl bg-red-500 hover:bg-red-600 text-white font-black text-xs shadow-lg active:scale-95 transition flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {deletingRoom ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                  <span>{deletingRoom ? "Eliminando..." : "Sí, eliminar"}</span>
                 </button>
               </div>
             </div>
