@@ -9,13 +9,41 @@
     },
     "mesas": {
       ".read": "auth != null",
+      ".indexOn": ["status", "createdAt", "isVip"],
       "$mesaId": {
         ".write": "auth != null",
+        "drawnIdx": {
+          ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 54"
+        },
+        "prizePool": {
+          ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
         "players": {
           ".indexOn": ["role", "status"]
         }
-      },
-      ".indexOn": ["status", "createdAt", "isVip"]
+      }
+    },
+    "mesas_index": {
+      ".read": "auth != null",
+      ".indexOn": ["status", "createdAt", "isVip", "playersCount"],
+      "$mesaId": {
+        ".write": "auth != null"
+      }
+    },
+    "mesa_boards": {
+      "$mesaId": {
+        "$playerKey": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        }
+      }
+    },
+    "mesa_chat": {
+      "$mesaId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".indexOn": ["timestamp"]
+      }
     }
   }
 }

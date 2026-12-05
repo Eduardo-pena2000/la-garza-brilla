@@ -3,9 +3,10 @@ import { useEffect, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid, Crown, Calendar } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
-import { ref, onValue } from "firebase/database";
+import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
+import { pruneStaleMesas } from "@/lib/mesaIndex";
 import { BrandBackground } from "@/components/BrandBackground";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 
@@ -41,10 +42,11 @@ function LobbyBrowserPage() {
   }, [navigate]);
 
   useEffect(() => {
-    const mesasRef = ref(database, "mesas");
+    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
     const unsubscribe = onValue(mesasRef, (snapshot) => {
       const data = snapshot.val();
       if (data) {
+        pruneStaleMesas(data, 5);
         // Obtenemos salas activas (abiertas, en juego o programadas), ignorando partidas abandonadas
         const now = Date.now();
         const activeList = Object.values(data)
@@ -178,7 +180,7 @@ function LobbyBrowserPage() {
                         {m.locked && <Lock className="w-4 h-4 text-[color:var(--brand-gold)] shrink-0" />}
                       </span>
                       <span className="flex items-center gap-1 rounded-full bg-[color:var(--brand-cyan)]/20 px-2 py-1 text-[10px] font-bold text-[color:var(--brand-cyan)] shrink-0">
-                        <Users className="size-3" /> {playersCount}/{m.maxPlayers || 4}
+                        <Users className="size-3" /> {playersCount}/{m.maxPlayers || 16}
                       </span>
                     </div>
                     

@@ -33,8 +33,10 @@ import {
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
-import { ref, push, set, onValue, remove } from "firebase/database";
+import { ref, push, set, onValue, remove, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 import {
@@ -277,7 +279,7 @@ function CrearSalaVipPage() {
 
   // Fetch host's VIP rooms from Firebase
   useEffect(() => {
-    const mesasRef = ref(database, "mesas");
+    const mesasRef = query(ref(database, "mesas"), limitToLast(80));
     const unsubscribe = onValue(mesasRef, (snapshot) => {
       const data = snapshot.val();
       if (data) {
@@ -490,12 +492,14 @@ function CrearSalaVipPage() {
       const mesaId = draftMesaId || push(ref(database, "mesas")).key;
       if (!mesaId) throw new Error("No se pudo generar ID");
       const targetMesaRef = ref(database, `mesas/${mesaId}`);
+      const hostKey = getPlayerSessionKey();
 
       const vipMesaData = {
         id: mesaId,
         name: roomName.trim(),
         isVip: true,
         host: hostName,
+        hostKey,
         ...(hostEmail ? { hostEmail } : {}),
         hostVip: true,
         status: isScheduled ? "programada" : "abierta",
@@ -515,9 +519,11 @@ function CrearSalaVipPage() {
         password: hasPassword ? password : "",
         tablaIds: [],
         players: {
-          [hostName]: {
+          [hostKey]: {
+            id: hostKey,
             name: hostName,
             role: "host",
+            status: "active",
             ready: true,
             tablesCount: perPlayer,
             isVip: true,
@@ -528,6 +534,7 @@ function CrearSalaVipPage() {
       };
 
       await set(targetMesaRef, vipMesaData);
+      await syncMesaIndex(vipMesaData);
 
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
@@ -559,7 +566,7 @@ function CrearSalaVipPage() {
   const handleDeleteRoom = async (id: string) => {
     if (!confirm("¿Seguro que deseas eliminar esta sala VIP?")) return;
     try {
-      await remove(ref(database, `mesas/${id}`));
+      await removeMesaResources(id);
     } catch (e) {
       console.error(e);
     }

@@ -28,6 +28,8 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { ref, push, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { syncMesaIndex } from "@/lib/mesaIndex";
 import { loadTablas, MAX_TABLAS, randomCards, TABLAS_KEY, type Mode, type Size, type Tabla } from "@/lib/tablas";
 
 export const Route = createFileRoute("/abrir-mesa")({
@@ -62,6 +64,7 @@ function AbrirMesaPage() {
   const [size, setSize] = useState<Size>("4x4");
   const [perPlayer, setPerPlayer] = useState(2);
   const [cost, setCost] = useState(10);
+  const [maxPlayers, setMaxPlayers] = useState(16);
   const [locked, setLocked] = useState(false);
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -151,34 +154,41 @@ function AbrirMesaPage() {
       
       if (!mesaId) throw new Error("No key generated");
 
+      const hostKey = getPlayerSessionKey();
       const mesa = {
         id: mesaId,
         name: name.trim(),
         mode,
         size,
         perPlayer: MAX_TABLAS,
+        maxPlayers,
         cost,
         locked,
         password: locked ? password : "",
         tablaIds: selected,
         host: hostName || "Anfitrión",
-        players: hostName
-          ? {
-              [hostName]: {
-                name: hostName,
-                role: "host" as const,
-                tablesCount: selected.length,
-                tablas: orderedTablas,
-                ready: true,
-              },
-            }
-          : {},
+        hostKey,
+        players: {
+          [hostKey]: {
+            id: hostKey,
+            name: hostName || "Anfitrión",
+            role: "host" as const,
+            status: "active" as const,
+            tablesCount: selected.length,
+            ready: true,
+          },
+        },
         status: "abierta" as const,
         prizePool: 0,
         createdAt: Date.now(),
       };
 
       await set(newMesaRef, mesa);
+      await syncMesaIndex(mesa);
+      await set(ref(database, `mesa_boards/${mesaId}/${hostKey}`), {
+        tablas: orderedTablas,
+        updatedAt: Date.now(),
+      }).catch(() => {});
       setError("");
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
@@ -269,6 +279,8 @@ function AbrirMesaPage() {
             onPassword={setPassword}
             showPwd={showPwd}
             onShowPwd={setShowPwd}
+            maxPlayers={maxPlayers}
+            onMaxPlayers={setMaxPlayers}
           />
         )}
         {step === 4 && (
@@ -557,6 +569,8 @@ function StepAccess({
   onPassword,
   showPwd,
   onShowPwd,
+  maxPlayers,
+  onMaxPlayers,
 }: {
   locked: boolean;
   onLocked: (v: boolean) => void;
@@ -564,10 +578,39 @@ function StepAccess({
   onPassword: (v: string) => void;
   showPwd: boolean;
   onShowPwd: (v: boolean) => void;
+  maxPlayers: number;
+  onMaxPlayers: (n: number) => void;
 }) {
   return (
     <div className="animate-slide-up-soft">
-      <SectionTitle icon={Lock} title="Acceso a la mesa" hint="Elige quién puede entrar." />
+      <SectionTitle icon={Lock} title="Acceso a la mesa" hint="Elige quién puede entrar y el cupo máximo." />
+
+      <div className="mt-4 rounded-2xl bg-white/5 p-4 ring-1 ring-white/10">
+        <div className="flex items-center justify-between mb-2.5">
+          <span className="text-xs font-bold uppercase tracking-wider text-white/75 flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-[color:var(--brand-cyan)]" /> Capacidad máxima
+          </span>
+          <span className="text-xs font-black text-amber-300 bg-amber-400/15 px-2.5 py-0.5 rounded-full border border-amber-400/30">
+            {maxPlayers} jugadores
+          </span>
+        </div>
+        <div className="grid grid-cols-6 gap-1.5">
+          {[4, 8, 12, 16, 24, 32].map((num) => (
+            <button
+              key={num}
+              type="button"
+              onClick={() => onMaxPlayers(num)}
+              className={`py-2 rounded-xl text-xs font-black transition cursor-pointer ${
+                maxPlayers === num
+                  ? "bg-amber-400 text-slate-950 shadow-md"
+                  : "bg-white/10 text-white/75 hover:bg-white/20"
+              }`}
+            >
+              {num}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="mt-4 grid grid-cols-2 gap-3">
         <AccessOption

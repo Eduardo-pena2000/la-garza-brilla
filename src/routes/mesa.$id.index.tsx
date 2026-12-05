@@ -1,7 +1,9 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { database } from "@/lib/firebase";
-import { onValue, ref, update, remove, onDisconnect } from "firebase/database";
+import { onValue, ref, update, remove, onDisconnect, set } from "firebase/database";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import {
   ArrowLeft,
   Users,
@@ -99,6 +101,7 @@ interface Mesa {
   password: string;
   tablaIds: string[];
   host: string;
+  hostKey?: string;
   hostEmail?: string;
   players: Record<string, Player>;
   status: Status;
@@ -213,13 +216,14 @@ function MesaPage() {
   }, [hasIdentity, id, isInviteLink, navigate, authVersion]);
 
   const myName = (user?.name || storedName || "Jugador").trim();
+  const myPlayerKey = useMemo(() => getPlayerSessionKey(), []);
   const playersList = Object.values(mesa?.players || {});
-  const me = playersList.find((p) => p.name === myName);
+  const me = mesa?.players?.[myPlayerKey] || playersList.find((p) => p.name === myName);
   const isHostInLobby = Boolean(
     ((typeof window !== "undefined" &&
       (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true")) ||
       (myEmail && mesa?.hostEmail && mesa.hostEmail.toLowerCase() === myEmail)) &&
-      mesa?.host === myName
+      (mesa?.hostKey ? mesa.hostKey === myPlayerKey : mesa?.host === myName)
   );
 
   // Live 1s clock only when VIP room has a future scheduled countdown
@@ -292,10 +296,11 @@ function MesaPage() {
         mesa.status === "en-juego" && (mesa.drawnIdx ?? -1) >= 0 && !mesa.winner
       );
 
-      const playerRef = ref(database, `mesas/${id}/players/${myName}`);
+      const playerRef = ref(database, `mesas/${id}/players/${myPlayerKey}`);
       update(playerRef, {
+        id: myPlayerKey,
         name: myName,
-        role: isGameAlreadyActive ? "spectator" : (mesa.host === myName ? "host" : "guest"),
+        role: isGameAlreadyActive ? "spectator" : (isHostInLobby ? "host" : "guest"),
         status: isGameAlreadyActive ? "spectator" : "active",
       }).catch(() => { });
 
@@ -468,6 +473,7 @@ function MesaPage() {
         drawnIdx: -1,
         winner: null,
       });
+      patchMesaIndex(id, { status: "en-juego" });
       navigate({ to: "/mesa/$id/jugar", params: { id: mesa.id } });
     } catch (e) {
       console.error(e);
@@ -500,10 +506,15 @@ function MesaPage() {
       const chosenTablas = tempSelectedTablas
         .map((tid) => tablas.find((t) => t.id === tid))
         .filter((t): t is Tabla => Boolean(t));
-      await update(ref(database, `mesas/${id}/players/${myName}`), {
+      await update(ref(database, `mesas/${id}/players/${myPlayerKey}`), {
+        id: myPlayerKey,
+        name: myName,
         tablesCount: tempSelectedTablas.length,
-        tablas: chosenTablas,
         ready: true,
+      });
+      await set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+        tablas: chosenTablas,
+        updatedAt: Date.now(),
       });
       setIsChangingTablas(false);
     } catch (e) {
@@ -597,9 +608,11 @@ function MesaPage() {
   function handleExitLobby() {
     if (isHostInLobby && !mesa?.isVip) {
       // Si el anfitrión sale del lobby de una mesa normal, la partida desaparece
-      remove(ref(database, `mesas/${id}`)).catch(() => {});
+      removeMesaResources(id).catch(() => {});
     } else {
-      remove(ref(database, `mesas/${id}/players/${myName}`)).catch(() => {});
+      remove(ref(database, `mesas/${id}/players/${myPlayerKey}`)).catch(() => {});
+      remove(ref(database, `mesa_boards/${id}/${myPlayerKey}`)).catch(() => {});
+      patchMesaIndex(id, { playersCount: Math.max(0, playersList.length - 1) });
     }
     try {
       if (!mesa?.isVip) {
@@ -1072,7 +1085,7 @@ function MesaPage() {
               </h2>
             </div>
             <span className="text-xs text-white/50 font-bold">
-              {playersList.length}/{mesa.maxPlayers || 4}
+              {playersList.length}/{mesa.maxPlayers || 16}
             </span>
           </div>
           <div className="space-y-2">

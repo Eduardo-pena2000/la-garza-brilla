@@ -6,7 +6,7 @@ import {
   ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift, Play 
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { ref, onValue } from "firebase/database";
+import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
 import cardsFan from "@/assets/cards-fan.png";
 import featureJoin from "@/assets/feature-join.png";
@@ -22,6 +22,7 @@ import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { getCurrentUser } from "@/lib/auth";
+import { pruneStaleMesas } from "@/lib/mesaIndex";
 import {
   CHESTS,
   openChest,
@@ -136,10 +137,11 @@ export function InicioView({
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
 
   useEffect(() => {
-    const mesasRef = ref(database, "mesas");
+    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
     const unsubscribe = onValue(mesasRef, (snapshot) => {
       const data = snapshot.val();
       if (data) {
+        pruneStaleMesas(data, 5);
         const now = Date.now();
         const communityList = Object.values(data).filter((m: any) => {
           if (!m || m.status === "terminada") return false;
@@ -156,8 +158,8 @@ export function InicioView({
         const ranked = communityList.sort((a: any, b: any) => {
           const aPlayers = a.players ? Object.keys(a.players).length : 0;
           const bPlayers = b.players ? Object.keys(b.players).length : 0;
-          const aMax = a.maxPlayers || 4;
-          const bMax = b.maxPlayers || 4;
+          const aMax = a.maxPlayers || 16;
+          const bMax = b.maxPlayers || 16;
 
           const aFull = aPlayers >= aMax;
           const bFull = bPlayers >= bMax;
@@ -878,7 +880,7 @@ export function InicioView({
             {publicMesas.map((m) => {
               const playersCount = m.players ? Object.keys(m.players).length : 0;
               const isLocked = Boolean(m.locked);
-              const isFull = playersCount >= (m.maxPlayers || 4);
+              const isFull = playersCount >= (m.maxPlayers || 16);
 
               return (
                 <button
@@ -932,7 +934,7 @@ export function InicioView({
                     <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold ${
                       isFull ? "bg-red-500/20 text-red-300 border border-red-500/30" : "bg-white/10 text-white/80"
                     }`}>
-                      <Users className="size-2.5" /> {playersCount}/{m.maxPlayers || 4} {isFull ? "(Llena)" : ""}
+                      <Users className="size-2.5" /> {playersCount}/{m.maxPlayers || 16} {isFull ? "(Llena)" : ""}
                     </span>
                   </div>
                 </button>

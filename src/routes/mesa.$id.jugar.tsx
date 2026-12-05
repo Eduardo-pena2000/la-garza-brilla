@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
 import {
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
   Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock,
@@ -8,12 +8,11 @@ import {
 } from "lucide-react";
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK, getCard } from "@/lib/deck";
-import { ref, onValue, update, push, set, onDisconnect, remove } from "firebase/database";
+import { ref, onValue, update, push, set, onDisconnect, remove, runTransaction, get, query, limitToLast, increment } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { BrandBackground } from "@/components/BrandBackground";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
-import { increment } from "firebase/database";
 import { AdInterstitialModal } from "@/components/AdInterstitialModal";
 import {
   getEquippedMarker,
@@ -24,6 +23,8 @@ import {
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
   loadTablas,
@@ -54,6 +55,7 @@ export interface VictoryPayload {
 }
 export interface MesaWinner {
   name: string;
+  winnerKey?: string;
   isBot?: boolean;
   prize: number;
   round?: number;
@@ -62,11 +64,13 @@ export interface MesaWinner {
   victory?: VictoryPayload;
 }
 export interface PlayerGameSession {
+  id?: string;
   name: string;
   role: "host" | "guest" | "spectator";
   status?: "active" | "disconnected" | "spectator";
   botActive?: boolean;
   disconnectedAt?: number;
+  tablesCount?: number;
   tablas?: Tabla[];
   marked?: string[];
   marker?: string;
@@ -74,8 +78,8 @@ export interface PlayerGameSession {
   lastActive?: number;
 }
 interface Mesa {
-  id: string; name: string; mode: Mode; size: Size; perPlayer: number; cost?: number;
-  tablaIds: string[]; host: string; status: string; deck?: number[];
+  id: string; name: string; mode: Mode; size: Size; perPlayer: number; cost?: number; maxPlayers?: number;
+  tablaIds: string[]; host: string; hostKey?: string; status: string; deck?: number[];
   drawnIdx?: number; players?: Record<string, PlayerGameSession>; prizePool?: number; serverPaused?: boolean;
   speed?: number;
   winner?: MesaWinner;
@@ -296,7 +300,7 @@ function VictoryConfetti() {
   );
 }
 
-function WinningBoardSnapshot({
+const WinningBoardSnapshot = memo(function WinningBoardSnapshot({
   victory,
   fallbackDeckSkinId,
 }: {
@@ -359,7 +363,7 @@ function WinningBoardSnapshot({
       })}
     </div>
   );
-}
+});
 
 function ToggleSwitch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
   return (
@@ -539,10 +543,11 @@ function JugarPage() {
   }, [hasValidIdentity, id, navigate]);
 
   const userName = (user?.name || storedName || "Jugador").trim();
+  const playerKey = useMemo(() => getPlayerSessionKey(), []);
   const isHost = Boolean(
     typeof window !== "undefined" &&
     (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true") &&
-    mesa?.host === userName
+    (mesa?.hostKey ? mesa.hostKey === playerKey : mesa?.host === userName)
   );
 
   // Chunk active boards into pages of 4 (e.g. 8 tablas -> Page 1: 4, Page 2: 4)
@@ -623,7 +628,7 @@ function JugarPage() {
               if (selected.length >= 1 && selected.length <= MAX_TABLAS) return selected;
             }
           } catch {}
-          const remoteTablas = data.players?.[userName]?.tablas;
+          const remoteTablas = data.players?.[playerKey]?.tablas || data.players?.[userName]?.tablas;
           if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
             return remoteTablas.slice(0, MAX_TABLAS);
           }
@@ -636,13 +641,15 @@ function JugarPage() {
       setLoading(false);
     });
 
-    const chatRef = ref(database, `mesas/${id}/chat`);
+    const chatRef = query(ref(database, `mesa_chat/${id}`), limitToLast(80));
     const unsubscribeChat = onValue(chatRef, (snapshot) => {
       const msgs = snapshot.val();
       if (msgs) {
         const msgList = Object.values(msgs) as ChatMsg[];
         msgList.sort((a, b) => a.timestamp - b.timestamp);
         setChatMsgs(msgList);
+      } else {
+        setChatMsgs([]);
       }
     });
 
@@ -694,7 +701,7 @@ function JugarPage() {
       return false;
     }
 
-    const userPlayer = mesa.players?.[userName];
+    const userPlayer = mesa.players?.[playerKey] || mesa.players?.[userName];
     if (userPlayer?.role === "spectator" || userPlayer?.status === "spectator") {
       return true;
     }
@@ -704,50 +711,63 @@ function JugarPage() {
       return true;
     }
     return false;
-  }, [mesa, userName, isHost, drawnIdx, id, isGameActive]);
+  }, [mesa, userName, playerKey, isHost, drawnIdx, id, isGameActive]);
 
   // Transición automática: al terminar la ronda o entre rondas, los espectadores se promueven a jugadores activos
   useEffect(() => {
-    if (!id || !userName) return;
+    if (!id || !playerKey) return;
     if (drawnIdx < 0 || Boolean(mesa?.winner)) {
       try {
         localStorage.setItem(`garza:registered:${id}`, "true");
         sessionStorage.setItem(`garza:registered:${id}`, "true");
       } catch {}
 
-      const userPlayer = mesa?.players?.[userName];
+      const userPlayer = mesa?.players?.[playerKey];
       if (userPlayer && (userPlayer.role === "spectator" || userPlayer.status === "spectator")) {
-        update(ref(database, `mesas/${id}/players/${userName}`), {
+        update(ref(database, `mesas/${id}/players/${playerKey}`), {
           role: isHost ? "host" : "guest",
           status: "active",
         }).catch(() => {});
       }
     }
-  }, [drawnIdx, mesa?.winner, id, userName, isHost, mesa?.players]);
+  }, [drawnIdx, mesa?.winner, id, playerKey, isHost, mesa?.players]);
 
   // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control
   useEffect(() => {
-    if (!id || !userName || tablasActivas.length === 0) return;
+    if (!id || !playerKey || tablasActivas.length === 0) return;
 
-    const playerRef = ref(database, `mesas/${id}/players/${userName}`);
+    const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
+    const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
 
-    // Si el bot marcó cartas mientras el usuario estaba fuera, restaurarlas localmente:
-    const remoteMarks = mesa?.players?.[userName]?.marked;
-    if (remoteMarks && Array.isArray(remoteMarks) && remoteMarks.length > 0) {
-      setMarked((prev) => {
-        const next = new Set(prev);
-        remoteMarks.forEach((m) => next.add(m));
-        return next;
-      });
-    }
+    // Restaurar marcas previas desde mesa_boards/ (si el bot marcó cartas mientras estaba fuera)
+    get(boardRef)
+      .then((snap) => {
+        const boardData = snap.val();
+        const remoteMarks = boardData?.marked;
+        if (remoteMarks && Array.isArray(remoteMarks) && remoteMarks.length > 0) {
+          setMarked((prev) => {
+            const next = new Set(prev);
+            remoteMarks.forEach((m: string) => next.add(m));
+            return next;
+          });
+        }
+      })
+      .catch(() => {});
 
+    // Guardar tablas en mesa_boards/ (fuera de mesas/${id} para no sobrecargar a otros jugadores)
+    update(boardRef, {
+      tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+      updatedAt: Date.now(),
+    }).catch(() => {});
+
+    // Guardar solo metadata ligera en mesas/${id}/players/${playerKey}
     update(playerRef, {
+      id: playerKey,
       name: userName,
       role: isSpectator ? "spectator" : (isHost ? "host" : "guest"),
       status: isSpectator ? "spectator" : "active",
       botActive: false,
       tablesCount: tablasActivas.length,
-      tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
       marker: settings.marker || "/markers/ifrijol.png",
       deckSkinId: deckSkin.id || "classic",
       lastActive: Date.now(),
@@ -764,38 +784,35 @@ function JugarPage() {
     return () => {
       discRef.cancel();
     };
-  }, [id, userName, isHost, tablasActivas, isSpectator]);
+  }, [id, playerKey, userName, isHost, tablasActivas, isSpectator]);
 
   useEffect(() => {
-    if (!id || !userName || !mesa) return;
-    update(ref(database, `mesas/${id}/players/${userName}`), {
+    if (!id || !playerKey || !mesa) return;
+    update(ref(database, `mesas/${id}/players/${playerKey}`), {
       marker: settings.marker || "/markers/ifrijol.png",
       deckSkinId: deckSkin.id || "classic",
     }).catch(() => {});
-  }, [id, userName, Boolean(mesa), settings.marker, deckSkin.id]);
+  }, [id, playerKey, Boolean(mesa), settings.marker, deckSkin.id]);
 
-  // Elección del active caller (Host Failover):
-  // Si el host se desconecta, el primer invitado conectado toma el control de avanzar las cartas
-  const activeCallerName = useMemo(() => {
-    if (!mesa?.players) return isHost ? userName : null;
-    const playersArr = Object.values(mesa.players);
-    if (playersArr.length === 0) return isHost ? userName : null;
+  // Elección del active caller (Host Failover) usando playerKey único
+  const activeCallerKey = useMemo(() => {
+    if (!mesa?.players) return isHost ? playerKey : null;
+    const entries = Object.entries(mesa.players);
+    if (entries.length === 0) return isHost ? playerKey : null;
 
-    const activePlayers = playersArr.filter((p) => p.status !== "disconnected");
-    if (activePlayers.length > 0) {
-      const activeHost = activePlayers.find((p) => p.role === "host" || p.name === mesa.host);
-      if (activeHost) return activeHost.name;
-      // Host desconectado: el primer invitado activo toma el relevo automáticamente
-      activePlayers.sort((a, b) => a.name.localeCompare(b.name));
-      return activePlayers[0].name;
+    const activeEntries = entries.filter(([, p]) => p.status !== "disconnected");
+    if (activeEntries.length > 0) {
+      const activeHost = activeEntries.find(([k, p]) => k === mesa.hostKey || p.role === "host" || p.name === mesa.host);
+      if (activeHost) return activeHost[0];
+      activeEntries.sort(([a], [b]) => a.localeCompare(b));
+      return activeEntries[0][0];
     }
 
-    // Fallback si todos están desconectados
-    const hostFallback = playersArr.find((p) => p.role === "host" || p.name === mesa.host);
-    return hostFallback ? hostFallback.name : playersArr[0].name;
-  }, [mesa?.players, mesa?.host, isHost, userName]);
+    const hostFallback = entries.find(([k, p]) => k === mesa.hostKey || p.role === "host" || p.name === mesa.host);
+    return hostFallback ? hostFallback[0] : entries[0][0];
+  }, [mesa?.players, mesa?.host, mesa?.hostKey, isHost, playerKey]);
 
-  const isCaller = userName === activeCallerName;
+  const isCaller = playerKey === activeCallerKey;
 
   // --- TUTORIAL DE RASCAR CON LA MONEDA ---
   const [showTutorial, setShowTutorial] = useState(true);
@@ -871,6 +888,14 @@ function JugarPage() {
   const lastPlayedIntroRef = useRef<number>(0);
   const creditedWinTsRef = useRef<number>(0);
   const paidRoundKeyRef = useRef<string>("");
+  const mesaLatestRef = useRef<Mesa | null>(null);
+  const drawnIdxRef = useRef<number>(-1);
+  const botBoardsCacheRef = useRef<Record<string, { tablas: Tabla[]; marked: Set<string> }>>({});
+  const isClaimingWinRef = useRef<boolean>(false);
+  const markedSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  mesaLatestRef.current = mesa;
+  drawnIdxRef.current = drawnIdx;
 
   const handleStartGame = async () => {
     soundManager.unlock();
@@ -1027,15 +1052,27 @@ function JugarPage() {
       setMarked(new Set());
       setRoundPaid(false);
       paidRoundKeyRef.current = "";
+      isClaimingWinRef.current = false;
+      botBoardsCacheRef.current = {};
+      if (markedSyncTimerRef.current) {
+        clearTimeout(markedSyncTimerRef.current);
+        markedSyncTimerRef.current = null;
+      }
     }
   }, [drawnIdx]);
+
+  useEffect(() => {
+    return () => {
+      if (markedSyncTimerRef.current) clearTimeout(markedSyncTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!mesa || mesa.winner || isSpectator || tablasActivas.length === 0) return;
     if (drawnIdx < 0 || roundPaid) return;
 
     const currentRoundKey = `${id}-r${mesa.currentRound || 1}`;
-    if (paidRoundKeyRef.current === currentRoundKey || mesa.roundPaidPlayers?.[userName] !== undefined) {
+    if (paidRoundKeyRef.current === currentRoundKey || mesa.roundPaidPlayers?.[playerKey] !== undefined) {
       paidRoundKeyRef.current = currentRoundKey;
       setRoundPaid(true);
       return;
@@ -1056,36 +1093,14 @@ function JugarPage() {
       }
       update(ref(database, `mesas/${id}`), {
         prizePool: increment(actualPaid),
-        [`roundPaidPlayers/${userName}`]: actualPaid,
+        [`roundPaidPlayers/${playerKey}`]: actualPaid,
       }).catch(() => {});
     } else {
       update(ref(database, `mesas/${id}/roundPaidPlayers`), {
-        [userName]: 0,
+        [playerKey]: 0,
       }).catch(() => {});
     }
-  }, [drawnIdx, roundPaid, tablasActivas.length, mesa, id, isSpectator, userName, coins]);
-
-  // Acreditar premio al ganador si ganó por bot o fin de baraja sin haber sido acreditado localmente
-  useEffect(() => {
-    const win = mesa?.winner;
-    if (!win || !win.timestamp || win.name !== userName) return;
-    const prize = Number(win.prize || 0);
-    if (prize <= 0) return;
-    if (creditedWinTsRef.current === win.timestamp) return;
-
-    creditedWinTsRef.current = win.timestamp;
-    setCoins((prev) => {
-      const nextCoins = prev + prize;
-      localStorage.setItem("garza:coins", nextCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      const u = getCurrentUser();
-      if (u && u.email) {
-        const key = encodeEmailKey(u.email);
-        update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
-      }
-      return nextCoins;
-    });
-  }, [mesa?.winner, userName]);
+  }, [drawnIdx, roundPaid, tablasActivas.length, mesa, id, isSpectator, playerKey, coins]);
 
   function resolveRoundPrizeLabel(currentMesa: Mesa, round: number, numericPrize: number): string | undefined {
     if (currentMesa.isVip && currentMesa.rounds) {
@@ -1104,7 +1119,7 @@ function JugarPage() {
   }
 
   function publishVictoryChat(victoryData: VictoryPayload) {
-    const chatRef = push(ref(database, `mesas/${id}/chat`));
+    const chatRef = push(ref(database, `mesa_chat/${id}`));
     const cleanVictory: VictoryPayload = {
       round: victoryData.round,
       winnerName: victoryData.winnerName,
@@ -1130,14 +1145,59 @@ function JugarPage() {
     }).catch(() => {});
   }
 
+  async function claimVictoryAtomic(victoryData: VictoryPayload, winnerKey: string): Promise<boolean> {
+    try {
+      const winnerRef = ref(database, `mesas/${id}/winner`);
+      const tx = await runTransaction(winnerRef, (currentWinner) => {
+        if (currentWinner) return; // Ya existe un ganador en esta ronda
+        return {
+          name: victoryData.winnerName,
+          winnerKey,
+          isBot: Boolean(victoryData.isBot),
+          prize: victoryData.prize,
+          round: victoryData.round,
+          reason: victoryData.reason,
+          timestamp: victoryData.timestamp,
+          victory: victoryData,
+        };
+      });
+
+      if (!tx.committed) return false;
+
+      await update(ref(database, `mesas/${id}`), {
+        nextRoundAt: null,
+        prizePool: 0,
+        serverPaused: true,
+        status: "terminada",
+      }).catch(() => {});
+      patchMesaIndex(id, { status: "terminada" });
+
+      publishVictoryChat(victoryData);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   useEffect(() => {
-    if (!mesa || tablasActivas.length === 0 || winDismissed || won || mesa.winner || isSpectator) return;
-    const winningTabla = tablasActivas.find(t => checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`)));
+    if (!mesa || tablasActivas.length === 0 || winDismissed || won || mesa.winner || isSpectator || isClaimingWinRef.current || drawnIdx < 0) return;
+    const drawnSet = new Set(deck.slice(0, drawnIdx + 1));
+    const winningTabla = tablasActivas.find((t) =>
+      checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`) && drawnSet.has(c))
+    );
     if (winningTabla) {
-      setWon(true);
+      isClaimingWinRef.current = true;
+      if (markedSyncTimerRef.current) {
+        clearTimeout(markedSyncTimerRef.current);
+        markedSyncTimerRef.current = null;
+      }
+      update(ref(database, `mesa_boards/${id}/${playerKey}`), {
+        marked: Array.from(marked),
+        updatedAt: Date.now(),
+      }).catch(() => {});
+
       const prize = computeFinalPrize(mesa);
       const nowTs = Date.now();
-      creditedWinTsRef.current = nowTs;
       const round = mesa.currentRound || 1;
       const markedCards = winningTabla.cards.filter((c) => marked.has(`${winningTabla.id}-${c}`));
       const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
@@ -1157,43 +1217,15 @@ function JugarPage() {
         timestamp: nowTs,
       };
 
-      update(ref(database, `mesas/${id}`), {
-        winner: {
-          name: userName,
-          isBot: false,
-          prize,
-          round,
-          reason: "loteria",
-          timestamp: nowTs,
-          victory: victoryData,
-        },
-        nextRoundAt: null,
-        prizePool: 0,
-        serverPaused: true,
-        status: "terminada",
-      }).catch(() => {});
-
-      publishVictoryChat(victoryData);
-
-      if (prize > 0) {
-        setCoins(prev => {
-          const nextCoins = prev + prize;
-          localStorage.setItem("garza:coins", nextCoins.toString());
-          window.dispatchEvent(new Event("garza:coins-updated"));
-          const user = getCurrentUser();
-          if (user && user.email) {
-            const key = encodeEmailKey(user.email);
-            update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
-          }
-          return nextCoins;
+      claimVictoryAtomic(victoryData, playerKey)
+        .then((committed) => {
+          if (committed && isHost) setPaused(true);
+        })
+        .finally(() => {
+          isClaimingWinRef.current = false;
         });
-      }
-
-      if (isHost) setPaused(true);
-      if (settings.effects) playSfx("winner");
-      if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
     }
-  }, [marked, mesa, tablasActivas, settings, deckSkin.id, winDismissed, won, isHost, userName, id, isSpectator]);
+  }, [marked, mesa, tablasActivas, settings.marker, deckSkin.id, winDismissed, won, isHost, userName, playerKey, id, isSpectator]);
 
   function toggleMark(tablaId: string, card: number) {
     if (won || mesa?.winner || isSpectator) return;
@@ -1208,10 +1240,15 @@ function JugarPage() {
       const next = new Set(prev);
       next.add(markKey);
 
-      // Sincronizar marcas en Firebase para que si se desconecta, el bot conozca el progreso
-      update(ref(database, `mesas/${id}/players/${userName}`), {
-        marked: Array.from(next),
-      }).catch(() => {});
+      // Debounce de 600ms hacia mesa_boards/ para evitar tormenta de escrituras en salas de 20-30+ personas
+      if (markedSyncTimerRef.current) clearTimeout(markedSyncTimerRef.current);
+      const snapshotArr = Array.from(next);
+      markedSyncTimerRef.current = setTimeout(() => {
+        update(ref(database, `mesa_boards/${id}/${playerKey}`), {
+          marked: snapshotArr,
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }, 600);
 
       if (settings.effects) playSfx("pop");
       if (settings.vibration && navigator.vibrate) navigator.vibrate(50);
@@ -1271,29 +1308,32 @@ function JugarPage() {
     // Si algún jugador se desconectó y nunca regresó durante la ronda, se desconecta de la sala
     if (mesa.players) {
       let activeCount = 0;
-      for (const [pName, pData] of Object.entries<any>(mesa.players)) {
+      for (const [pKey, pData] of Object.entries<any>(mesa.players)) {
         if (pData.status === "disconnected") {
-          remove(ref(database, `mesas/${id}/players/${pName}`)).catch(() => {});
+          remove(ref(database, `mesas/${id}/players/${pKey}`)).catch(() => {});
+          remove(ref(database, `mesa_boards/${id}/${pKey}`)).catch(() => {});
         } else {
           activeCount++;
           if (pData.role === "spectator" || pData.status === "spectator") {
             // Los espectadores pasan a ser jugadores activos para la nueva ronda
-            update(ref(database, `mesas/${id}/players/${pName}`), {
+            update(ref(database, `mesas/${id}/players/${pKey}`), {
               role: "guest",
               status: "active",
-              marked: [],
             }).catch(() => {});
-          } else {
-            update(ref(database, `mesas/${id}/players/${pName}`), { marked: [] }).catch(() => {});
           }
+          update(ref(database, `mesa_boards/${id}/${pKey}`), {
+            marked: null,
+            updatedAt: Date.now(),
+          }).catch(() => {});
         }
       }
 
       if (activeCount === 0) {
-        remove(ref(database, `mesas/${id}`)).catch(() => {});
+        removeMesaResources(id).catch(() => {});
         return;
       }
     }
+    botBoardsCacheRef.current = {};
 
     // Avanzar de ronda (en todas las salas: regulares y VIP)
     const nextRound = (mesa.currentRound || 1) + 1;
@@ -1321,6 +1361,7 @@ function JugarPage() {
       currentRound: nextRound,
       mode: nextMode,
     });
+    patchMesaIndex(id, { status: "en-juego", mode: nextMode });
     setMarked(new Set());
     setWon(false);
     setWinDismissed(false);
@@ -1347,7 +1388,7 @@ function JugarPage() {
 
   function sendChat(text: string) {
     if (!text.trim()) return;
-    const chatRef = push(ref(database, `mesas/${id}/chat`));
+    const chatRef = push(ref(database, `mesa_chat/${id}`));
     set(chatRef, { id: chatRef.key, text: text.trim(), sender: userName, timestamp: Date.now() });
     setChatInput("");
     if (activeModal === "stickers") setActiveModal(null);
@@ -1411,9 +1452,13 @@ function JugarPage() {
       localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map((p) => p.id)));
     } catch {}
 
-    update(ref(database, `mesas/${id}/players/${userName}`), {
+    update(ref(database, `mesas/${id}/players/${playerKey}`), {
       tablesCount: picked.length,
+    }).catch(() => {});
+    update(ref(database, `mesa_boards/${id}/${playerKey}`), {
       tablas: picked.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+      marked: null,
+      updatedAt: Date.now(),
     }).catch(() => {});
 
     setActiveModal(null);
@@ -1430,176 +1475,179 @@ function JugarPage() {
     setActiveModal(null);
   }
 
-  // Motor de cartas y resolución de partida automática (Resiliente a desconexión del host)
+  // Motor de cartas desacoplado: las marcas de los jugadores JAMÁS reinician el temporizador
   useEffect(() => {
-    if (!isCaller || !mesa || mesa.status !== "en-juego" || paused || won || mesa.serverPaused || drawnIdx < 0) return;
-    if (!mesa.deck || mesa.deck.length === 0 || mesa.winner) return;
-    
+    if (!isCaller || !mesa || mesa.status !== "en-juego" || paused || won || mesa.serverPaused || mesa.winner) return;
+    if (!mesa.deck || mesa.deck.length === 0) return;
+
     const intervalMs = speedFor(mesa);
 
     const interval = setInterval(() => {
-      if (drawnIdx < (mesa.deck?.length || 0) - 1) {
-        update(ref(database, `mesas/${id}`), { drawnIdx: drawnIdx + 1 }).catch(() => {});
+      const latest = mesaLatestRef.current;
+      const curIdx = drawnIdxRef.current;
+      if (!latest || latest.status !== "en-juego" || latest.serverPaused || latest.winner || curIdx < 0) return;
+
+      const deckLen = latest.deck?.length || 0;
+      if (deckLen === 0) return;
+
+      if (curIdx < deckLen - 1) {
+        runTransaction(ref(database, `mesas/${id}/drawnIdx`), (val) => {
+          const current = typeof val === "number" ? val : -1;
+          if (current !== curIdx) return; // Otro caller ya avanzó esta carta
+          return current + 1;
+        }).catch(() => {});
       } else {
         // La baraja terminó: dar un ganador al azar si nadie cantó victoria
-        if (!mesa.winner) {
-          const playersList = Object.values(mesa.players || {});
-          if (playersList.length > 0) {
-            const randomWinner = playersList[Math.floor(Math.random() * playersList.length)];
-            const prize = computeFinalPrize(mesa);
-            const nowTs = Date.now();
-            const round = mesa.currentRound || 1;
-            const pMarks = new Set(randomWinner.marked || []);
-            const bestTabla = (randomWinner.tablas || []).reduce<Tabla | null>((best, t) => {
-              if (!best) return t;
-              const bestCount = best.cards.filter((c) => pMarks.has(`${best.id}-${c}`)).length;
-              const curCount = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`)).length;
-              return curCount > bestCount ? t : best;
-            }, null);
-            const markedCards = bestTabla
-              ? bestTabla.cards.filter((c) => pMarks.has(`${bestTabla.id}-${c}`))
-              : [];
-            const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
-            const victoryData: VictoryPayload = {
-              round,
-              winnerName: randomWinner.name,
-              isBot: randomWinner.status === "disconnected",
-              mode: mesa.mode,
-              prize,
-              ...(prizeLabel ? { prizeLabel } : {}),
-              reason: "random_finish",
-              size: bestTabla?.size || mesa.size,
-              cards: bestTabla?.cards || [],
-              markedCards,
-              marker: randomWinner.marker || "/markers/ifrijol.png",
-              deckSkinId: randomWinner.deckSkinId || "classic",
-              timestamp: nowTs,
-            };
-            update(ref(database, `mesas/${id}`), {
-              winner: {
-                name: randomWinner.name,
-                isBot: randomWinner.status === "disconnected",
-                prize,
+        const entries = Object.entries(latest.players || {});
+        if (entries.length > 0) {
+          const [rwKey, randomWinner] = entries[Math.floor(Math.random() * entries.length)];
+          const prize = computeFinalPrize(latest);
+          const nowTs = Date.now();
+          const round = latest.currentRound || 1;
+          get(ref(database, `mesa_boards/${id}/${rwKey}`))
+            .then((snap) => {
+              const bData = snap.val() || {};
+              const rwTablas: Tabla[] = bData.tablas || randomWinner.tablas || [];
+              const pMarks = new Set<string>(bData.marked || randomWinner.marked || []);
+              const bestTabla = rwTablas.reduce<Tabla | null>((best, t) => {
+                if (!best) return t;
+                const bestCount = best.cards.filter((c) => pMarks.has(`${best.id}-${c}`)).length;
+                const curCount = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`)).length;
+                return curCount > bestCount ? t : best;
+              }, null);
+              const markedCards = bestTabla
+                ? bestTabla.cards.filter((c) => pMarks.has(`${bestTabla.id}-${c}`))
+                : [];
+              const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
+              const victoryData: VictoryPayload = {
                 round,
+                winnerName: randomWinner.name,
+                isBot: randomWinner.status === "disconnected",
+                mode: latest.mode,
+                prize,
+                ...(prizeLabel ? { prizeLabel } : {}),
                 reason: "random_finish",
+                size: bestTabla?.size || latest.size,
+                cards: bestTabla?.cards || [],
+                markedCards,
+                marker: randomWinner.marker || "/markers/ifrijol.png",
+                deckSkinId: randomWinner.deckSkinId || "classic",
                 timestamp: nowTs,
-                victory: victoryData,
-              },
-              nextRoundAt: null,
-              prizePool: 0,
-              serverPaused: true,
-              status: "terminada",
-            }).catch(() => {});
-            publishVictoryChat(victoryData);
-          } else {
-            setPaused(true);
-          }
+              };
+              return claimVictoryAtomic(victoryData, rwKey);
+            })
+            .catch(() => {});
         } else {
           setPaused(true);
         }
       }
     }, intervalMs);
-    
-    return () => clearInterval(interval);
-  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.mode, mesa?.speed, paused, won, drawnIdx, mesa?.deck?.length, mesa?.winner, mesa?.players, mesa?.prizePool, id]);
 
-  // Limpieza automática de la mesa si el anfitrión se fue o ya no quedan jugadores humanos
+    return () => clearInterval(interval);
+  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, paused, won, Boolean(mesa?.winner), id]);
+
+  // Limpieza automática de la mesa (incluyendo mesa_boards y mesa_chat) si el anfitrión se fue o no quedan humanos
   useEffect(() => {
     if (!isCaller || !mesa || (mesa.status !== "terminada" && !mesa.winner)) return;
 
-    const hostPlayer = mesa.players?.[mesa.host];
+    const hostPlayer = mesa.hostKey ? mesa.players?.[mesa.hostKey] : mesa.players?.[mesa.host];
     const isHostGone = Boolean(mesa.hostLeft || !hostPlayer || hostPlayer.status === "disconnected");
     const activeHumanPlayers = Object.values(mesa.players || {}).filter(
       (p: any) => p.status === "active" && !p.isBot && p.role !== "spectator"
     );
 
     if (isHostGone || activeHumanPlayers.length === 0) {
-      // 5 segundos de cortesía para mostrar la celebración del ganador y luego eliminar la mesa
       const timer = setTimeout(() => {
-        remove(ref(database, `mesas/${id}`)).catch(() => {});
+        removeMesaResources(id).catch(() => {});
       }, 5000);
       return () => clearTimeout(timer);
     }
-  }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.host, mesa?.hostLeft, id]);
+  }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.host, mesa?.hostKey, mesa?.hostLeft, id]);
 
-  // Bot automático: juega por los invitados o anfitriones desconectados mientras se reconectan
+  // Bot automático: juega por los jugadores desconectados usando mesa_boards/ y transacción atómica
   useEffect(() => {
-    if (!isCaller || !mesa || mesa.status !== "en-juego" || mesa.serverPaused || !mesa.deck || drawnIdx < 0 || mesa.winner) return;
-    const card = mesa.deck[drawnIdx];
-    if (!card || !mesa.players) return;
+    const latest = mesaLatestRef.current;
+    if (!isCaller || !latest || latest.status !== "en-juego" || latest.serverPaused || !latest.deck || drawnIdx < 0 || latest.winner) return;
+    const card = latest.deck[drawnIdx];
+    if (!card || !latest.players) return;
 
-    let winnerDeclared = false;
-    Object.values(mesa.players).forEach((player: PlayerGameSession) => {
-      if (winnerDeclared) return;
-      if (player.status !== "disconnected" && !player.botActive) return;
-      if (!player.tablas || !Array.isArray(player.tablas) || player.tablas.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const [pKey, player] of Object.entries(latest.players || {})) {
+        if (cancelled || mesaLatestRef.current?.winner) break;
+        if (player.status !== "disconnected" && !player.botActive) continue;
 
-      const playerMarkedSet = new Set<string>(player.marked || []);
-      let changed = false;
-
-      player.tablas.forEach((t) => {
-        if (t.cards && t.cards.includes(card)) {
-          const markKey = `${t.id}-${card}`;
-          if (!playerMarkedSet.has(markKey)) {
-            playerMarkedSet.add(markKey);
-            changed = true;
+        let cached = botBoardsCacheRef.current[pKey];
+        if (!cached) {
+          try {
+            const snap = await get(ref(database, `mesa_boards/${id}/${pKey}`));
+            const bData = snap.val() || {};
+            const tablas: Tabla[] = Array.isArray(bData.tablas) ? bData.tablas : (player.tablas || []);
+            const markedSet = new Set<string>(Array.isArray(bData.marked) ? bData.marked : (player.marked || []));
+            cached = { tablas, marked: markedSet };
+            botBoardsCacheRef.current[pKey] = cached;
+          } catch {
+            continue;
           }
         }
-      });
 
-      if (changed) {
-        const nextArr = Array.from(playerMarkedSet);
-        update(ref(database, `mesas/${id}/players/${player.name}`), {
-          marked: nextArr,
-        }).catch(() => {});
+        if (!cached.tablas || cached.tablas.length === 0) continue;
 
-        // Verificar si la computadora completó la tabla ganadora para el usuario ausente
-        const winningTabla = player.tablas.find((t) =>
-          checkWin(mesa.mode, t.size, t.cards, (c) => playerMarkedSet.has(`${t.id}-${c}`))
-        );
+        let changed = false;
+        cached.tablas.forEach((t) => {
+          if (t.cards && t.cards.includes(card)) {
+            const markKey = `${t.id}-${card}`;
+            if (!cached!.marked.has(markKey)) {
+              cached!.marked.add(markKey);
+              changed = true;
+            }
+          }
+        });
 
-        if (winningTabla && !mesa.winner) {
-          winnerDeclared = true;
-          const prize = computeFinalPrize(mesa);
-          const nowTs = Date.now();
-          const round = mesa.currentRound || 1;
-          const markedCards = winningTabla.cards.filter((c) => playerMarkedSet.has(`${winningTabla.id}-${c}`));
-          const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
-          const victoryData: VictoryPayload = {
-            round,
-            winnerName: player.name,
-            isBot: true,
-            mode: mesa.mode,
-            prize,
-            ...(prizeLabel ? { prizeLabel } : {}),
-            reason: "loteria",
-            size: winningTabla.size,
-            cards: winningTabla.cards,
-            markedCards,
-            marker: player.marker || "/markers/ifrijol.png",
-            deckSkinId: player.deckSkinId || "classic",
-            timestamp: nowTs,
-          };
-          update(ref(database, `mesas/${id}`), {
-            winner: {
-              name: player.name,
-              isBot: true,
-              prize,
-              round,
-              reason: "loteria",
-              timestamp: nowTs,
-              victory: victoryData,
-            },
-            nextRoundAt: null,
-            prizePool: 0,
-            serverPaused: true,
-            status: "terminada",
+        if (changed) {
+          const nextArr = Array.from(cached.marked);
+          update(ref(database, `mesa_boards/${id}/${pKey}`), {
+            marked: nextArr,
+            updatedAt: Date.now(),
           }).catch(() => {});
-          publishVictoryChat(victoryData);
+
+          const drawnSetBot = new Set((latest.deck || []).slice(0, drawnIdx + 1));
+          const winningTabla = cached.tablas.find((t) =>
+            checkWin(latest.mode, t.size, t.cards, (c) => cached!.marked.has(`${t.id}-${c}`) && drawnSetBot.has(c))
+          );
+
+          if (winningTabla && !mesaLatestRef.current?.winner) {
+            const prize = computeFinalPrize(latest);
+            const nowTs = Date.now();
+            const round = latest.currentRound || 1;
+            const markedCards = winningTabla.cards.filter((c) => cached!.marked.has(`${winningTabla.id}-${c}`));
+            const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
+            const victoryData: VictoryPayload = {
+              round,
+              winnerName: player.name,
+              isBot: true,
+              mode: latest.mode,
+              prize,
+              ...(prizeLabel ? { prizeLabel } : {}),
+              reason: "loteria",
+              size: winningTabla.size,
+              cards: winningTabla.cards,
+              markedCards,
+              marker: player.marker || "/markers/ifrijol.png",
+              deckSkinId: player.deckSkinId || "classic",
+              timestamp: nowTs,
+            };
+            const wonTx = await claimVictoryAtomic(victoryData, pKey);
+            if (wonTx) break;
+          }
         }
       }
-    });
-  }, [drawnIdx, isCaller, mesa, id]);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [drawnIdx, isCaller, id]);
 
   // Notificaciones de desconexión y reconexión en vivo
   const prevStatusesRef = useRef<Record<string, string>>({});
@@ -1608,58 +1656,59 @@ function JugarPage() {
   useEffect(() => {
     if (!mesa?.players) return;
     const prev = prevStatusesRef.current;
-    Object.entries(mesa.players).forEach(([pName, pData]: [string, any]) => {
-      if (pName === userName) return;
-      const prevStatus = prev[pName];
+    Object.entries(mesa.players).forEach(([pKey, pData]: [string, any]) => {
+      if (pKey === playerKey) return;
+      const prevStatus = prev[pKey];
       const currentStatus = pData.status;
       if (prevStatus === "active" && currentStatus === "disconnected") {
         setConnectionToast({
-          msg: `⚡ ${pName} se ha desconectado. La computadora jugará por él hasta que regrese.`,
+          msg: `⚡ ${pData.name || pKey} se ha desconectado. La computadora jugará por él hasta que regrese.`,
           type: "disconnect",
         });
         setTimeout(() => setConnectionToast(null), 4500);
       } else if (prevStatus === "disconnected" && currentStatus === "active") {
         setConnectionToast({
-          msg: `🎮 ${pName} se ha reconectado a la partida.`,
+          msg: `🎮 ${pData.name || pKey} se ha reconectado a la partida.`,
           type: "reconnect",
         });
         setTimeout(() => setConnectionToast(null), 4500);
       }
-      prev[pName] = currentStatus;
+      prev[pKey] = currentStatus;
     });
-  }, [mesa?.players, userName]);
+  }, [mesa?.players, playerKey]);
 
-  // Listener universal de ganador: premia y festeja únicamente al ganador (perdedores quedan en standby)
-  const [awardedWinnerTimestamp, setAwardedWinnerTimestamp] = useState<number | null>(null);
-
+  // Listener único de ganador: festeja y acredita monedas UNA sola vez únicamente al ganador real
   useEffect(() => {
     const currentWinner = mesa?.winner;
-    if (!currentWinner) return;
-    if (awardedWinnerTimestamp === currentWinner.timestamp) return;
+    if (!currentWinner || !currentWinner.timestamp) return;
 
-    setAwardedWinnerTimestamp(currentWinner.timestamp);
+    const isMyWin = currentWinner.winnerKey
+      ? currentWinner.winnerKey === playerKey
+      : currentWinner.name === userName;
+    if (!isMyWin) return;
+    if (creditedWinTsRef.current === currentWinner.timestamp) return;
 
-    if (currentWinner.name === userName) {
-      if (!won) {
-        setWon(true);
-        if (currentWinner.prize > 0) {
-          setCoins((prev) => {
-            const nextCoins = prev + currentWinner.prize;
-            localStorage.setItem("garza:coins", nextCoins.toString());
-            window.dispatchEvent(new Event("garza:coins-updated"));
-            const user = getCurrentUser();
-            if (user && user.email) {
-              const key = encodeEmailKey(user.email);
-              update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
-            }
-            return nextCoins;
-          });
+    creditedWinTsRef.current = currentWinner.timestamp;
+    setWon(true);
+
+    const prize = Number(currentWinner.prize || 0);
+    if (prize > 0) {
+      setCoins((prev) => {
+        const nextCoins = prev + prize;
+        localStorage.setItem("garza:coins", nextCoins.toString());
+        window.dispatchEvent(new Event("garza:coins-updated"));
+        const u = getCurrentUser();
+        if (u && u.email) {
+          const key = encodeEmailKey(u.email);
+          update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
         }
-        if (settings.effects) playSfx("winner");
-        if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
-      }
+        return nextCoins;
+      });
     }
-  }, [mesa?.winner, userName, won, awardedWinnerTimestamp, settings.effects, settings.vibration]);
+
+    if (settings.effects) playSfx("winner");
+    if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
+  }, [mesa?.winner, playerKey, userName, settings.effects, settings.vibration]);
 
   // Asegurar que no haya anuncios automáticos sobre los perdedores en standby
   useEffect(() => {
@@ -1785,18 +1834,20 @@ function JugarPage() {
                 <div className="flex flex-col gap-3">
                   <button
                     onClick={() => {
-                      const otherPlayers = Object.keys(mesa?.players || {}).filter((p) => p !== userName);
+                      const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
                       if (isHost) {
                         if (otherPlayers.length === 0) {
-                          remove(ref(database, `mesas/${id}`)).catch(() => {});
+                          removeMesaResources(id).catch(() => {});
                         } else {
                           update(ref(database, `mesas/${id}`), {
                             hostLeft: true,
                           }).catch(() => {});
-                          remove(ref(database, `mesas/${id}/players/${userName}`)).catch(() => {});
+                          remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
+                          remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
                         }
                       } else {
-                        remove(ref(database, `mesas/${id}/players/${userName}`)).catch(() => {});
+                        remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
+                        remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
                       }
                       try {
                         localStorage.removeItem(`garza:host:${id}`);
@@ -1826,7 +1877,7 @@ function JugarPage() {
 
 
         {/* CELEBRACIÓN DE VICTORIA EXCLUSIVA PARA EL GANADOR (CON CONFETI) */}
-        {(won || (Boolean(mesa?.winner) && mesa?.winner?.name === userName)) && !winDismissed && (
+        {(won || (Boolean(mesa?.winner) && (mesa?.winner?.winnerKey ? mesa.winner.winnerKey === playerKey : mesa?.winner?.name === userName))) && !winDismissed && (
           <div className="absolute inset-0 z-50 bg-slate-950/85 flex items-center justify-center p-3 sm:p-4 backdrop-blur-md animate-fade-in overflow-hidden">
             {/* Fondo de gloria de victoria (rayos dorados en 360 grados y destellos celestiales) */}
             <VictorySunburst />
@@ -1898,11 +1949,12 @@ function JugarPage() {
                 <div className="flex items-center justify-between gap-2">
                   <button
                     onClick={() => {
-                      const otherPlayers = Object.keys(mesa?.players || {}).filter((p) => p !== userName);
+                      const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
                       if (isHost && otherPlayers.length === 0) {
-                        remove(ref(database, `mesas/${id}`)).catch(() => {});
+                        removeMesaResources(id).catch(() => {});
                       } else {
-                        remove(ref(database, `mesas/${id}/players/${userName}`)).catch(() => {});
+                        remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
+                        remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
                       }
                       navigate({ to: "/menu" });
                     }}

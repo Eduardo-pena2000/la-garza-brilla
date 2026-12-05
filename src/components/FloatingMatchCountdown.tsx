@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Crown, Calendar, Clock, X, ChevronRight, Sparkles, Trophy, Minus, Maximize2, ShieldCheck } from "lucide-react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ref, onValue } from "firebase/database";
+import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -58,7 +58,7 @@ export function FloatingMatchCountdown() {
     const currentUser = getCurrentUser();
     const userEmail = (currentUser?.email || "").trim().toLowerCase();
     const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") || "" : "")).trim();
-    const mesasRef = ref(database, "mesas");
+    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
 
     const unsubscribe = onValue(mesasRef, (snapshot) => {
       const data = snapshot.val();

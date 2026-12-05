@@ -2,10 +2,12 @@ import { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { X, Check, Plus, LayoutGrid, Users, Trophy, Play, Clock, Sparkles } from "lucide-react";
-import { ref, update } from "firebase/database";
+import { ref, update, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getThemedCard } from "@/lib/deckSkins";
 import { soundManager } from "@/lib/soundManager";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { patchMesaIndex } from "@/lib/mesaIndex";
 
 type Size = "4x4" | "5x5";
 const MAX_TABLAS = 8;
@@ -122,13 +124,21 @@ export function JoinTableSelectionModal({
     });
   }
 
+  const playerKey = useMemo(() => getPlayerSessionKey(), []);
+  const currentPlayersObj = (mesa?.players || {}) as Record<string, any>;
+  const activePlayerCount = Object.keys(currentPlayersObj).length;
+  const maxPlayers = mesa?.maxPlayers || 16;
+  const isRoomFull = Boolean(
+    mesa && !mesa.isVip && activePlayerCount >= maxPlayers && !currentPlayersObj[playerKey]
+  );
+
   // Confirm and proceed to game or lobby
   async function handleConfirm() {
     soundManager.unlock();
-    if (!mesa) return;
+    if (!mesa || isRoomFull) return;
     setIsJoining(true);
 
-    const userName = localStorage.getItem("garza:name") || "Invitado";
+    const userName = (localStorage.getItem("garza:name") || "Invitado").trim();
 
     // 1. Save chosen tables for this mesa
     try {
@@ -139,19 +149,26 @@ export function JoinTableSelectionModal({
       .map((tid) => matchingTablas.find((t) => t.id === tid))
       .filter((t): t is Tabla => Boolean(t));
 
-    // 2. Register/Update player in Firebase
+    // 2. Register/Update lightweight player metadata in mesas/ & full boards in mesa_boards/
     try {
       const isGameInProgress = mesa.status === "en-juego";
-      const isSpectator = isGameInProgress && mesa.host !== userName;
-      const playerRef = ref(database, `mesas/${mesa.id}/players/${userName}`);
+      const isHostJoining = mesa.hostKey ? mesa.hostKey === playerKey : mesa.host === userName;
+      const isSpectator = isGameInProgress && !isHostJoining;
+      const playerRef = ref(database, `mesas/${mesa.id}/players/${playerKey}`);
       await update(playerRef, {
+        id: playerKey,
         name: userName,
-        role: mesa.host === userName ? "host" : (isSpectator ? "spectator" : "guest"),
+        role: isHostJoining ? "host" : (isSpectator ? "spectator" : "guest"),
         status: isSpectator ? "spectator" : "active",
         tablesCount: selectedIds.length,
-        tablas: selectedTablaObjects,
         ready: true,
       });
+      await set(ref(database, `mesa_boards/${mesa.id}/${playerKey}`), {
+        tablas: selectedTablaObjects,
+        updatedAt: Date.now(),
+      });
+      const nextCount = currentPlayersObj[playerKey] ? activePlayerCount : activePlayerCount + 1;
+      patchMesaIndex(mesa.id, { playersCount: nextCount });
     } catch (e) {
       console.warn("Could not register player state in Firebase", e);
     }
@@ -421,6 +438,12 @@ export function JoinTableSelectionModal({
               )}
             </div>
 
+            {isRoomFull && (
+              <div className="rounded-xl bg-red-500/20 border border-red-400/40 px-3 py-2 text-center text-xs font-bold text-red-200">
+                Esta sala alcanzó su capacidad máxima ({activePlayerCount}/{maxPlayers} jugadores).
+              </div>
+            )}
+
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -434,11 +457,11 @@ export function JoinTableSelectionModal({
               <button
                 type="button"
                 onClick={handleConfirm}
-                disabled={!isValidSelection || isJoining}
+                disabled={!isValidSelection || isJoining || isRoomFull}
                 className="flex-[2] py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm hover:scale-[1.02] active:scale-95 transition-all shadow-[0_5px_20px_rgba(251,191,36,0.35)] disabled:opacity-40 disabled:pointer-events-none flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{isGameInProgress ? "Entrar como Espectador" : "Entrar al Lobby"}</span>
+                <span>{isRoomFull ? "Sala Llena" : isGameInProgress ? "Entrar como Espectador" : "Entrar al Lobby"}</span>
               </button>
             </div>
           </div>
