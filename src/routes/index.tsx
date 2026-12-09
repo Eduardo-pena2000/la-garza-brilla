@@ -9,10 +9,19 @@ import { OAuthModal } from "@/components/OAuthModal";
 import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
 import { clearGuestSession, getCurrentUser, loginAsGuest, type UserAccount } from "@/lib/auth";
 
+function sanitizeRedirect(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return undefined;
+  }
+  return trimmed;
+}
+
 export const Route = createFileRoute("/")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string } => {
     return {
-      redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+      redirect: typeof search.redirect === "string" ? sanitizeRedirect(search.redirect) : undefined,
     };
   },
   head: () => ({
@@ -29,7 +38,7 @@ export const Route = createFileRoute("/")({
 function LoginPage() {
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const redirectTarget = search.redirect;
+  const redirectTarget = sanitizeRedirect(search.redirect);
 
   const [askName, setAskName] = useState(false);
   const [openEmailAuth, setOpenEmailAuth] = useState(false);

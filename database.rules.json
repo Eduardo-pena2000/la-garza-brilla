@@ -4,7 +4,7 @@
       "$userId": {
         ".read": "auth != null",
         ".write": "auth != null",
-        ".validate": "newData.hasChildren(['id', 'email', 'name']) && !newData.hasChild('password')"
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'email', 'name']) && !newData.hasChild('password') && (!newData.hasChild('coins') || (newData.child('coins').isNumber() && newData.child('coins').val() >= 0)))"
       }
     },
     "mesas": {
@@ -12,6 +12,7 @@
       ".indexOn": ["status", "createdAt", "isVip"],
       "$mesaId": {
         ".write": "auth != null",
+        ".validate": "!newData.exists() || newData.hasChildren(['id', 'name', 'host', 'createdAt'])",
         "drawnIdx": {
           ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 54"
         },
@@ -27,15 +28,14 @@
       ".read": "auth != null",
       ".indexOn": ["status", "createdAt", "isVip", "playersCount"],
       "$mesaId": {
-        ".write": "auth != null"
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || newData.hasChildren(['id', 'name', 'status'])"
       }
     },
     "mesa_boards": {
       "$mesaId": {
-        "$playerKey": {
-          ".read": "auth != null",
-          ".write": "auth != null"
-        }
+        ".read": "auth != null",
+        ".write": "auth != null"
       }
     },
     "mesa_chat": {

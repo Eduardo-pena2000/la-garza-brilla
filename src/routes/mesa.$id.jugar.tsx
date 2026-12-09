@@ -543,10 +543,12 @@ function JugarPage() {
   }, [hasValidIdentity, id, navigate]);
 
   const userName = (user?.name || storedName || "Jugador").trim();
+  const myEmail = (user?.email || "").trim().toLowerCase();
   const playerKey = useMemo(() => getPlayerSessionKey(), []);
   const isHost = Boolean(
-    typeof window !== "undefined" &&
-    (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true") &&
+    ((typeof window !== "undefined" &&
+      (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true")) ||
+      (myEmail && mesa?.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail)) &&
     (mesa?.hostKey ? mesa.hostKey === playerKey : mesa?.host === userName)
   );
 
@@ -609,10 +611,6 @@ function JugarPage() {
       const data = snapshot.val();
       if (data) {
         setMesa(data as Mesa);
-        if (isHost && !data.deck) {
-          const newDeck = shuffle(DECK.map((c) => c.n));
-          update(mesaRef, { deck: newDeck, drawnIdx: -1 });
-        }
         
         // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
         setTablasActivas(prev => {
@@ -657,13 +655,26 @@ function JugarPage() {
       unsubscribe();
       unsubscribeChat();
     };
-  }, [id, isHost, userName]);
+  }, [id, playerKey, userName]);
 
-  const deck = mesa?.deck || [];
+  useEffect(() => {
+    if (!id || !isHost || !mesa || mesa.deck) return;
+    const newDeck = shuffle(DECK.map((c) => c.n));
+    update(ref(database, `mesas/${id}`), { deck: newDeck, drawnIdx: -1 }).catch(() => {});
+  }, [id, isHost, mesa]);
+
+  const deck = useMemo(() => mesa?.deck || [], [mesa?.deck]);
   const drawnIdx = mesa?.drawnIdx ?? -1;
   const isGameStarted = drawnIdx >= 0;
   const isGameActive = Boolean(mesa && mesa.status === "en-juego" && drawnIdx >= 0 && !mesa.winner);
   const isAdFreeRoom = Boolean(mesa?.isVip || mesa?.hostVip);
+  const vipRoundsList = useMemo(() => {
+    if (!mesa?.rounds) return [];
+    return Array.isArray(mesa.rounds) ? mesa.rounds : Object.values(mesa.rounds);
+  }, [mesa?.rounds]);
+  const isFinalVipRound = Boolean(
+    mesa?.isVip && vipRoundsList.length > 0 && (mesa.currentRound || 1) >= vipRoundsList.length
+  );
 
   const isVipAuthorized = useMemo(() => {
     if (!mesa?.isVip) return true;
@@ -725,7 +736,7 @@ function JugarPage() {
       return true;
     }
     return false;
-  }, [mesa, userName, playerKey, isHost, drawnIdx, id, isGameActive]);
+  }, [mesa, userName, user?.email, playerKey, isHost, drawnIdx, id, isGameActive]);
 
   // Transición automática: al terminar la ronda o entre rondas, los espectadores se promueven a jugadores activos
   useEffect(() => {
@@ -746,9 +757,13 @@ function JugarPage() {
     }
   }, [drawnIdx, mesa?.winner, id, playerKey, isHost, mesa?.players]);
 
+  const initialVisualPrefsRef = useRef({ marker: settings.marker, deckSkinId: deckSkin.id });
+  initialVisualPrefsRef.current = { marker: settings.marker, deckSkinId: deckSkin.id };
+  const hasMesa = Boolean(mesa);
+
   // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control
   useEffect(() => {
-    if (!id || !playerKey || tablasActivas.length === 0 || !isVipAuthorized) return;
+    if (!id || !playerKey || !hasMesa || tablasActivas.length === 0 || !isVipAuthorized) return;
 
     const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
     const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
@@ -782,8 +797,8 @@ function JugarPage() {
       status: isSpectator ? "spectator" : "active",
       botActive: false,
       tablesCount: tablasActivas.length,
-      marker: settings.marker || "/markers/ifrijol.png",
-      deckSkinId: deckSkin.id || "classic",
+      marker: initialVisualPrefsRef.current.marker || "/markers/ifrijol.png",
+      deckSkinId: initialVisualPrefsRef.current.deckSkinId || "classic",
       lastActive: Date.now(),
     }).catch(() => {});
 
@@ -798,15 +813,15 @@ function JugarPage() {
     return () => {
       discRef.cancel();
     };
-  }, [id, playerKey, userName, isHost, tablasActivas, isSpectator]);
+  }, [id, playerKey, userName, isHost, tablasActivas, isSpectator, isVipAuthorized, hasMesa]);
 
   useEffect(() => {
-    if (!id || !playerKey || !mesa) return;
+    if (!id || !playerKey || !hasMesa || !isVipAuthorized) return;
     update(ref(database, `mesas/${id}/players/${playerKey}`), {
       marker: settings.marker || "/markers/ifrijol.png",
       deckSkinId: deckSkin.id || "classic",
     }).catch(() => {});
-  }, [id, playerKey, Boolean(mesa), settings.marker, deckSkin.id]);
+  }, [id, playerKey, hasMesa, isVipAuthorized, settings.marker, deckSkin.id]);
 
   // Elección del active caller (Host Failover) usando playerKey único
   const activeCallerKey = useMemo(() => {
@@ -1178,13 +1193,24 @@ function JugarPage() {
 
       if (!tx.committed) return false;
 
+      const latestMesa = mesaLatestRef.current;
+      const latestRounds = Array.isArray(latestMesa?.rounds)
+        ? latestMesa.rounds
+        : latestMesa?.rounds
+          ? Object.values(latestMesa.rounds)
+          : [];
+      const hasMoreVipRounds = Boolean(
+        latestMesa?.isVip && latestRounds.length > 0 && (latestMesa.currentRound || 1) < latestRounds.length
+      );
+      const nextStatus = hasMoreVipRounds ? "en-juego" : "terminada";
+
       await update(ref(database, `mesas/${id}`), {
         nextRoundAt: null,
         prizePool: 0,
         serverPaused: true,
-        status: "terminada",
+        status: nextStatus,
       }).catch(() => {});
-      patchMesaIndex(id, { status: "terminada" });
+      patchMesaIndex(id, { status: nextStatus });
 
       publishVictoryChat(victoryData);
       return true;
@@ -1319,6 +1345,21 @@ function JugarPage() {
     if (!mesa) return;
     if (!isHost && !isCaller) return;
 
+    const roundsList = Array.isArray(mesa.rounds)
+      ? mesa.rounds
+      : mesa.rounds
+        ? Object.values(mesa.rounds)
+        : [];
+    if (mesa.isVip && roundsList.length > 0 && (mesa.currentRound || 1) >= roundsList.length) {
+      await update(ref(database, `mesas/${id}`), {
+        status: "terminada",
+        serverPaused: true,
+      }).catch(() => {});
+      patchMesaIndex(id, { status: "terminada" });
+      navigate({ to: "/mesa/$id", params: { id: mesa.id } });
+      return;
+    }
+
     // Si algún jugador se desconectó y nunca regresó durante la ronda, se desconecta de la sala
     if (mesa.players) {
       let activeCount = 0;
@@ -1342,7 +1383,7 @@ function JugarPage() {
         }
       }
 
-      if (activeCount === 0) {
+      if (activeCount === 0 && !mesa.isVip) {
         removeMesaResources(id).catch(() => {});
         return;
       }
@@ -1352,11 +1393,6 @@ function JugarPage() {
     // Avanzar de ronda (en todas las salas: regulares y VIP)
     const nextRound = (mesa.currentRound || 1) + 1;
     let nextMode = mesa.mode;
-    const roundsList = Array.isArray(mesa.rounds)
-      ? mesa.rounds
-      : mesa.rounds
-        ? Object.values(mesa.rounds)
-        : [];
     if (roundsList.length > 0 && nextRound <= roundsList.length) {
       nextMode = roundsList[nextRound - 1]?.mode || mesa.mode;
     }
@@ -1561,8 +1597,9 @@ function JugarPage() {
   }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, paused, won, Boolean(mesa?.winner), id]);
 
   // Limpieza automática de la mesa (incluyendo mesa_boards y mesa_chat) si el anfitrión se fue o no quedan humanos
+  // Nunca auto-elimina salas VIP para no perder torneos multi-ronda ni salas programadas si el host recarga.
   useEffect(() => {
-    if (!isCaller || !mesa || (mesa.status !== "terminada" && !mesa.winner)) return;
+    if (!isCaller || !mesa || mesa.isVip || (mesa.status !== "terminada" && !mesa.winner)) return;
 
     const hostPlayer = mesa.hostKey ? mesa.players?.[mesa.hostKey] : mesa.players?.[mesa.host];
     const isHostGone = Boolean(mesa.hostLeft || !hostPlayer || hostPlayer.status === "disconnected");
@@ -1665,7 +1702,14 @@ function JugarPage() {
 
   // Notificaciones de desconexión y reconexión en vivo
   const prevStatusesRef = useRef<Record<string, string>>({});
+  const connectionToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [connectionToast, setConnectionToast] = useState<{ msg: string; type: "disconnect" | "reconnect" } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (connectionToastTimerRef.current) clearTimeout(connectionToastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!mesa?.players) return;
@@ -1679,13 +1723,15 @@ function JugarPage() {
           msg: `⚡ ${pData.name || pKey} se ha desconectado. La computadora jugará por él hasta que regrese.`,
           type: "disconnect",
         });
-        setTimeout(() => setConnectionToast(null), 4500);
+        if (connectionToastTimerRef.current) clearTimeout(connectionToastTimerRef.current);
+        connectionToastTimerRef.current = setTimeout(() => setConnectionToast(null), 4500);
       } else if (prevStatus === "disconnected" && currentStatus === "active") {
         setConnectionToast({
           msg: `🎮 ${pData.name || pKey} se ha reconectado a la partida.`,
           type: "reconnect",
         });
-        setTimeout(() => setConnectionToast(null), 4500);
+        if (connectionToastTimerRef.current) clearTimeout(connectionToastTimerRef.current);
+        connectionToastTimerRef.current = setTimeout(() => setConnectionToast(null), 4500);
       }
       prev[pKey] = currentStatus;
     });
@@ -1870,7 +1916,7 @@ function JugarPage() {
                     onClick={() => {
                       const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
                       if (isHost) {
-                        if (otherPlayers.length === 0) {
+                        if (otherPlayers.length === 0 && !mesa?.isVip) {
                           removeMesaResources(id).catch(() => {});
                         } else {
                           update(ref(database, `mesas/${id}`), {
@@ -1884,11 +1930,13 @@ function JugarPage() {
                         remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
                       }
                       try {
-                        localStorage.removeItem(`garza:host:${id}`);
-                        sessionStorage.removeItem(`garza:host:${id}`);
-                        localStorage.removeItem(`garza:registered:${id}`);
-                        sessionStorage.removeItem(`garza:registered:${id}`);
-                        localStorage.removeItem(`garza:selectedTablas:${id}`);
+                        if (!mesa?.isVip) {
+                          localStorage.removeItem(`garza:host:${id}`);
+                          sessionStorage.removeItem(`garza:host:${id}`);
+                          localStorage.removeItem(`garza:registered:${id}`);
+                          sessionStorage.removeItem(`garza:registered:${id}`);
+                          localStorage.removeItem(`garza:selectedTablas:${id}`);
+                        }
                       } catch {}
                       setActiveModal(null);
                       navigate({ to: "/menu" });
@@ -1964,13 +2012,23 @@ function JugarPage() {
               {/* Control Bar */}
               <div className="shrink-0 flex flex-col gap-2 pt-1 border-t border-white/10">
                 {isHost ? (
-                  <button
-                    onClick={restart}
-                    className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-95 hover:brightness-105 transition flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    <span>Iniciar Siguiente Ronda</span>
-                  </button>
+                  isFinalVipRound ? (
+                    <button
+                      onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                      className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-95 hover:brightness-105 transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Trophy className="w-4 h-4" />
+                      <span>Torneo VIP Finalizado · Volver a la Sala</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={restart}
+                      className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-95 hover:brightness-105 transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Iniciar Siguiente Ronda</span>
+                    </button>
+                  )
                 ) : (
                   <button
                     onClick={() => setWinDismissed(true)}
@@ -1984,7 +2042,7 @@ function JugarPage() {
                   <button
                     onClick={() => {
                       const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
-                      if (isHost && otherPlayers.length === 0) {
+                      if (isHost && otherPlayers.length === 0 && !mesa?.isVip) {
                         removeMesaResources(id).catch(() => {});
                       } else {
                         remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
@@ -2939,7 +2997,9 @@ function JugarPage() {
             onClick={
               isHost
                 ? mesa?.winner
-                  ? restart
+                  ? isFinalVipRound
+                    ? () => navigate({ to: "/mesa/$id", params: { id: mesa.id } })
+                    : restart
                   : drawnIdx < 0
                     ? handleStartGame
                     : handleNextCard
@@ -2951,7 +3011,9 @@ function JugarPage() {
             title={
               isHost
                 ? mesa?.winner
-                  ? "Toca para iniciar la siguiente ronda"
+                  ? isFinalVipRound
+                    ? "Torneo VIP finalizado — volver a la sala"
+                    : "Toca para iniciar la siguiente ronda"
                   : drawnIdx < 0
                     ? "Toca para iniciar partida (¡Corre y se va!)"
                     : "Toca para sacar la siguiente carta"
@@ -3297,14 +3359,25 @@ function JugarPage() {
             </button>
 
             {mesa?.winner ? (
-              <button
-                type="button"
-                onClick={restart}
-                className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
-              >
-                <Play className="w-4 h-4 fill-current shrink-0" />
-                <span>Iniciar Siguiente Ronda</span>
-              </button>
+              isFinalVipRound ? (
+                <button
+                  type="button"
+                  onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa.id } })}
+                  className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4 shrink-0" />
+                  <span>Torneo VIP Finalizado</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={restart}
+                  className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
+                >
+                  <Play className="w-4 h-4 fill-current shrink-0" />
+                  <span>Iniciar Siguiente Ronda</span>
+                </button>
+              )
             ) : drawnIdx < 0 ? (
               <button 
                 type="button"

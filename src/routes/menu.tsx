@@ -1,12 +1,21 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useRef, useState, useEffect } from "react";
+import { lazy, Suspense, useRef, useState, useEffect, useCallback } from "react";
 import { Home, Gamepad2, ShoppingCart, Layers, User } from "lucide-react";
 import { InicioView } from "@/components/views/InicioView";
-import { JugarView } from "@/components/views/JugarView";
-import { TablasView } from "@/components/views/TablasView";
-import { TiendaView } from "@/components/views/TiendaView";
-import { PerfilView } from "@/components/views/PerfilView";
 import { getCurrentUser } from "@/lib/auth";
+
+const JugarView = lazy(() => import("@/components/views/JugarView").then((m) => ({ default: m.JugarView })));
+const TablasView = lazy(() => import("@/components/views/TablasView").then((m) => ({ default: m.TablasView })));
+const TiendaView = lazy(() => import("@/components/views/TiendaView").then((m) => ({ default: m.TiendaView })));
+const PerfilView = lazy(() => import("@/components/views/PerfilView").then((m) => ({ default: m.PerfilView })));
+
+function TabLoadingFallback() {
+  return (
+    <div className="grid h-full w-full place-items-center text-white/60 text-sm font-bold">
+      Cargando…
+    </div>
+  );
+}
 
 export const Route = createFileRoute("/menu")({
   head: () => ({
@@ -22,6 +31,17 @@ function MainTabsLayout() {
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const [activeTab, setActiveTab] = useState(0); // 0: Inicio, 1: Jugar, 2: Barajas, 3: Tienda, 4: Perfil
+  const [mountedTabs, setMountedTabs] = useState<number[]>([0]);
+
+  const markTabMounted = useCallback((index: number) => {
+    setMountedTabs((prev) => {
+      const next = new Set(prev);
+      next.add(index);
+      if (index - 1 >= 0) next.add(index - 1);
+      if (index + 1 <= 4) next.add(index + 1);
+      return next.size === prev.length ? prev : Array.from(next);
+    });
+  }, []);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -41,11 +61,13 @@ function MainTabsLayout() {
     const index = Math.round(scrollLeft / width);
     if (index !== activeTab && index >= 0 && index <= 4) {
       setActiveTab(index);
+      markTabMounted(index);
     }
   };
 
   const scrollToTab = (index: number) => {
     setActiveTab(index);
+    markTabMounted(index);
     if (!containerRef.current) return;
     const width = containerRef.current.clientWidth;
     containerRef.current.scrollTo({
@@ -86,27 +108,43 @@ function MainTabsLayout() {
 
         {/* Section 1: Jugar */}
         <div className="w-screen h-full shrink-0 snap-center overflow-hidden">
-          <JugarView />
+          {mountedTabs.includes(1) && (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <JugarView />
+            </Suspense>
+          )}
         </div>
 
         {/* Section 2: Barajas */}
         <div className="w-screen h-full shrink-0 snap-center overflow-hidden">
-          <TablasView 
-            onBack={() => scrollToTab(0)}
-            navigateToMenu={() => scrollToTab(0)}
-          />
+          {mountedTabs.includes(2) && (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <TablasView
+                onBack={() => scrollToTab(0)}
+                navigateToMenu={() => scrollToTab(0)}
+              />
+            </Suspense>
+          )}
         </div>
 
         {/* Section 3: Tienda */}
         <div className="w-screen h-full shrink-0 snap-center overflow-hidden">
-          <TiendaView 
-            onBack={() => scrollToTab(0)}
-          />
+          {mountedTabs.includes(3) && (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <TiendaView
+                onBack={() => scrollToTab(0)}
+              />
+            </Suspense>
+          )}
         </div>
 
         {/* Section 4: Perfil */}
         <div className="w-screen h-full shrink-0 snap-center overflow-hidden">
-          <PerfilView onNavigateTienda={() => scrollToTab(3)} />
+          {mountedTabs.includes(4) && (
+            <Suspense fallback={<TabLoadingFallback />}>
+              <PerfilView onNavigateTienda={() => scrollToTab(3)} />
+            </Suspense>
+          )}
         </div>
       </div>
 

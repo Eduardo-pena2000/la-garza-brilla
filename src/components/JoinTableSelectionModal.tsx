@@ -8,6 +8,7 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { soundManager } from "@/lib/soundManager";
 import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import { patchMesaIndex } from "@/lib/mesaIndex";
+import { getCurrentUser } from "@/lib/auth";
 
 type Size = "4x4" | "5x5";
 const MAX_TABLAS = 8;
@@ -149,10 +150,31 @@ export function JoinTableSelectionModal({
       .map((tid) => matchingTablas.find((t) => t.id === tid))
       .filter((t): t is Tabla => Boolean(t));
 
+    const currentUser = getCurrentUser();
+    const myEmail = (currentUser?.email || "").trim().toLowerCase();
+    const isHostJoining = Boolean(
+      (mesa.hostKey ? mesa.hostKey === playerKey : mesa.host === userName) ||
+      (myEmail && mesa.hostEmail && String(mesa.hostEmail).trim().toLowerCase() === myEmail)
+    );
+    const regList = Array.isArray(mesa.registeredPlayers)
+      ? mesa.registeredPlayers
+      : mesa.registeredPlayers
+        ? Object.values(mesa.registeredPlayers as Record<string, any>)
+        : [];
+    const isVipAllowed = !mesa.isVip || isHostJoining || Boolean(
+      myEmail && regList.some((p: any) => p?.email && String(p.email).trim().toLowerCase() === myEmail)
+    );
+
+    if (!isVipAllowed) {
+      setIsJoining(false);
+      navigate({ to: "/mesa/$id", params: { id: mesa.id } });
+      onClose();
+      return;
+    }
+
     // 2. Register/Update lightweight player metadata in mesas/ & full boards in mesa_boards/
     try {
       const isGameInProgress = mesa.status === "en-juego";
-      const isHostJoining = mesa.hostKey ? mesa.hostKey === playerKey : mesa.host === userName;
       const isSpectator = isGameInProgress && !isHostJoining;
       const playerRef = ref(database, `mesas/${mesa.id}/players/${playerKey}`);
       await update(playerRef, {
@@ -166,6 +188,8 @@ export function JoinTableSelectionModal({
       await set(ref(database, `mesa_boards/${mesa.id}/${playerKey}`), {
         tablas: selectedTablaObjects,
         updatedAt: Date.now(),
+      }).catch((err) => {
+        console.warn("Could not sync mesa_boards:", err);
       });
       const nextCount = currentPlayersObj[playerKey] ? activePlayerCount : activePlayerCount + 1;
       patchMesaIndex(mesa.id, { playersCount: nextCount });

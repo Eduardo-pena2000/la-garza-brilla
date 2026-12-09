@@ -45,9 +45,6 @@ export default defineConfig({
             if (id.includes("lucide-react")) {
               return "vendor-lucide";
             }
-            if (id.includes("@radix-ui")) {
-              return "vendor-radix";
-            }
             return "vendor";
           }
         },

@@ -144,7 +144,7 @@ export function InicioView({
         pruneStaleMesas(data, 5);
         const now = Date.now();
         const communityList = Object.values(data).filter((m: any) => {
-          if (!m || m.status === "terminada") return false;
+          if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
           // Ignorar partidas inactivas/abandonadas mayores a 3 horas o sin jugadores
           if (m.createdAt && now - m.createdAt > 3 * 3600 * 1000) return false;
           if (!m.players || Object.keys(m.players).length === 0) return false;
@@ -188,7 +188,12 @@ export function InicioView({
         const vipList: VipMenuMatch[] = [];
 
         Object.values(data).forEach((m: any) => {
-          if (!m || !m.isVip || m.status === "terminada") return;
+          if (!m || !m.id || !m.isVip) return;
+          const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+          const hasRemainingVipRounds = Boolean(
+            roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+          );
+          if (m.status === "terminada" && !hasRemainingVipRounds) return;
           const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
           if (!matched) return;
 
@@ -196,7 +201,6 @@ export function InicioView({
           if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
           if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
 
-          const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
           vipList.push({
             id: m.id,
             name: m.name || "Sala VIP",

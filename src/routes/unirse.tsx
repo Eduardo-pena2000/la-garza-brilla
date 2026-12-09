@@ -47,16 +47,18 @@ function LobbyBrowserPage() {
       const data = snapshot.val();
       if (data) {
         pruneStaleMesas(data, 5);
-        // Obtenemos salas activas (abiertas, en juego o programadas), ignorando partidas abandonadas
+        // Obtenemos salas públicas activas, excluyendo VIP, programadas y nodos huérfanos/incompletos
         const now = Date.now();
         const activeList = Object.values(data)
           .filter((m: any) => {
-            if (!m || m.status === "terminada") return false;
-            if (m.createdAt && now - m.createdAt > 4 * 3600 * 1000) return false;
+            if (!m || !m.id || !m.name || !m.host || !m.size || !m.createdAt) return false;
+            if (m.status === "terminada") return false;
+            if (m.isVip || m.mode === "VIP" || m.isScheduled || m.status === "programada") return false;
+            if (now - m.createdAt > 4 * 3600 * 1000) return false;
             if (!m.players || Object.keys(m.players).length === 0) return false;
-            return true;
+            return m.status === "abierta" || m.status === "en-juego";
           })
-          .sort((a: any, b: any) => b.createdAt - a.createdAt);
+          .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
         setMesas(activeList);
       } else {
         setMesas([]);

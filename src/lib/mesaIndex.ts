@@ -98,11 +98,26 @@ export function pruneStaleMesas(mesasData: Record<string, any> | null | undefine
     if (pruned >= maxPerPass) break;
     if (!m || PRUNED_IN_SESSION.has(id)) continue;
 
-    // Never auto-prune scheduled future VIP rooms
+    // Limpiar nodos corruptos/huérfanos sin metadatos mínimos de sala
+    const isCorruptOrphan = !m.id || !m.name || !m.host || !m.createdAt;
+    if (isCorruptOrphan) {
+      PRUNED_IN_SESSION.add(id);
+      pruned++;
+      removeMesaResources(id).catch(() => {});
+      continue;
+    }
+
+    // Never auto-prune scheduled future VIP rooms or active multi-round VIP tournaments
     if (m.isVip && m.isScheduled && m.status === "programada") continue;
 
     const createdAt = Number(m.createdAt || 0);
     const ageMs = createdAt > 0 ? now - createdAt : 0;
+    const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+    const hasRemainingVipRounds = Boolean(
+      m.isVip && roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+    );
+    if (hasRemainingVipRounds && ageMs < 6 * 3600 * 1000) continue;
+
     const playersCount = m.players ? Object.keys(m.players).length : 0;
 
     const isOldFinished = m.status === "terminada" && ageMs > 15 * 60 * 1000;

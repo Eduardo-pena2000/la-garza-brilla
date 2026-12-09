@@ -334,13 +334,13 @@ function MesaPage() {
         } catch { }
       }
 
-      // En el lobby, si el jugador cierra la ventana antes de que inicie la partida, se limpia su lugar
+      // En el lobby (abierta o programada), si el jugador cierra la ventana antes de que inicie la partida, se limpia su lugar
       let discRef: any = null;
       let roomDiscRef: any = null;
-      if (mesa.status === "abierta") {
+      if (mesa.status === "abierta" || mesa.status === "programada") {
         discRef = onDisconnect(playerRef);
         discRef.remove();
-        if (isHostInLobby && !mesa.isVip) {
+        if (mesa.status === "abierta" && isHostInLobby && !mesa.isVip) {
           roomDiscRef = onDisconnect(ref(database, `mesas/${id}`));
           roomDiscRef.remove();
         }
@@ -351,7 +351,20 @@ function MesaPage() {
         if (roomDiscRef) roomDiscRef.cancel();
       };
     }
-  }, [mesa?.id, myName, id, mesa?.host, mesa?.status, mesa?.drawnIdx, mesa?.winner, isHostInLobby, inviteState]);
+  }, [
+    mesa?.id,
+    myName,
+    id,
+    mesa?.host,
+    mesa?.status,
+    mesa?.drawnIdx,
+    mesa?.winner,
+    mesa?.isVip,
+    myPlayerKey,
+    isHostInLobby,
+    isRegisteredVipMember,
+    inviteState,
+  ]);
 
   // Cargar tablas del jugador sin inventar barajas si no existen
   useEffect(() => {
@@ -538,7 +551,9 @@ function MesaPage() {
       return;
     }
     try {
-      localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(tempSelectedTablas));
+      try {
+        localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(tempSelectedTablas));
+      } catch {}
       const chosenTablas = tempSelectedTablas
         .map((tid) => tablas.find((t) => t.id === tid))
         .filter((t): t is Tabla => Boolean(t));
@@ -547,14 +562,17 @@ function MesaPage() {
         name: myName,
         tablesCount: tempSelectedTablas.length,
         ready: true,
+      }).catch((err) => {
+        console.warn("Could not update player tablesCount:", err);
       });
       await set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
         tablas: chosenTablas,
         updatedAt: Date.now(),
+      }).catch((err) => {
+        console.warn("Could not sync mesa_boards:", err);
       });
+    } finally {
       setIsChangingTablas(false);
-    } catch (e) {
-      console.error(e);
     }
   }
 

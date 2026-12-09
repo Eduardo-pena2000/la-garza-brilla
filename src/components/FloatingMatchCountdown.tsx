@@ -71,7 +71,12 @@ export function FloatingMatchCountdown() {
       const nowMs = Date.now();
 
       Object.values(data).forEach((m: any) => {
-        if (!m || m.status === "terminada") return;
+        if (!m || !m.id || !m.name) return;
+        const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+        const hasRemainingVipRounds = Boolean(
+          m.isVip && roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+        );
+        if (m.status === "terminada" && !hasRemainingVipRounds) return;
         const isImmediateVip = Boolean(m.isVip && !m.isScheduled);
         if (!isImmediateVip && (m.status !== "programada" && !m.isScheduled)) return;
 
