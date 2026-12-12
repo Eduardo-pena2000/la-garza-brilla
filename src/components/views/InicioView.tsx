@@ -21,7 +21,7 @@ import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
 import {
   CHESTS,
@@ -137,92 +137,106 @@ export function InicioView({
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
 
   useEffect(() => {
-    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
-    const unsubscribe = onValue(mesasRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        pruneStaleMesas(data, 5);
-        const now = Date.now();
-        const communityList = Object.values(data).filter((m: any) => {
-          if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
-          // Ignorar partidas inactivas/abandonadas mayores a 3 horas o sin jugadores
-          if (m.createdAt && now - m.createdAt > 3 * 3600 * 1000) return false;
-          if (!m.players || Object.keys(m.players).length === 0) return false;
-          // Torneos y salas VIP quedan excluidos de las mesas públicas
-          if (m.isVip || m.mode === "VIP" || m.isScheduled) return false;
-          // Debe estar en espera (abierta) o en juego
-          return m.status === "abierta" || m.status === "en-juego";
-        });
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
 
-        // Ordenar por popularidad y cupos disponibles
-        const ranked = communityList.sort((a: any, b: any) => {
-          const aPlayers = a.players ? Object.keys(a.players).length : 0;
-          const bPlayers = b.players ? Object.keys(b.players).length : 0;
-          const aMax = a.maxPlayers || 16;
-          const bMax = b.maxPlayers || 16;
+    ensureAuthReady().then(() => {
+      if (!active) return;
+      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+      unsubscribe = onValue(
+        mesasRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            pruneStaleMesas(data, 5);
+            const now = Date.now();
+            const communityList = Object.values(data).filter((m: any) => {
+              if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
+              // Ignorar partidas inactivas/abandonadas mayores a 3 horas o sin jugadores
+              if (m.createdAt && now - m.createdAt > 3 * 3600 * 1000) return false;
+              if (!m.players || Object.keys(m.players).length === 0) return false;
+              // Torneos y salas VIP quedan excluidos de las mesas públicas
+              if (m.isVip || m.mode === "VIP" || m.isScheduled) return false;
+              // Debe estar en espera (abierta) o en juego
+              return m.status === "abierta" || m.status === "en-juego";
+            });
 
-          const aFull = aPlayers >= aMax;
-          const bFull = bPlayers >= bMax;
+            // Ordenar por popularidad y cupos disponibles
+            const ranked = communityList.sort((a: any, b: any) => {
+              const aPlayers = a.players ? Object.keys(a.players).length : 0;
+              const bPlayers = b.players ? Object.keys(b.players).length : 0;
+              const aMax = a.maxPlayers || 16;
+              const bMax = b.maxPlayers || 16;
 
-          // Primero mesas con lugares disponibles
-          if (!aFull && bFull) return -1;
-          if (aFull && !bFull) return 1;
+              const aFull = aPlayers >= aMax;
+              const bFull = bPlayers >= bMax;
 
-          // Primero mesas en espera (abierta) antes que en juego
-          if (a.status === "abierta" && b.status !== "abierta") return -1;
-          if (b.status === "abierta" && a.status !== "abierta") return 1;
+              // Primero mesas con lugares disponibles
+              if (!aFull && bFull) return -1;
+              if (aFull && !bFull) return 1;
 
-          // Más jugadores activos primero (más populares)
-          if (bPlayers !== aPlayers) return bPlayers - aPlayers;
+              // Primero mesas en espera (abierta) antes que en juego
+              if (a.status === "abierta" && b.status !== "abierta") return -1;
+              if (b.status === "abierta" && a.status !== "abierta") return 1;
 
-          // Más recientes
-          return (b.createdAt || 0) - (a.createdAt || 0);
-        });
+              // Más jugadores activos primero (más populares)
+              if (bPlayers !== aPlayers) return bPlayers - aPlayers;
 
-        setPublicMesas(ranked.slice(0, 8));
+              // Más recientes
+              return (b.createdAt || 0) - (a.createdAt || 0);
+            });
 
-        // Salas VIP propias o donde el usuario aceptó invitación (con conteo regresivo o en 0 si es inmediata)
-        const currentUser = getCurrentUser();
-        const userEmail = (currentUser?.email || "").trim().toLowerCase();
-        const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
-        const vipList: VipMenuMatch[] = [];
+            setPublicMesas(ranked.slice(0, 8));
 
-        Object.values(data).forEach((m: any) => {
-          if (!m || !m.id || !m.isVip) return;
-          const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
-          const hasRemainingVipRounds = Boolean(
-            roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
-          );
-          if (m.status === "terminada" && !hasRemainingVipRounds) return;
-          const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
-          if (!matched) return;
+            // Salas VIP propias o donde el usuario aceptó invitación (con conteo regresivo o en 0 si es inmediata)
+            const currentUser = getCurrentUser();
+            const userEmail = (currentUser?.email || "").trim().toLowerCase();
+            const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
+            const vipList: VipMenuMatch[] = [];
 
-          const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
-          if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
-          if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
+            Object.values(data).forEach((m: any) => {
+              if (!m || !m.id || !m.isVip) return;
+              const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+              const hasRemainingVipRounds = Boolean(
+                roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+              );
+              if (m.status === "terminada" && !hasRemainingVipRounds) return;
+              const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
+              if (!matched) return;
 
-          vipList.push({
-            id: m.id,
-            name: m.name || "Sala VIP",
-            host: m.host || "Anfitrión",
-            isHost,
-            isScheduled: Boolean(m.isScheduled && targetTs),
-            scheduledDate: m.scheduledDate || null,
-            scheduledTime: m.scheduledTime || null,
-            targetTimestamp: targetTs,
-            roundsCount: roundsArr.length || 1,
-            firstPrize: typeof (roundsArr[0] as any)?.prize === "string" ? (roundsArr[0] as any).prize : undefined,
-          });
-        });
+              const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
+              if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
+              if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
 
-        vipList.sort((a, b) => (a.targetTimestamp ?? 0) - (b.targetTimestamp ?? 0));
-        setMyVipMatches(vipList);
-      } else {
-        setPublicMesas([]);
-        setMyVipMatches([]);
-      }
+              vipList.push({
+                id: m.id,
+                name: m.name || "Sala VIP",
+                host: m.host || "Anfitrión",
+                isHost,
+                isScheduled: Boolean(m.isScheduled && targetTs),
+                scheduledDate: m.scheduledDate || null,
+                scheduledTime: m.scheduledTime || null,
+                targetTimestamp: targetTs,
+                roundsCount: roundsArr.length || 1,
+                firstPrize: typeof (roundsArr[0] as any)?.prize === "string" ? (roundsArr[0] as any).prize : undefined,
+              });
+            });
+
+            vipList.sort((a, b) => (a.targetTimestamp ?? 0) - (b.targetTimestamp ?? 0));
+            setMyVipMatches(vipList);
+          } else {
+            setPublicMesas([]);
+            setMyVipMatches([]);
+          }
+        },
+        () => {}
+      );
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const hasFutureVipCountdown = myVipMatches.some((m) =>

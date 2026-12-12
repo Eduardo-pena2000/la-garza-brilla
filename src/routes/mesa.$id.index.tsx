@@ -32,7 +32,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { getCard, DECK } from "@/lib/deck";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { getThemedCard } from "@/lib/deckSkins";
 import { BrandBackground } from "@/components/BrandBackground";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
@@ -186,6 +186,8 @@ function MesaPage() {
   const [mesa, setMesa] = useState<Mesa | null>(null);
   const [tablas, setTablas] = useState<Tabla[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const [isChangingMode, setIsChangingMode] = useState(false);
   const [isChangingTablas, setIsChangingTablas] = useState(false);
@@ -287,21 +289,47 @@ function MesaPage() {
 
   useEffect(() => {
     setTablas(loadTablas());
+    if (!hasIdentity) return;
 
-    const mesaRef = ref(database, `mesas/${id}`);
-    const unsubscribe = onValue(mesaRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        if (!data.players) data.players = {};
-        setMesa(data as Mesa);
-      } else {
-        setMesa(null);
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    setLoading(true);
+    setLoadError(null);
+
+    ensureAuthReady().then((ok) => {
+      if (!active) return;
+      if (!ok) {
+        setLoadError("No se pudo iniciar la conexión segura con el servidor. Inicia sesión o reintenta.");
+        setLoading(false);
+        return;
       }
-      setLoading(false);
+      const mesaRef = ref(database, `mesas/${id}`);
+      unsubscribe = onValue(
+        mesaRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            if (!data.players) data.players = {};
+            setMesa(data as Mesa);
+          } else {
+            setMesa(null);
+          }
+          setLoadError(null);
+          setLoading(false);
+        },
+        (err) => {
+          console.warn("Error loading mesa:", err?.message || err);
+          setLoadError("No se pudo conectar con la sala. Verifica tu conexión o sesión e intenta de nuevo.");
+          setLoading(false);
+        }
+      );
     });
 
-    return () => unsubscribe();
-  }, [id]);
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [id, hasIdentity, reloadTick]);
 
   // Auto-redirect authorized guests to game when started
   useEffect(() => {
@@ -334,13 +362,14 @@ function MesaPage() {
         } catch { }
       }
 
-      // En el lobby (abierta o programada), si el jugador cierra la ventana antes de que inicie la partida, se limpia su lugar
+      // En el lobby de salas normales, si el jugador cierra la ventana antes de iniciar, se limpia su lugar.
+      // En salas VIP el lugar y la sala permanecen intactos aunque cambien a WhatsApp.
       let discRef: any = null;
       let roomDiscRef: any = null;
-      if (mesa.status === "abierta" || mesa.status === "programada") {
+      if (!mesa.isVip && mesa.status === "abierta") {
         discRef = onDisconnect(playerRef);
         discRef.remove();
-        if (mesa.status === "abierta" && isHostInLobby && !mesa.isVip) {
+        if (isHostInLobby) {
           roomDiscRef = onDisconnect(ref(database, `mesas/${id}`));
           roomDiscRef.remove();
         }
@@ -428,6 +457,7 @@ function MesaPage() {
 
     setAcceptingInvite(true);
     try {
+      await ensureAuthReady();
       // 1. Canjear atómicamente el token de 1 solo clic
       const tokenRef = ref(database, `mesas/${id}/inviteTokens/${inviteToken}`);
       const tokenTx = await runTransaction(tokenRef, (current) => {
@@ -630,6 +660,35 @@ function MesaPage() {
     return (
       <BrandBackground>
         <div className="grid min-h-screen place-items-center text-white/70">Cargando…</div>
+      </BrandBackground>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <BrandBackground>
+        <div className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center justify-center px-6 text-center">
+          <div className="grid h-16 w-16 place-items-center rounded-2xl bg-amber-400/15 ring-1 ring-amber-400/40">
+            <AlertCircle className="h-7 w-7 text-amber-300" />
+          </div>
+          <h1 className="mt-4 text-xl font-extrabold text-white">No se pudo cargar la sala</h1>
+          <p className="mt-2 text-sm text-white/70">{loadError}</p>
+          <div className="mt-6 flex w-full max-w-xs flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="inline-flex h-12 items-center justify-center rounded-full px-6 text-sm font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-yellow-400 shadow-lg active:scale-95 transition cursor-pointer"
+            >
+              Reintentar
+            </button>
+            <Link
+              to="/menu"
+              className="inline-flex h-11 items-center justify-center rounded-full px-6 text-sm font-bold text-white/80 bg-white/10 ring-1 ring-white/15"
+            >
+              Volver al menú
+            </Link>
+          </div>
+        </div>
       </BrandBackground>
     );
   }

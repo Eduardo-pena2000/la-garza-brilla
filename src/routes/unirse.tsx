@@ -5,7 +5,7 @@ import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid, Crown, Cale
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
 import { BrandBackground } from "@/components/BrandBackground";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
@@ -42,30 +42,46 @@ function LobbyBrowserPage() {
   }, [navigate]);
 
   useEffect(() => {
-    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
-    const unsubscribe = onValue(mesasRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        pruneStaleMesas(data, 5);
-        // Obtenemos salas públicas activas, excluyendo VIP, programadas y nodos huérfanos/incompletos
-        const now = Date.now();
-        const activeList = Object.values(data)
-          .filter((m: any) => {
-            if (!m || !m.id || !m.name || !m.host || !m.size || !m.createdAt) return false;
-            if (m.status === "terminada") return false;
-            if (m.isVip || m.mode === "VIP" || m.isScheduled || m.status === "programada") return false;
-            if (now - m.createdAt > 4 * 3600 * 1000) return false;
-            if (!m.players || Object.keys(m.players).length === 0) return false;
-            return m.status === "abierta" || m.status === "en-juego";
-          })
-          .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
-        setMesas(activeList);
-      } else {
-        setMesas([]);
-      }
-      setLoading(false);
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    ensureAuthReady().then(() => {
+      if (!active) return;
+      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+      unsubscribe = onValue(
+        mesasRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            pruneStaleMesas(data, 5);
+            // Obtenemos salas públicas activas, excluyendo VIP, programadas y nodos huérfanos/incompletos
+            const now = Date.now();
+            const activeList = Object.values(data)
+              .filter((m: any) => {
+                if (!m || !m.id || !m.name || !m.host || !m.size || !m.createdAt) return false;
+                if (m.status === "terminada") return false;
+                if (m.isVip || m.mode === "VIP" || m.isScheduled || m.status === "programada") return false;
+                if (now - m.createdAt > 4 * 3600 * 1000) return false;
+                if (!m.players || Object.keys(m.players).length === 0) return false;
+                return m.status === "abierta" || m.status === "en-juego";
+              })
+              .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
+            setMesas(activeList);
+          } else {
+            setMesas([]);
+          }
+          setLoading(false);
+        },
+        () => {
+          setLoading(false);
+        }
+      );
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
 
   const filteredMesas = useMemo(() => {

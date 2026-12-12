@@ -22,7 +22,7 @@ import {
 } from "@/lib/loot";
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
-import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
@@ -606,54 +606,71 @@ function JugarPage() {
   };
 
   useEffect(() => {
-    const mesaRef = ref(database, `mesas/${id}`);
-    const unsubscribe = onValue(mesaRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        setMesa(data as Mesa);
-        
-        // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
-        setTablasActivas(prev => {
-          if (prev.length > 0) return prev;
-          const allTablas = loadTablas().filter(t => t.size === data.size);
-          try {
-            const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
-            if (savedSelected) {
-              const ids = JSON.parse(savedSelected) as string[];
-              const selected = ids
-                .map(tid => allTablas.find(t => t.id === tid))
-                .filter(Boolean) as Tabla[];
-              if (selected.length >= 1 && selected.length <= MAX_TABLAS) return selected;
-            }
-          } catch {}
-          const remoteTablas = data.players?.[playerKey]?.tablas || data.players?.[userName]?.tablas;
-          if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
-            return remoteTablas.slice(0, MAX_TABLAS);
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    let unsubscribeChat: (() => void) | undefined;
+
+    ensureAuthReady().then(() => {
+      if (!active) return;
+      const mesaRef = ref(database, `mesas/${id}`);
+      unsubscribe = onValue(
+        mesaRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            setMesa(data as Mesa);
+
+            // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
+            setTablasActivas((prev) => {
+              if (prev.length > 0) return prev;
+              const allTablas = loadTablas().filter((t) => t.size === data.size);
+              try {
+                const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
+                if (savedSelected) {
+                  const ids = JSON.parse(savedSelected) as string[];
+                  const selected = ids
+                    .map((tid) => allTablas.find((t) => t.id === tid))
+                    .filter(Boolean) as Tabla[];
+                  if (selected.length >= 1 && selected.length <= MAX_TABLAS) return selected;
+                }
+              } catch {}
+              const remoteTablas = data.players?.[playerKey]?.tablas || data.players?.[userName]?.tablas;
+              if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
+                return remoteTablas.slice(0, MAX_TABLAS);
+              }
+              return allTablas.slice(0, Math.min(allTablas.length, 1));
+            });
+          } else {
+            setMesa(null);
           }
-          return allTablas.slice(0, Math.min(allTablas.length, 1));
-        });
+          setLoading(false);
+        },
+        () => {
+          setLoading(false);
+        }
+      );
 
-      } else {
-        setMesa(null);
-      }
-      setLoading(false);
-    });
-
-    const chatRef = query(ref(database, `mesa_chat/${id}`), limitToLast(80));
-    const unsubscribeChat = onValue(chatRef, (snapshot) => {
-      const msgs = snapshot.val();
-      if (msgs) {
-        const msgList = Object.values(msgs) as ChatMsg[];
-        msgList.sort((a, b) => a.timestamp - b.timestamp);
-        setChatMsgs(msgList);
-      } else {
-        setChatMsgs([]);
-      }
+      const chatRef = query(ref(database, `mesa_chat/${id}`), limitToLast(80));
+      unsubscribeChat = onValue(
+        chatRef,
+        (snapshot) => {
+          const msgs = snapshot.val();
+          if (msgs) {
+            const msgList = Object.values(msgs) as ChatMsg[];
+            msgList.sort((a, b) => a.timestamp - b.timestamp);
+            setChatMsgs(msgList);
+          } else {
+            setChatMsgs([]);
+          }
+        },
+        () => {}
+      );
     });
 
     return () => {
-      unsubscribe();
-      unsubscribeChat();
+      active = false;
+      if (unsubscribe) unsubscribe();
+      if (unsubscribeChat) unsubscribeChat();
     };
   }, [id, playerKey, userName]);
 

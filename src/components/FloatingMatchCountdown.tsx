@@ -3,7 +3,7 @@ import { Crown, Calendar, Clock, X, ChevronRight, Sparkles, Trophy, Minus, Maxim
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import {
   isUserPartOfVipMesa,
   parseScheduledTimestamp,
@@ -58,68 +58,80 @@ export function FloatingMatchCountdown() {
     const currentUser = getCurrentUser();
     const userEmail = (currentUser?.email || "").trim().toLowerCase();
     const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") || "" : "")).trim();
-    const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
 
-    const unsubscribe = onValue(mesasRef, (snapshot) => {
-      const data = snapshot.val();
-      if (!data) {
-        setMatches([]);
-        return;
-      }
-
-      const activeList: ScheduledMatch[] = [];
-      const nowMs = Date.now();
-
-      Object.values(data).forEach((m: any) => {
-        if (!m || !m.id || !m.name) return;
-        const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
-        const hasRemainingVipRounds = Boolean(
-          m.isVip && roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
-        );
-        if (m.status === "terminada" && !hasRemainingVipRounds) return;
-        const isImmediateVip = Boolean(m.isVip && !m.isScheduled);
-        if (!isImmediateVip && (m.status !== "programada" && !m.isScheduled)) return;
-
-        const target = m.isScheduled
-          ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime)
-          : nowMs;
-
-        if (m.isScheduled) {
-          if (!target || target < nowMs - 30 * 60 * 1000) return;
-        } else if (m.createdAt && nowMs - m.createdAt > 24 * 3600 * 1000) {
-          return;
-        }
-
-        const { matched, isHost, playerRecord } = isUserPartOfVipMesa(m, userEmail, userName);
-        if (matched) {
-          let prizeText = "";
-          if (m.rounds && Array.isArray(m.rounds) && m.rounds.length > 0) {
-            const firstPrize = m.rounds[0]?.prize;
-            if (firstPrize) prizeText = firstPrize;
+    ensureAuthReady().then(() => {
+      if (!active) return;
+      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+      unsubscribe = onValue(
+        mesasRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (!data) {
+            setMatches([]);
+            return;
           }
 
-          activeList.push({
-            id: m.id,
-            name: m.name || "Partida Programada",
-            isVip: Boolean(m.isVip),
-            scheduledDate: m.scheduledDate || "",
-            scheduledTime: m.scheduledTime || "",
-            targetTimestamp: target ?? nowMs,
-            roundsCount: m.rounds?.length || 1,
-            totalPrize: prizeText,
-            host: m.host,
-            isHost,
-            registeredPlayerName: playerRecord?.name || userName,
-          });
-        }
-      });
+          const activeList: ScheduledMatch[] = [];
+          const nowMs = Date.now();
 
-      // Sort by soonest match
-      activeList.sort((a, b) => a.targetTimestamp - b.targetTimestamp);
-      setMatches(activeList);
+          Object.values(data).forEach((m: any) => {
+            if (!m || !m.id || !m.name) return;
+            const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+            const hasRemainingVipRounds = Boolean(
+              m.isVip && roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+            );
+            if (m.status === "terminada" && !hasRemainingVipRounds) return;
+            const isImmediateVip = Boolean(m.isVip && !m.isScheduled);
+            if (!isImmediateVip && (m.status !== "programada" && !m.isScheduled)) return;
+
+            const target = m.isScheduled
+              ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime)
+              : nowMs;
+
+            if (m.isScheduled) {
+              if (!target || target < nowMs - 30 * 60 * 1000) return;
+            } else if (m.createdAt && nowMs - m.createdAt > 24 * 3600 * 1000) {
+              return;
+            }
+
+            const { matched, isHost, playerRecord } = isUserPartOfVipMesa(m, userEmail, userName);
+            if (matched) {
+              let prizeText = "";
+              if (m.rounds && Array.isArray(m.rounds) && m.rounds.length > 0) {
+                const firstPrize = m.rounds[0]?.prize;
+                if (firstPrize) prizeText = firstPrize;
+              }
+
+              activeList.push({
+                id: m.id,
+                name: m.name || "Partida Programada",
+                isVip: Boolean(m.isVip),
+                scheduledDate: m.scheduledDate || "",
+                scheduledTime: m.scheduledTime || "",
+                targetTimestamp: target ?? nowMs,
+                roundsCount: m.rounds?.length || 1,
+                totalPrize: prizeText,
+                host: m.host,
+                isHost,
+                registeredPlayerName: playerRecord?.name || userName,
+              });
+            }
+          });
+
+          // Sort by soonest match
+          activeList.sort((a, b) => a.targetTimestamp - b.targetTimestamp);
+          setMatches(activeList);
+        },
+        () => {}
+      );
     });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, [isSuppressedRoute]);
 
   // Pick the soonest match that hasn't been dismissed by the user

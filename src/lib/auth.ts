@@ -45,15 +45,48 @@ export const ADMIN_INITIAL_ACCOUNT: UserAccount = {
   lastLogin: Date.now(),
 };
 
+let authReadyPromise: Promise<boolean> | null = null;
+
+/**
+ * Asegura que Firebase Auth haya terminado de restaurar la sesión o iniciado sesión
+ * anónima antes de leer/escribir en Firebase RTDB (evita PERMISSION_DENIED en frío).
+ */
+export async function ensureAuthReady(): Promise<boolean> {
+  try {
+    if (auth.currentUser) return true;
+    if (authReadyPromise) return await authReadyPromise;
+
+    authReadyPromise = (async () => {
+      try {
+        if (typeof (auth as any).authStateReady === "function") {
+          await Promise.race([
+            (auth as any).authStateReady(),
+            new Promise((resolve) => setTimeout(resolve, 4000)),
+          ]);
+        }
+        if (!auth.currentUser) {
+          await signInAnonymously(auth).catch((err) => {
+            console.warn("[Auth] Anonymous sign-in notice:", err?.code || err?.message || err);
+          });
+        }
+        return Boolean(auth.currentUser);
+      } finally {
+        authReadyPromise = null;
+      }
+    })();
+
+    return await authReadyPromise;
+  } catch {
+    authReadyPromise = null;
+    return Boolean(auth.currentUser);
+  }
+}
+
 /**
  * Asegura que cualquier visitante o invitado tenga una sesión anónima en Firebase
  */
 export function ensureAuthSession(): void {
-  try {
-    if (!auth.currentUser) {
-      signInAnonymously(auth).catch(() => {});
-    }
-  } catch {}
+  ensureAuthReady().catch(() => {});
 }
 
 /**
@@ -281,6 +314,7 @@ export async function loginWithOAuth(
     throw new Error("Por favor ingresa tu nombre de jugador.");
   }
 
+  await ensureAuthReady();
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
   const snapshot = await get(userRef);
@@ -318,12 +352,9 @@ export async function loginWithOAuth(
  */
 export async function loginWithEmail(email: string, password: string): Promise<UserAccount> {
   const cleanEmail = email.trim().toLowerCase();
+  await ensureAuthReady();
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
-
-  if (!auth.currentUser) {
-    await signInAnonymously(auth).catch(() => {});
-  }
 
   let fbAuthSuccess = false;
   try {
@@ -392,6 +423,7 @@ export async function registerWithEmail(
     throw new Error("Por favor ingresa tu nombre de jugador.");
   }
 
+  await ensureAuthReady();
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 

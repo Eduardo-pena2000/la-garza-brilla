@@ -38,7 +38,7 @@ import { database } from "@/lib/firebase";
 import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
-import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
+import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import {
   isValidEmail,
   lookupRegisteredAccountByEmail,
@@ -280,24 +280,40 @@ function CrearSalaVipPage() {
 
   // Fetch host's VIP rooms from Firebase
   useEffect(() => {
-    const mesasRef = query(ref(database, "mesas"), limitToLast(80));
-    const unsubscribe = onValue(mesasRef, (snapshot) => {
-      const data = snapshot.val();
-      if (data) {
-        const list = Object.values(data)
-          .filter(
-            (m: any) =>
-              m.isVip &&
-              (m.host === hostName || (hostEmail && m.hostEmail === hostEmail))
-          )
-          .sort((a: any, b: any) => b.createdAt - a.createdAt);
-        setMyVipRooms(list);
-      } else {
-        setMyVipRooms([]);
-      }
-      setLoadingRooms(false);
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    ensureAuthReady().then(() => {
+      if (!active) return;
+      const mesasRef = query(ref(database, "mesas"), limitToLast(80));
+      unsubscribe = onValue(
+        mesasRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (data) {
+            const list = Object.values(data)
+              .filter(
+                (m: any) =>
+                  m.isVip &&
+                  (m.host === hostName || (hostEmail && m.hostEmail === hostEmail))
+              )
+              .sort((a: any, b: any) => b.createdAt - a.createdAt);
+            setMyVipRooms(list);
+          } else {
+            setMyVipRooms([]);
+          }
+          setLoadingRooms(false);
+        },
+        () => {
+          setLoadingRooms(false);
+        }
+      );
     });
-    return () => unsubscribe();
+
+    return () => {
+      active = false;
+      if (unsubscribe) unsubscribe();
+    };
   }, [hostName, hostEmail]);
 
   // Add registered player(s) by verified account email
@@ -490,7 +506,8 @@ function CrearSalaVipPage() {
 
     setSubmitting(true);
     try {
-      const mesaId = draftMesaId || push(ref(database, "mesas")).key;
+      await ensureAuthReady();
+      const mesaId = push(ref(database, "mesas")).key;
       if (!mesaId) throw new Error("No se pudo generar ID");
       const targetMesaRef = ref(database, `mesas/${mesaId}`);
       const hostKey = getPlayerSessionKey();
@@ -510,7 +527,7 @@ function CrearSalaVipPage() {
         maxPlayers,
         whitelistOnly: true,
         registeredPlayers,
-        inviteTokens: draftInviteTokens,
+        inviteTokens: {},
         rounds,
         currentRound: 1,
         mode: rounds[0]?.mode || "normal",
@@ -1252,18 +1269,15 @@ function CrearSalaVipPage() {
                         </div>
                       )}
 
-                      <VipInviteShareBar
-                        roomId={draftMesaId}
-                        roomName={roomName.trim() || "Sala VIP La Garza"}
-                        isScheduled={isScheduled}
-                        scheduledDate={scheduledDate}
-                        scheduledTime={scheduledTime}
-                        createdBy={hostEmail || hostName}
-                        onTokenGenerated={(t) =>
-                          setDraftInviteTokens((prev) => ({ ...prev, [t.id]: t }))
-                        }
-                        isDraft
-                      />
+                      <div className="rounded-2xl bg-amber-400/10 border border-amber-400/30 p-3.5 text-xs text-amber-100/90 flex items-start gap-2.5">
+                        <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-black text-amber-300">Enlaces únicos por WhatsApp</div>
+                          <p className="text-[11px] text-white/75 mt-0.5 leading-snug">
+                            Al publicar tu Sala VIP en el siguiente paso, se habilitará el botón para mandar enlaces de 1 solo clic por WhatsApp y Redes (así garantizamos que la sala ya exista antes de enviar el link).
+                          </p>
+                        </div>
+                      </div>
                     </section>
                   </div>
                 )}
