@@ -28,7 +28,7 @@ import { getThemedCard } from "@/lib/deckSkins";
 import { ref, push, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
-import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex } from "@/lib/mesaIndex";
 import { loadTablas, MAX_TABLAS, randomCards, TABLAS_KEY, type Mode, type Size, type Tabla } from "@/lib/tablas";
 
@@ -168,6 +168,7 @@ function AbrirMesaPage() {
         tablaIds: selected,
         host: hostName || "Anfitrión",
         hostKey,
+        hostDeviceId: getDeviceId(),
         players: {
           [hostKey]: {
             id: hostKey,

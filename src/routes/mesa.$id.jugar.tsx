@@ -23,7 +23,7 @@ import {
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
@@ -79,7 +79,7 @@ export interface PlayerGameSession {
 }
 interface Mesa {
   id: string; name: string; mode: Mode; size: Size; perPlayer: number; cost?: number; maxPlayers?: number;
-  tablaIds: string[]; host: string; hostKey?: string; status: string; deck?: number[];
+  tablaIds: string[]; host: string; hostKey?: string; hostDeviceId?: string; status: string; deck?: number[];
   drawnIdx?: number; players?: Record<string, PlayerGameSession>; prizePool?: number; serverPaused?: boolean;
   speed?: number;
   winner?: MesaWinner;
@@ -544,12 +544,28 @@ function JugarPage() {
 
   const userName = (user?.name || storedName || "Jugador").trim();
   const myEmail = (user?.email || "").trim().toLowerCase();
-  const playerKey = useMemo(() => getPlayerSessionKey(), []);
+  const deviceId = useMemo(() => getDeviceId(), []);
+  const isInvitedGuest = useMemo(() => {
+    if (mesa?.hostDeviceId && mesa.hostDeviceId !== deviceId) return true;
+    if (typeof window !== "undefined") {
+      if (
+        sessionStorage.getItem(`garza:vip_guest:${id}`) === "true" ||
+        localStorage.getItem(`garza:vip_guest:${id}`) === "true"
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }, [mesa?.hostDeviceId, deviceId, id]);
+  const playerKey = useMemo(() => getPlayerSessionKey(id, isInvitedGuest), [id, isInvitedGuest]);
   const isHost = Boolean(
-    ((typeof window !== "undefined" &&
-      (sessionStorage.getItem(`garza:host:${id}`) === "true" || localStorage.getItem(`garza:host:${id}`) === "true")) ||
-      (myEmail && mesa?.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail)) &&
-    (mesa?.hostKey ? mesa.hostKey === playerKey : mesa?.host === userName)
+    !isInvitedGuest &&
+      (!mesa?.hostDeviceId || mesa.hostDeviceId === deviceId) &&
+      ((typeof window !== "undefined" &&
+        (sessionStorage.getItem(`garza:host:${id}`) === "true" ||
+          localStorage.getItem(`garza:host:${id}`) === "true")) ||
+        (myEmail && mesa?.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail)) &&
+      (mesa?.hostKey ? mesa.hostKey === playerKey : mesa?.host === userName)
   );
 
   // Chunk active boards into pages of 4 (e.g. 8 tablas -> Page 1: 4, Page 2: 4)
@@ -696,6 +712,13 @@ function JugarPage() {
   const isVipAuthorized = useMemo(() => {
     if (!mesa?.isVip) return true;
     if (isHost) return true;
+    if (
+      typeof window !== "undefined" &&
+      (localStorage.getItem(`garza:vip_accepted:${id}`) === "true" ||
+        sessionStorage.getItem(`garza:vip_accepted:${id}`) === "true")
+    ) {
+      return true;
+    }
     const myEmail = (user?.email || "").trim().toLowerCase();
     if (!myEmail) return false;
     if (mesa.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail) return true;
@@ -705,7 +728,7 @@ function JugarPage() {
         ? Object.values(mesa.registeredPlayers as Record<string, any>)
         : [];
     return regList.some((p: any) => p?.email && String(p.email).trim().toLowerCase() === myEmail);
-  }, [mesa?.isVip, mesa?.hostEmail, mesa?.registeredPlayers, isHost, user?.email]);
+  }, [mesa?.isVip, mesa?.hostEmail, mesa?.registeredPlayers, isHost, user?.email, id]);
 
   // Determinar si entra como espectador:
   // 1. Si no ha iniciado la baraja o ya hay ganador, nadie es espectador (todos juegan)

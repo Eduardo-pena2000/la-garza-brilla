@@ -49,6 +49,8 @@ interface VipMenuMatch {
   targetTimestamp: number | null;
   roundsCount: number;
   firstPrize?: string;
+  perPlayer?: number;
+  size?: string;
 }
 
 function MiniTablaThumb() {
@@ -120,6 +122,7 @@ export function InicioView({
   const [publicMesas, setPublicMesas] = useState<any[]>([]);
   const [myVipMatches, setMyVipMatches] = useState<VipMenuMatch[]>([]);
   const [selectedVipMatch, setSelectedVipMatch] = useState<VipMenuMatch | null>(null);
+  const [vipCountOverride, setVipCountOverride] = useState<number | null>(null);
   const [vipNow, setVipNow] = useState(() => Date.now());
   const [pendingJoinMesa, setPendingJoinMesa] = useState<any>(null);
 
@@ -219,6 +222,8 @@ export function InicioView({
                 targetTimestamp: targetTs,
                 roundsCount: roundsArr.length || 1,
                 firstPrize: typeof (roundsArr[0] as any)?.prize === "string" ? (roundsArr[0] as any).prize : undefined,
+                perPlayer: Number(m.perPlayer || 8),
+                size: String(m.size || "4x4"),
               });
             });
 
@@ -1150,10 +1155,90 @@ export function InicioView({
                 </div>
 
                 <div className="space-y-2 pt-1">
+                  {!selectedVipMatch.isHost && (() => {
+                    const maxAllowed = Math.max(1, Math.min(8, selectedVipMatch.perPlayer || 8));
+                    let allTablas: any[] = [];
+                    try {
+                      allTablas = JSON.parse(localStorage.getItem("garza:tablas") || "[]");
+                    } catch {}
+                    const matching = Array.isArray(allTablas)
+                      ? allTablas.filter((t) => !selectedVipMatch.size || t.size === selectedVipMatch.size)
+                      : [];
+                    const currentChosen = (() => {
+                      try {
+                        const raw = localStorage.getItem(`garza:vip_chosen_count:${selectedVipMatch.id}`);
+                        const parsed = raw ? parseInt(raw, 10) : 1;
+                        return Math.max(1, Math.min(maxAllowed, matching.length || maxAllowed, parsed || 1));
+                      } catch {
+                        return 1;
+                      }
+                    })();
+                    return (
+                      <div className="rounded-2xl bg-black/45 border border-amber-400/30 p-3 space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-black text-amber-300 uppercase">¿Cuántas tablas usarás?</span>
+                          <span className="text-white/60 font-bold">Máx. {maxAllowed}</span>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {Array.from({ length: maxAllowed }, (_, i) => i + 1).map((qty) => {
+                            const disabled = matching.length > 0 && qty > matching.length;
+                            const active = vipCountOverride === qty || (vipCountOverride === null && currentChosen === qty);
+                            return (
+                              <button
+                                key={qty}
+                                type="button"
+                                disabled={disabled}
+                                onClick={() => setVipCountOverride(qty)}
+                                className={`py-1.5 rounded-xl text-xs font-black border transition cursor-pointer ${
+                                  disabled
+                                    ? "bg-white/5 border-white/5 text-white/25 opacity-40 cursor-not-allowed"
+                                    : active
+                                      ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                      : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                                }`}
+                              >
+                                {qty}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   <button
                     type="button"
                     onClick={() => {
                       const targetId = selectedVipMatch.id;
+                      if (!selectedVipMatch.isHost) {
+                        const maxAllowed = Math.max(1, Math.min(8, selectedVipMatch.perPlayer || 8));
+                        let allTablas: any[] = [];
+                        try {
+                          allTablas = JSON.parse(localStorage.getItem("garza:tablas") || "[]");
+                        } catch {}
+                        const matching = Array.isArray(allTablas)
+                          ? allTablas.filter((t) => !selectedVipMatch.size || t.size === selectedVipMatch.size)
+                          : [];
+                        const savedRaw = localStorage.getItem(`garza:vip_chosen_count:${targetId}`);
+                        const chosen = Math.max(
+                          1,
+                          Math.min(
+                            maxAllowed,
+                            matching.length || maxAllowed,
+                            vipCountOverride ?? (savedRaw ? parseInt(savedRaw, 10) || 1 : 1)
+                          )
+                        );
+                        try {
+                          localStorage.setItem(`garza:vip_chosen_count:${targetId}`, String(chosen));
+                          if (matching.length > 0) {
+                            localStorage.setItem(
+                              `garza:selectedTablas:${targetId}`,
+                              JSON.stringify(matching.slice(0, chosen).map((t) => t.id))
+                            );
+                          }
+                        } catch {}
+                      }
+                      setVipCountOverride(null);
                       setSelectedVipMatch(null);
                       navigate({ to: "/mesa/$id", params: { id: targetId } });
                     }}

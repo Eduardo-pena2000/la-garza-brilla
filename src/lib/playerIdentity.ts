@@ -1,6 +1,7 @@
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 
 const SESSION_PLAYER_KEY = "garza:player_key";
+const DEVICE_ID_KEY = "garza:device_id";
 
 /**
  * Sanitizes any string so it is 100% safe as a Firebase RTDB key
@@ -16,29 +17,59 @@ export function sanitizeFirebaseKey(raw: string): string {
 }
 
 /**
- * Returns a stable, unique, Firebase-safe key for the current player session.
- * - Registered users get a deterministic key from their encoded email (`u_<emailKey>`),
- *   so reconnects preserve their exact slot.
- * - Guests get a unique per-tab session key stored in sessionStorage (`g_<rand>`),
- *   so two guests with the same display name (e.g. "Juan") never overwrite each other.
+ * Returns a persistent per-browser/per-device identifier so host vs. guest
+ * devices are strictly distinguished even if tested with the same account.
  */
-export function getPlayerSessionKey(): string {
+export function getDeviceId(): string {
+  if (typeof window === "undefined") return "server_dev";
+  try {
+    const existing = localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && existing.trim().length > 0) {
+      return sanitizeFirebaseKey(existing);
+    }
+    const generated = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    localStorage.setItem(DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return `dev_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+/**
+ * Returns a stable, unique, Firebase-safe key for the current player session.
+ * When `forceGuest` is true (or `garza:vip_guest:${mesaId}` is set), isolates the
+ * key with the device suffix so a guest can never collide with the host's key.
+ */
+export function getPlayerSessionKey(mesaId?: string, forceGuest?: boolean): string {
   if (typeof window === "undefined") return "server_player";
 
   try {
     const user = getCurrentUser();
+    let baseKey: string;
     if (user?.email) {
-      return `u_${sanitizeFirebaseKey(encodeEmailKey(user.email))}`;
+      baseKey = `u_${sanitizeFirebaseKey(encodeEmailKey(user.email))}`;
+    } else {
+      const existing = sessionStorage.getItem(SESSION_PLAYER_KEY);
+      if (existing && existing.trim().length > 0) {
+        baseKey = sanitizeFirebaseKey(existing);
+      } else {
+        baseKey = `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem(SESSION_PLAYER_KEY, baseKey);
+      }
     }
 
-    const existing = sessionStorage.getItem(SESSION_PLAYER_KEY);
-    if (existing && existing.trim().length > 0) {
-      return sanitizeFirebaseKey(existing);
+    const isMarkedGuest =
+      Boolean(forceGuest) ||
+      (Boolean(mesaId) &&
+        (sessionStorage.getItem(`garza:vip_guest:${mesaId}`) === "true" ||
+          localStorage.getItem(`garza:vip_guest:${mesaId}`) === "true"));
+
+    if (isMarkedGuest) {
+      const devSuffix = getDeviceId().slice(-6);
+      return sanitizeFirebaseKey(`${baseKey}_g_${devSuffix}`);
     }
 
-    const generated = `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-    sessionStorage.setItem(SESSION_PLAYER_KEY, generated);
-    return generated;
+    return baseKey;
   } catch {
     return `g_${Math.random().toString(36).slice(2, 10)}`;
   }

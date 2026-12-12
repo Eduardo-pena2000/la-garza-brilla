@@ -35,7 +35,7 @@ import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { ref, push, set, onValue, remove, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
@@ -130,7 +130,7 @@ const TOURNAMENT_PRESETS: TournamentPreset[] = [
 const WIZARD_STEPS: { id: WizardStep; label: string }[] = [
   { id: 0, label: "Sala" },
   { id: 1, label: "Rondas" },
-  { id: 2, label: "Invitados" },
+  { id: 2, label: "Capacidad" },
   { id: 3, label: "Revisar" },
 ];
 
@@ -205,7 +205,7 @@ function CrearSalaVipPage() {
   const [scheduledTime, setScheduledTime] = useState("20:00");
   const [maxPlayers, setMaxPlayers] = useState(16);
   const size: Size = "4x4";
-  const [perPlayer, setPerPlayer] = useState(2);
+  const [perPlayer, setPerPlayer] = useState(4);
   const [draftInviteTokens, setDraftInviteTokens] = useState<Record<string, VipInviteToken>>({});
   const [roomToDelete, setRoomToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deletingRoom, setDeletingRoom] = useState(false);
@@ -511,6 +511,7 @@ function CrearSalaVipPage() {
       if (!mesaId) throw new Error("No se pudo generar ID");
       const targetMesaRef = ref(database, `mesas/${mesaId}`);
       const hostKey = getPlayerSessionKey();
+      const hostDeviceId = getDeviceId();
 
       const vipMesaData = {
         id: mesaId,
@@ -518,6 +519,7 @@ function CrearSalaVipPage() {
         isVip: true,
         host: hostName,
         hostKey,
+        hostDeviceId,
         ...(hostEmail ? { hostEmail } : {}),
         hostVip: true,
         status: isScheduled ? "programada" : "abierta",
@@ -526,13 +528,13 @@ function CrearSalaVipPage() {
         scheduledTime: isScheduled ? scheduledTime : null,
         maxPlayers,
         whitelistOnly: true,
-        registeredPlayers,
+        registeredPlayers: [],
         inviteTokens: {},
         rounds,
         currentRound: 1,
         mode: rounds[0]?.mode || "normal",
         size,
-        perPlayer: 8,
+        perPlayer,
         cost: 0,
         locked: false,
         password: "",
@@ -558,22 +560,11 @@ function CrearSalaVipPage() {
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
         sessionStorage.setItem(`garza:host:${mesaId}`, "true");
+        localStorage.removeItem(`garza:vip_guest:${mesaId}`);
+        sessionStorage.removeItem(`garza:vip_guest:${mesaId}`);
       } catch {}
 
-      setSuccessModal({
-        id: mesaId,
-        name: roomName.trim(),
-        isScheduled,
-        scheduledDate,
-        scheduledTime,
-      });
-      setDraftInviteTokens({});
-
-      try {
-        setDraftMesaId(push(ref(database, "mesas")).key || `vip_${Date.now()}`);
-      } catch {
-        setDraftMesaId(`vip_${Date.now()}`);
-      }
+      navigate({ to: "/mesa/$id", params: { id: mesaId } });
     } catch (err) {
       console.error(err);
       setFormError("Error al crear la sala VIP. Inténtalo de nuevo.");
@@ -1182,103 +1173,46 @@ function CrearSalaVipPage() {
                       </div>
                     </section>
 
-                    {/* Registered Players by Account Email + Single-Use Social Invite Link */}
-                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3.5">
+                    {/* Max Tables Per Player */}
+                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                          <Mail className="w-3.5 h-3.5" />
-                          Invitados por correo ({registeredPlayers.length}/{maxPlayers})
+                        <span className="text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                          <LayoutGrid className="w-4 h-4" /> Límite de tablas por jugador
                         </span>
-                        {registeredPlayers.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setRegisteredPlayers([])}
-                            className="text-[11px] font-bold text-red-400 hover:underline cursor-pointer"
-                          >
-                            Limpiar
-                          </button>
-                        )}
+                        <span className="text-sm font-black text-white bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 rounded-full">
+                          Máx. {perPlayer} {perPlayer === 1 ? "tabla" : "tablas"}
+                        </span>
                       </div>
-
-                      <div className="flex gap-2">
-                        <input
-                          type="email"
-                          value={newPlayerEmail}
-                          onChange={(e) => {
-                            setNewPlayerEmail(e.target.value);
-                            if (formError) setFormError(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddPlayer();
-                            }
-                          }}
-                          placeholder="correo@ejemplo.com"
-                          className="flex-1 rounded-2xl bg-white/10 px-4 py-2.5 text-sm text-white placeholder-white/40 border border-white/15 focus:outline-none focus:border-amber-400"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddPlayer}
-                          disabled={checkingEmail}
-                          className="px-4 py-2.5 rounded-2xl bg-amber-400 text-slate-950 font-black text-xs flex items-center gap-1.5 active:scale-95 transition cursor-pointer shrink-0 disabled:opacity-60"
-                        >
-                          {checkingEmail ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <UserPlus className="w-4 h-4" />
-                          )}
-                          <span>{checkingEmail ? "Validando..." : "Añadir"}</span>
-                        </button>
-                      </div>
-                      <p className="text-[10px] text-white/55">
-                        Ingresa el correo electrónico de cada jugador (debe tener una cuenta creada en la aplicación).
+                      <p className="text-[11px] text-white/60">
+                        Los invitados elegirán con cuántas tablas jugar (hasta {perPlayer}) al aceptar tu enlace.
                       </p>
-
-                      {registeredPlayers.length > 0 && (
-                        <div className="flex flex-wrap gap-2 max-h-48 overflow-y-auto pt-1">
-                          {registeredPlayers.map((player) => (
-                            <div
-                              key={player.id}
-                              className="inline-flex items-center gap-2 rounded-2xl bg-white/[0.08] pl-2 pr-2.5 py-1.5 border border-amber-400/25 text-xs"
-                            >
-                              <span className="w-6 h-6 rounded-full bg-amber-400/25 text-amber-300 font-black flex items-center justify-center text-[10px] shrink-0">
-                                {player.name.charAt(0).toUpperCase()}
-                              </span>
-                              <div className="min-w-0 leading-tight">
-                                <div className="font-bold text-white max-w-[140px] truncate flex items-center gap-1">
-                                  <span className="truncate">{player.name}</span>
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                                </div>
-                                {player.email && (
-                                  <div className="text-[10px] text-amber-200/75 max-w-[160px] truncate">
-                                    {player.email}
-                                  </div>
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleRemovePlayer(player.id)}
-                                className="text-white/45 hover:text-red-400 transition cursor-pointer ml-0.5"
-                                aria-label={`Quitar a ${player.name}`}
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      <div className="rounded-2xl bg-amber-400/10 border border-amber-400/30 p-3.5 text-xs text-amber-100/90 flex items-start gap-2.5">
-                        <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-black text-amber-300">Enlaces únicos por WhatsApp</div>
-                          <p className="text-[11px] text-white/75 mt-0.5 leading-snug">
-                            Al publicar tu Sala VIP en el siguiente paso, se habilitará el botón para mandar enlaces de 1 solo clic por WhatsApp y Redes (así garantizamos que la sala ya exista antes de enviar el link).
-                          </p>
-                        </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => (
+                          <button
+                            key={qty}
+                            type="button"
+                            onClick={() => setPerPlayer(qty)}
+                            className={`py-2.5 rounded-xl text-xs font-black border transition cursor-pointer ${
+                              perPlayer === qty
+                                ? "bg-amber-400 text-slate-950 border-amber-300"
+                                : "bg-white/5 border-white/10 text-white/70 hover:text-white"
+                            }`}
+                          >
+                            {qty}
+                          </button>
+                        ))}
                       </div>
                     </section>
+
+                    <div className="rounded-2xl bg-amber-400/10 border border-amber-400/30 p-3.5 text-xs text-amber-100/90 flex items-start gap-2.5">
+                      <Sparkles className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-black text-amber-300">Invita desde el Pre-Lobby VIP</div>
+                        <p className="text-[11px] text-white/75 mt-0.5 leading-snug">
+                          Al crear la sala entrarás directo al Pre-Lobby VIP, donde podrás enviar enlaces únicos de 1 clic por WhatsApp a tus amigos.
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 )}
 
@@ -1326,7 +1260,7 @@ function CrearSalaVipPage() {
                         </div>
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Tablas</div>
-                          <div className="text-xs font-black text-amber-300 mt-0.5">1–8 × {size}</div>
+                          <div className="text-xs font-black text-amber-300 mt-0.5">1–{perPlayer} × {size}</div>
                         </div>
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Acceso</div>
@@ -1384,42 +1318,8 @@ function CrearSalaVipPage() {
                         </div>
                       </div>
 
-                      {/* Guests Preview */}
-                      <div className="space-y-2 pt-1 border-t border-white/10">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-black uppercase tracking-wider text-white/75 flex items-center gap-1.5">
-                            <Users className="w-3.5 h-3.5 text-amber-400" /> Invitados ({registeredPlayers.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setWizardStep(2)}
-                            className="text-[11px] font-bold text-amber-300 hover:underline cursor-pointer"
-                          >
-                            Editar invitados
-                          </button>
-                        </div>
-
-                        {registeredPlayers.length === 0 ? (
-                          <p className="text-[11px] text-white/55">
-                            Sin pre-registro. Podrás compartir el código de invitación al crearla.
-                          </p>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {registeredPlayers.slice(0, 8).map((p) => (
-                              <span
-                                key={p.id}
-                                className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/10 text-[11px] font-bold text-white"
-                              >
-                                {p.name}
-                              </span>
-                            ))}
-                            {registeredPlayers.length > 8 && (
-                              <span className="px-2.5 py-0.5 rounded-full bg-amber-400/15 text-[11px] font-black text-amber-300">
-                                +{registeredPlayers.length - 8} más
-                              </span>
-                            )}
-                          </div>
-                        )}
+                      <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 text-[11px] text-white/75">
+                        Al crear la sala entrarás al <strong className="text-amber-300">Pre-Lobby VIP</strong> para enviar tus enlaces únicos de invitación.
                       </div>
                     </section>
                   </div>
