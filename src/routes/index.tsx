@@ -53,7 +53,7 @@ function LoginPage() {
 
   const handleAuthSuccess = (_user: UserAccount) => {
     if (redirectTarget) {
-      window.location.href = redirectTarget;
+      navigate({ href: redirectTarget });
     } else {
       navigate({ to: "/menu" });
     }
@@ -178,7 +178,7 @@ function LoginPage() {
           loginAsGuest(name);
           setAskName(false);
           if (redirectTarget) {
-            window.location.href = redirectTarget;
+            navigate({ href: redirectTarget });
           } else {
             navigate({ to: "/menu" });
           }

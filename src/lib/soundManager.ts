@@ -169,14 +169,17 @@ class SoundManager {
     const el = this.getOrCreateVoiceAudioEl();
     if (el && !this.htmlAudioUnlocked && el.paused) {
       try {
+        const tokenBefore = this.voicePlayToken;
         el.muted = true;
         el.src = SILENT_WAV_DATA_URI;
         const p = el.play();
         if (p && typeof p.then === "function") {
           p.then(() => {
             try {
-              el.pause();
-              el.currentTime = 0;
+              if (this.voicePlayToken === tokenBefore && el.src === SILENT_WAV_DATA_URI) {
+                el.pause();
+                el.currentTime = 0;
+              }
               el.muted = false;
             } catch {}
             this.htmlAudioUnlocked = true;
@@ -492,13 +495,13 @@ class SoundManager {
     };
 
     if (this.isIOS) {
-      const res = await playHtmlAndWait(primaryUrl);
-      if (res === "ok" || token !== this.voicePlayToken) return;
-      if (res === "error" && primaryUrl !== fallbackUrl) {
-        const fb = await playHtmlAndWait(fallbackUrl);
-        if (fb === "ok" || token !== this.voicePlayToken) return;
+      let finalRes = await playHtmlAndWait(primaryUrl);
+      if (finalRes === "ok" || token !== this.voicePlayToken) return;
+      if (finalRes === "error" && primaryUrl !== fallbackUrl) {
+        finalRes = await playHtmlAndWait(fallbackUrl);
+        if (finalRes === "ok" || token !== this.voicePlayToken) return;
       }
-      if (res === "blocked") {
+      if (finalRes === "blocked") {
         this.pendingVoice = { cardNumber: 0, voice, volume, timestamp: Date.now() };
         this.setAudioBlocked(true);
         return;
@@ -547,13 +550,13 @@ class SoundManager {
     }
 
     if (token !== this.voicePlayToken) return;
-    const htmlRes = await playHtmlAndWait(primaryUrl);
-    if (htmlRes === "ok" || token !== this.voicePlayToken) return;
-    if (htmlRes === "error" && primaryUrl !== fallbackUrl) {
-      const fb = await playHtmlAndWait(fallbackUrl);
-      if (fb === "ok" || token !== this.voicePlayToken) return;
+    let finalHtmlRes = await playHtmlAndWait(primaryUrl);
+    if (finalHtmlRes === "ok" || token !== this.voicePlayToken) return;
+    if (finalHtmlRes === "error" && primaryUrl !== fallbackUrl) {
+      finalHtmlRes = await playHtmlAndWait(fallbackUrl);
+      if (finalHtmlRes === "ok" || token !== this.voicePlayToken) return;
     }
-    if (htmlRes === "blocked") {
+    if (finalHtmlRes === "blocked") {
       this.pendingVoice = { cardNumber: 0, voice, volume, timestamp: Date.now() };
       this.setAudioBlocked(true);
       return;

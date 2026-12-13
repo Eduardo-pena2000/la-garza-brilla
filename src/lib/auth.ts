@@ -3,10 +3,14 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInAnonymously,
+  signInWithPopup,
+  GoogleAuthProvider,
+  OAuthProvider,
   signOut as fbSignOut,
   deleteUser,
 } from "firebase/auth";
 import { database, auth } from "@/lib/firebase";
+import { identifyPurchasesUser, logoutPurchasesUser } from "@/lib/purchases";
 
 export interface UserAccount {
   id: string;
@@ -19,6 +23,11 @@ export interface UserAccount {
   equippedDeck: string;
   equippedWallpaper: string;
   equippedMarker: string;
+  chestInventory?: any[];
+  rouletteCooldown?: number;
+  onboardingRouletteDone?: boolean;
+  dailyAdCount?: number;
+  dailyAdDate?: string;
   tablas?: any[];
   authProvider?: "email" | "google" | "apple";
   createdAt: number;
@@ -26,24 +35,11 @@ export interface UserAccount {
 }
 
 const CURRENT_USER_KEY = "garza:user";
+const DEFAULT_OWNED = ["wp_clasico", "deck_clasica", "marker_frijol"];
 
 export function encodeEmailKey(email: string): string {
   return email.trim().toLowerCase().replace(/\./g, "_").replace(/@/g, "_at_");
 }
-
-export const ADMIN_INITIAL_ACCOUNT: UserAccount = {
-  id: "usr_jeff_admin",
-  email: "omgiscooljeff21@gmail.com",
-  name: "Eduardo Alejandro (Jeff)",
-  isVip: true,
-  coins: 500,
-  owned: ["wp_clasico", "deck_clasica", "marker_frijol"],
-  equippedDeck: "deck_clasica",
-  equippedWallpaper: "wp_clasico",
-  equippedMarker: "marker_frijol",
-  createdAt: 1730000000000,
-  lastLogin: Date.now(),
-};
 
 let authReadyPromise: Promise<boolean> | null = null;
 
@@ -112,51 +108,54 @@ export function isGuestSession(): boolean {
   return sessionStorage.getItem("garza:is_guest") === "true";
 }
 
+function purgePerRoomStorageKeys(): void {
+  if (typeof window === "undefined") return;
+  const prefixes = [
+    "garza:selectedTablas:",
+    "garza:host:",
+    "garza:registered:",
+    "garza:vip_guest:",
+    "garza:vip_accepted:",
+    "garza:vip_chosen_count:",
+    "garza:invite_tab:",
+    "garza:win_claimed:",
+  ];
+  try {
+    Object.keys(localStorage).forEach((k) => {
+      if (prefixes.some((p) => k.startsWith(p))) localStorage.removeItem(k);
+    });
+    Object.keys(sessionStorage).forEach((k) => {
+      if (prefixes.some((p) => k.startsWith(p))) sessionStorage.removeItem(k);
+    });
+  } catch {
+    // ignore
+  }
+}
+
 /**
- * Limpia todos los datos efímeros de localStorage para garantizar una sesión de invitado limpia
+ * Limpia todos los datos efímeros de localStorage/sessionStorage para garantizar una sesión limpia
  */
 export function resetEphemeralLocalState(): void {
   if (typeof window === "undefined") return;
   try {
-    const keysToRemove = [
-      CURRENT_USER_KEY,
-      "garza:name",
-      "garza:coins",
-      "garza:vip",
-      "garza:tablas",
-      "garza:owned",
-      "garza:equipped_deck",
-      "garza:equipped_wallpaper",
-      "garza:equipped_marker",
-      "garza:settings",
-      "garza:chest_inventory",
-      "garza:roulette_cooldown",
-      "garza:loot_history",
-      "garza:last_free_chest",
-      "garza:onboarding_roulette_pending",
-      "garza:onboarding_roulette_done",
-      "garza:countdown_minimized",
-    ];
-    keysToRemove.forEach((k) => {
-      localStorage.removeItem(k);
-      sessionStorage.removeItem(k);
-    });
-
+    const keepKeys = new Set(["garza:device_id", "garza:tab_id"]);
     Object.keys(localStorage).forEach((k) => {
-      if (
-        k.startsWith("garza:selectedTablas:") ||
-        k.startsWith("garza:host:") ||
-        k.startsWith("garza:registered:")
-      ) {
+      if (k.startsWith("garza:") && !keepKeys.has(k)) {
         localStorage.removeItem(k);
+      }
+    });
+    Object.keys(sessionStorage).forEach((k) => {
+      if (k.startsWith("garza:") && !keepKeys.has(k)) {
+        sessionStorage.removeItem(k);
       }
     });
 
     localStorage.setItem("garza:coins", "0");
     localStorage.setItem("garza:vip", "false");
-    localStorage.setItem("garza:owned", JSON.stringify(["wp_clasico", "deck_clasica", "marker_frijol"]));
+    localStorage.setItem("garza:owned", JSON.stringify(DEFAULT_OWNED));
     localStorage.setItem("garza:equipped_deck", "deck_clasica");
     localStorage.setItem("garza:equipped_wallpaper", "wp_clasico");
+    localStorage.setItem("garza:equipped_marker", "marker_frijol");
 
     window.dispatchEvent(new Event("garza:auth-updated"));
     window.dispatchEvent(new Event("garza:coins-updated"));
@@ -190,15 +189,13 @@ export function cleanupStaleGuestDataIfNeeded(): void {
  */
 export function loginAsGuest(guestName: string): void {
   try {
-    const cleanName = guestName.trim() || "Invitado";
+    const trimmed = guestName.trim();
+    const cleanName =
+      trimmed.length > 0 ? trimmed : `Invitado #${Math.floor(1000 + Math.random() * 9000)}`;
 
-    // Autenticar anónimamente en Firebase para que tenga un UID seguro
     signInAnonymously(auth).catch(() => {});
-
-    // Limpiar cualquier resto anterior (tapetes, tablas, ruleta, ajustes)
     resetEphemeralLocalState();
 
-    // Marcar sesión de invitado activa
     sessionStorage.setItem("garza:session_active", "true");
     sessionStorage.setItem("garza:is_guest", "true");
     sessionStorage.setItem("garza:name", cleanName);
@@ -232,7 +229,8 @@ export function applyUserSession(user: UserAccount): void {
       sessionStorage.removeItem("garza:is_guest");
     }
 
-    // Limpiar restos locales previos antes de aplicar la cuenta
+    purgePerRoomStorageKeys();
+
     [
       "garza:tablas",
       "garza:settings",
@@ -241,24 +239,48 @@ export function applyUserSession(user: UserAccount): void {
       "garza:loot_history",
       "garza:onboarding_roulette_pending",
       "garza:onboarding_roulette_done",
-      "garza:equipped_marker",
-      "garza:equipped_wallpaper",
+      "garza:daily_ad_count",
+      "garza:daily_ad_date",
     ].forEach((k) => {
       localStorage.removeItem(k);
       sessionStorage.removeItem(k);
     });
 
-    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify(user));
+    const normalizedOwned = Array.from(
+      new Set([...DEFAULT_OWNED, ...(Array.isArray(user.owned) ? user.owned : [])])
+    );
+
+    localStorage.setItem(CURRENT_USER_KEY, JSON.stringify({ ...user, owned: normalizedOwned }));
     localStorage.setItem("garza:name", user.name);
     localStorage.setItem("garza:vip", user.isVip ? "true" : "false");
-    localStorage.setItem("garza:coins", (user.coins || 0).toString());
-    localStorage.setItem("garza:owned", JSON.stringify(user.owned || ["wp_clasico", "deck_clasica", "marker_frijol"]));
+    localStorage.setItem("garza:coins", String(Math.max(0, Number(user.coins) || 0)));
+    localStorage.setItem("garza:owned", JSON.stringify(normalizedOwned));
     localStorage.setItem("garza:equipped_deck", user.equippedDeck || "deck_clasica");
     localStorage.setItem("garza:equipped_wallpaper", user.equippedWallpaper || "wp_clasico");
+    localStorage.setItem("garza:equipped_marker", user.equippedMarker || "marker_frijol");
 
+    if (Array.isArray(user.chestInventory)) {
+      localStorage.setItem("garza:chest_inventory", JSON.stringify(user.chestInventory));
+    }
+    if (typeof user.rouletteCooldown === "number" && user.rouletteCooldown > 0) {
+      localStorage.setItem("garza:roulette_cooldown", String(user.rouletteCooldown));
+    }
+    if (user.onboardingRouletteDone) {
+      localStorage.setItem("garza:onboarding_roulette_done", "true");
+    }
+    if (typeof user.dailyAdCount === "number") {
+      localStorage.setItem("garza:daily_ad_count", String(user.dailyAdCount));
+    }
+    if (typeof user.dailyAdDate === "string") {
+      localStorage.setItem("garza:daily_ad_date", user.dailyAdDate);
+    }
     if (user.tablas && Array.isArray(user.tablas) && user.tablas.length > 0) {
       localStorage.setItem("garza:tablas", JSON.stringify(user.tablas));
       localStorage.setItem("garza:onboarding_roulette_done", "true");
+    }
+
+    if (user.email) {
+      identifyPurchasesUser(encodeEmailKey(user.email)).catch(() => {});
     }
 
     window.dispatchEvent(new Event("garza:tablas-updated"));
@@ -268,6 +290,7 @@ export function applyUserSession(user: UserAccount): void {
     window.dispatchEvent(new Event("garza:coins-updated"));
     window.dispatchEvent(new Event("garza:deck-updated"));
     window.dispatchEvent(new Event("garza:wallpaper-updated"));
+    window.dispatchEvent(new Event("garza:loot-updated"));
     window.dispatchEvent(new Event("garza:auth-updated"));
   } catch (e) {
     console.error("Error setting user session", e);
@@ -275,46 +298,35 @@ export function applyUserSession(user: UserAccount): void {
 }
 
 /**
- * Inicializar y asegurar que la cuenta principal VIP exista en Firebase Cloud
+ * Iniciar sesión o registrarse con proveedor OAuth real (Google / Apple via Firebase Auth)
  */
-export async function ensureAdminAccountProvisioned(): Promise<void> {
+export async function loginWithOAuth(provider: "google" | "apple"): Promise<UserAccount> {
+  const authProvider =
+    provider === "google" ? new GoogleAuthProvider() : new OAuthProvider("apple.com");
+
+  let cred;
   try {
-    const key = encodeEmailKey(ADMIN_INITIAL_ACCOUNT.email);
-    const userRef = ref(database, `users/${key}`);
-    const snapshot = await get(userRef);
-
-    if (!snapshot.exists()) {
-      await set(userRef, ADMIN_INITIAL_ACCOUNT);
-    } else {
-      const existing = snapshot.val();
-      await update(userRef, {
-        owned: Array.from(new Set([...(existing.owned || []), ...ADMIN_INITIAL_ACCOUNT.owned])),
-      });
+    cred = await signInWithPopup(auth, authProvider);
+  } catch (err: any) {
+    const code = err?.code || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw new Error("Inicio de sesión cancelado.");
     }
-  } catch (err) {
-    console.warn("Could not sync admin account with Firebase (offline fallback active):", err);
-  }
-}
-
-/**
- * Iniciar sesión o registrarse con proveedor OAuth (Google / Apple)
- */
-export async function loginWithOAuth(
-  provider: "google" | "apple",
-  email: string,
-  name: string
-): Promise<UserAccount> {
-  const cleanEmail = email.trim().toLowerCase();
-  const cleanName = name.trim();
-
-  if (!cleanEmail || !cleanEmail.includes("@")) {
-    throw new Error("Por favor ingresa un correo electrónico válido.");
-  }
-  if (!cleanName) {
-    throw new Error("Por favor ingresa tu nombre de jugador.");
+    if (code === "auth/operation-not-allowed") {
+      throw new Error(
+        `El acceso con ${provider === "google" ? "Google" : "Apple"} aún no está habilitado en Firebase. Inicia sesión con tu correo y contraseña.`
+      );
+    }
+    throw new Error(err?.message || "No se pudo completar el inicio de sesión.");
   }
 
-  await ensureAuthReady();
+  const fbUser = cred.user;
+  const cleanEmail = (fbUser.email || "").trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new Error("El proveedor no devolvió un correo electrónico verificado.");
+  }
+  const cleanName = (fbUser.displayName || cleanEmail.split("@")[0] || "Jugador").trim();
+
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
   const snapshot = await get(userRef);
@@ -322,17 +334,17 @@ export async function loginWithOAuth(
   let user: UserAccount;
   if (snapshot.exists()) {
     user = snapshot.val() as UserAccount;
-    user.name = cleanName || user.name;
+    user.name = user.name || cleanName;
     user.lastLogin = Date.now();
-    await update(userRef, { lastLogin: user.lastLogin, name: user.name }).catch(() => {});
+    await update(userRef, { lastLogin: user.lastLogin }).catch(() => {});
   } else {
     user = {
-      id: `usr_${provider}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: fbUser.uid,
       email: cleanEmail,
       name: cleanName,
       isVip: false,
       coins: 0,
-      owned: ["wp_clasico", "deck_clasica", "marker_frijol"],
+      owned: [...DEFAULT_OWNED],
       equippedDeck: "deck_clasica",
       equippedWallpaper: "wp_clasico",
       equippedMarker: "marker_frijol",
@@ -352,6 +364,10 @@ export async function loginWithOAuth(
  */
 export async function loginWithEmail(email: string, password: string): Promise<UserAccount> {
   const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    throw new Error("Por favor ingresa tu correo y contraseña.");
+  }
+
   await ensureAuthReady();
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
@@ -363,37 +379,34 @@ export async function loginWithEmail(email: string, password: string): Promise<U
   } catch (authErr: any) {
     const code = authErr?.code || "";
     if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
-      throw new Error("Contraseña incorrecta. Por favor verifica tus datos.");
+      throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
     }
-    console.warn("[Auth] Firebase Auth notice (fallback active):", authErr?.message || authErr);
+    if (code === "auth/too-many-requests") {
+      throw new Error("Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo.");
+    }
   }
 
-  // Buscar perfil en Firebase RTDB
   const snapshot = await get(userRef);
-
   if (!snapshot.exists()) {
     throw new Error("No existe ninguna cuenta registrada con este correo electrónico.");
   }
 
   const userData = snapshot.val() as UserAccount;
 
-  // Si no se autenticó por Firebase Auth (ej. cuenta previa o antes de activar Auth en consola):
   if (!fbAuthSuccess) {
-    if (userData.password) {
-      if (userData.password !== password) {
-        throw new Error("Contraseña incorrecta. Por favor verifica tus datos.");
-      }
-      // Auto-migrar cuenta heredada a Firebase Auth seguro
+    // Solo permitir migración si existe contraseña heredada explícita que coincida exactamente
+    if (Boolean(userData.password) && userData.password === password) {
       try {
         await createUserWithEmailAndPassword(auth, cleanEmail, password);
         await update(userRef, { password: null });
-      } catch {}
+      } catch {
+        throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
+      }
+    } else {
+      throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
     }
-  } else {
-    // Si ya inició con Firebase Auth y aún quedaba contraseña vieja en RTDB, purgarla:
-    if (userData.password) {
-      update(userRef, { password: null }).catch(() => {});
-    }
+  } else if (userData.password) {
+    update(userRef, { password: null }).catch(() => {});
   }
 
   userData.lastLogin = Date.now();
@@ -403,7 +416,7 @@ export async function loginWithEmail(email: string, password: string): Promise<U
 }
 
 /**
- * Registrar nueva cuenta con Correo y Contraseña (Cifrado seguro mediante Firebase Auth)
+ * Registrar nueva cuenta con Correo y Contraseña (Firebase Auth obligatorio)
  */
 export async function registerWithEmail(
   email: string,
@@ -427,17 +440,12 @@ export async function registerWithEmail(
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 
-  if (!auth.currentUser) {
-    await signInAnonymously(auth).catch(() => {});
-  }
-
-  // Verificar si ya existe en la base de datos
   const snapshot = await get(userRef);
   if (snapshot.exists()) {
     throw new Error("Ya existe una cuenta con este correo. Inicia sesión en su lugar.");
   }
 
-  let firebaseUid: string | null = null;
+  let firebaseUid: string;
   try {
     const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
     firebaseUid = cred.user.uid;
@@ -452,10 +460,9 @@ export async function registerWithEmail(
     if (code === "auth/invalid-email") {
       throw new Error("Por favor ingresa un correo electrónico válido.");
     }
-    console.warn("[Auth] Firebase Auth creation notice (fallback active):", authErr?.message || authErr);
+    throw new Error("No se pudo crear la cuenta en el servidor. Intenta de nuevo.");
   }
 
-  // Si viene de sesión de invitado activa, conservar sus tablas y monedas ganadas en el onboarding
   let guestTablas: any[] | undefined;
   let guestCoins = 0;
   if (isGuestSession()) {
@@ -474,15 +481,13 @@ export async function registerWithEmail(
     } catch {}
   }
 
-  // Nueva cuenta: inicia con 0 monedas (o saldo de invitado si acaba de jugar el onboarding).
-  // IMPORTANTE: NUNCA se guarda la contraseña en texto plano en la base de datos.
   const newAccount: UserAccount = {
-    id: firebaseUid || `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    id: firebaseUid,
     email: cleanEmail,
     name: cleanName,
     isVip: false,
     coins: guestCoins,
-    owned: ["wp_clasico", "deck_clasica", "marker_frijol"],
+    owned: [...DEFAULT_OWNED],
     equippedDeck: "deck_clasica",
     equippedWallpaper: "wp_clasico",
     equippedMarker: "marker_frijol",
@@ -502,8 +507,8 @@ export async function registerWithEmail(
  */
 export function logoutUser(): void {
   try {
+    logoutPurchasesUser().catch(() => {});
     fbSignOut(auth).catch(() => {});
-    // Re-crear sesión anónima segura para navegación como invitado
     signInAnonymously(auth).catch(() => {});
 
     sessionStorage.removeItem("garza:session_active");
@@ -515,30 +520,33 @@ export function logoutUser(): void {
 
 /**
  * Eliminar cuenta y todos los datos asociados del usuario
- * Cumple con los requisitos obligatorios de Google Play Store y Apple App Store (Account Deletion)
  */
 export async function deleteUserAccount(email?: string): Promise<void> {
-  try {
-    if (auth.currentUser) {
-      await deleteUser(auth.currentUser).catch(() => {});
-    }
-
-    const targetEmail = email || getCurrentUser()?.email;
-    if (targetEmail) {
-      const key = encodeEmailKey(targetEmail);
-      const userRef = ref(database, `users/${key}`);
-      await remove(userRef).catch(() => {});
-    }
-  } catch (e) {
-    console.warn("Could not delete cloud user record", e);
-  } finally {
+  if (auth.currentUser) {
     try {
-      localStorage.clear();
-      sessionStorage.clear();
-      signInAnonymously(auth).catch(() => {});
-      window.dispatchEvent(new Event("garza:auth-updated"));
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      window.dispatchEvent(new Event("garza:vip-updated"));
-    } catch {}
+      await deleteUser(auth.currentUser);
+    } catch (err: any) {
+      if (err?.code === "auth/requires-recent-login") {
+        throw new Error(
+          "Por seguridad, cierra sesión e inicia sesión nuevamente justo antes de eliminar tu cuenta."
+        );
+      }
+      throw new Error("No se pudo eliminar la cuenta de autenticación. Intenta de nuevo.");
+    }
   }
+
+  const targetEmail = email || getCurrentUser()?.email;
+  if (targetEmail) {
+    const key = encodeEmailKey(targetEmail);
+    await remove(ref(database, `users/${key}`)).catch(() => {});
+  }
+
+  try {
+    localStorage.clear();
+    sessionStorage.clear();
+    signInAnonymously(auth).catch(() => {});
+    window.dispatchEvent(new Event("garza:auth-updated"));
+    window.dispatchEvent(new Event("garza:coins-updated"));
+    window.dispatchEvent(new Event("garza:vip-updated"));
+  } catch {}
 }

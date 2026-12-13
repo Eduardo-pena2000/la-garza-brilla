@@ -21,7 +21,8 @@ import { CoinAnimation } from "@/components/CoinAnimation";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { ChestPreviewModal } from "@/components/ChestPreviewModal";
-import { RewardedAdModal } from "@/components/RewardedAdModal";
+import { RewardedAdModal, getDailyRewardedAdState } from "@/components/RewardedAdModal";
+import { addOwnedItems, getLocalCoins, getLocalOwned, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -199,7 +200,7 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     setPreviewChest(chest);
   };
 
-  const handleOpenChest = (chest: ChestConfig) => {
+  const handleOpenChest = async (chest: ChestConfig) => {
     setPreviewChest(null);
     try {
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -207,22 +208,37 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     const hasInInventory = (chestInventory[chest.id] || 0) > 0;
 
     if (hasInInventory) {
-      // Consume 1 cofre de nuestro inventario sin gastar monedas
       consumeChestFromInventory(chest.id);
-      setChestInventory(getChestInventory());
+      const nextInv = getChestInventory();
+      setChestInventory(nextInv);
+      void syncUserProfilePatch({ chestInventory: nextInv as any });
     } else {
-      if (coins < chest.price) return;
-      syncCoins(coins - chest.price);
+      const paid = await spendCoins(chest.price);
+      if (!paid) return;
+      setCoins(getLocalCoins());
     }
 
     const generated = openChest(chest);
+    // Acreditar recompensas atómicamente al abrir para no perder botín si se cierra el modal
+    const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
+    const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
+    if (totalCoins > 0) {
+      await grantCoins(totalCoins);
+      setCoins(getLocalCoins());
+    }
+    if (newIds.length > 0) {
+      const merged = await addOwnedItems(newIds);
+      setOwnedItems(merged);
+    }
+    recordLootClaim(generated, chest.name);
+
     setActiveChest(chest);
     setChestRewards(generated);
   };
 
-  const handleRewardedAdClaimed = (amount: number) => {
-    const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10) || 0;
-    syncCoins(currentCoins + amount);
+  const handleRewardedAdClaimed = async (amount: number) => {
+    await grantCoins(amount);
+    setCoins(getLocalCoins());
     recordLootClaim(
       [
         {
@@ -242,46 +258,24 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     setTimeout(() => setAdRewardToast(null), 3500);
   };
 
-  const handleClaimRewards = (rewards: RewardItem[]) => {
-    let addedCoins = 0;
-    const newOwned = [...ownedItems];
-
-    rewards.forEach((r) => {
-      if (r.type === "coins" && r.amount) {
-        addedCoins += r.amount;
-      } else if (r.id && !newOwned.includes(r.id)) {
-        newOwned.push(r.id);
-      }
-    });
-
-    if (addedCoins > 0) {
-      const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10) || 0;
-      syncCoins(currentCoins + addedCoins);
-    }
-
-    setOwnedItems(newOwned);
-    localStorage.setItem("garza:owned", JSON.stringify(newOwned));
+  const handleClaimRewards = (_rewards: RewardItem[]) => {
+    setOwnedItems(getLocalOwned());
+    setCoins(getLocalCoins());
   };
 
-  const handleBuyDeck = (deckId: string, price: number) => {
-    if (coins < price) return;
-    const nextCoins = coins - price;
-    setCoins(nextCoins);
-    localStorage.setItem("garza:coins", nextCoins.toString());
-
-    const nextOwned = [...ownedItems];
-    if (!nextOwned.includes(deckId)) {
-      nextOwned.push(deckId);
-      setOwnedItems(nextOwned);
-      localStorage.setItem("garza:owned", JSON.stringify(nextOwned));
+  const handleBuyDeck = async (deckId: string, price: number) => {
+    if (getLocalOwned().includes(deckId)) {
+      handleEquipDeck(deckId);
+      return;
     }
+    const paid = await spendCoins(price);
+    if (!paid) return;
+    setCoins(getLocalCoins());
 
+    const merged = await addOwnedItems([deckId]);
+    setOwnedItems(merged);
     equipDeckSkin(deckId);
     setEquippedDeckId(deckId);
-
-    window.dispatchEvent(new Event("garza:coins-updated"));
-    window.dispatchEvent(new Event("garza:deck-updated"));
-    window.dispatchEvent(new Event("garza:loot-updated"));
   };
 
   const handleEquipDeck = (deckId: string) => {
@@ -426,14 +420,28 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
             )}
 
             <div className="mt-3 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setShowRewardedAd(true)}
-                className="btn-clash-yellow px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer uppercase tracking-wider font-game active:translate-y-[2px]"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>Ver anuncio (+50)</span>
-              </button>
+              {(() => {
+                const adState = getDailyRewardedAdState();
+                return (
+                  <button
+                    type="button"
+                    disabled={adState.remaining <= 0}
+                    onClick={() => setShowRewardedAd(true)}
+                    className={`px-5 py-2 rounded-full text-xs inline-flex items-center justify-center gap-1.5 uppercase tracking-wider font-game ${
+                      adState.remaining <= 0
+                        ? "bg-white/10 text-white/40 border border-white/10 cursor-not-allowed"
+                        : "btn-clash-yellow cursor-pointer active:translate-y-[2px]"
+                    }`}
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>
+                      {adState.remaining <= 0
+                        ? "Límite diario alcanzado (5/5)"
+                        : `Ver anuncio (+50) · ${adState.remaining} hoy`}
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
           </div>
 

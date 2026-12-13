@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 import { FloatingMatchCountdown } from "@/components/FloatingMatchCountdown";
 import { initPurchases, checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthSession, cleanupStaleGuestDataIfNeeded } from "@/lib/auth";
+import { hydrateUserFromCloud } from "@/lib/economy";
 
 import appCss from "../styles.css?url";
 
@@ -76,7 +77,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
+      { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "Lotería La Garza" },
       { name: "description", content: "Lotería La Garza - Juego de Lotería en línea" },
       { name: "author", content: "La Garza" },
@@ -106,7 +107,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="es">
       <head>
         <HeadContent />
       </head>
@@ -137,10 +138,13 @@ function RootComponent() {
       /* ignore */
     }
 
-    // Inicializar RevenueCat y sincronizar estado VIP desde Firebase RTDB
+    // Inicializar RevenueCat y sincronizar perfil + estado VIP desde Firebase RTDB
     try {
       const user = getCurrentUser();
       const userId = user?.email ? encodeEmailKey(user.email) : undefined;
+      if (user?.email) {
+        hydrateUserFromCloud().catch(() => {});
+      }
       initPurchases(userId).then(() => {
         checkVipStatus(userId).catch(() => {});
       }).catch(() => {});

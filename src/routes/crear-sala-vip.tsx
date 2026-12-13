@@ -11,40 +11,31 @@ import {
   Lock,
   Sparkles,
   ArrowLeft,
-  Share2,
   Check,
   CircleDot,
   LayoutGrid,
   Zap,
   X,
-  UserPlus,
   ChevronRight,
   ChevronLeft,
   Sliders,
-  Info,
   ShieldCheck,
   Pencil,
   CheckCircle2,
   Flame,
   AlertCircle,
-  Mail,
   Loader2,
 } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
-import { ref, push, set, onValue, remove, query, limitToLast } from "firebase/database";
+import { ref, push, set, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import {
-  isValidEmail,
-  lookupRegisteredAccountByEmail,
-  type VipRegisteredPlayer,
-  type VipInviteToken,
-} from "@/lib/vipInvites";
+import { loadTablas, randomCards, TABLAS_KEY } from "@/lib/tablas";
 
 export const Route = createFileRoute("/crear-sala-vip")({
   head: () => ({
@@ -68,13 +59,11 @@ interface VipRound {
   prize: string;
 }
 
-type RegisteredPlayer = VipRegisteredPlayer;
-
 const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "normal", label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
   { id: "pozo", label: "Pozo", hint: "Centro de la tabla", icon: CircleDot },
   { id: "esquinas", label: "4 Esquinas", hint: "Las 4 esquinas", icon: LayoutGrid },
-  { id: "sieteLoco", label: "7 Loco", hint: "7 cartas marcadas", icon: Zap },
+  { id: "sieteLoco", label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
   { id: "modoX", label: "Modo X", hint: "Diagonal en X", icon: X },
 ];
 
@@ -134,39 +123,6 @@ const WIZARD_STEPS: { id: WizardStep; label: string }[] = [
   { id: 3, label: "Revisar" },
 ];
 
-function VipToggle({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none ${
-        checked
-          ? "bg-amber-400 border-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.45)]"
-          : "bg-white/10 border-white/15"
-      }`}
-    >
-      <span
-        className={`inline-block h-5 w-5 transform rounded-full transition-transform duration-200 ${
-          checked
-            ? "translate-x-6 bg-slate-950"
-            : "translate-x-1 bg-white/70"
-        }`}
-      />
-    </button>
-  );
-}
-
 function getModeMeta(modeId: Mode) {
   return MODES.find((m) => m.id === modeId) ?? MODES[0];
 }
@@ -186,13 +142,6 @@ function CrearSalaVipPage() {
   // Host info
   const [hostName, setHostName] = useState("Anfitrión VIP");
   const [hostEmail, setHostEmail] = useState("");
-  const [draftMesaId, setDraftMesaId] = useState<string>(() => {
-    try {
-      return push(ref(database, "mesas")).key || `vip_${Date.now()}`;
-    } catch {
-      return `vip_${Date.now()}`;
-    }
-  });
 
   // Room config state
   const [roomName, setRoomName] = useState("");
@@ -206,14 +155,8 @@ function CrearSalaVipPage() {
   const [maxPlayers, setMaxPlayers] = useState(16);
   const size: Size = "4x4";
   const [perPlayer, setPerPlayer] = useState(4);
-  const [draftInviteTokens, setDraftInviteTokens] = useState<Record<string, VipInviteToken>>({});
   const [roomToDelete, setRoomToDelete] = useState<{ id: string; name: string } | null>(null);
   const [deletingRoom, setDeletingRoom] = useState(false);
-
-  // Registered players list (by verified account email)
-  const [newPlayerEmail, setNewPlayerEmail] = useState("");
-  const [checkingEmail, setCheckingEmail] = useState(false);
-  const [registeredPlayers, setRegisteredPlayers] = useState<RegisteredPlayer[]>([]);
 
   // Rounds configuration
   const [rounds, setRounds] = useState<VipRound[]>([
@@ -224,13 +167,6 @@ function CrearSalaVipPage() {
 
   // Loading & Submission
   const [submitting, setSubmitting] = useState(false);
-  const [successModal, setSuccessModal] = useState<{
-    id: string;
-    name: string;
-    isScheduled: boolean;
-    scheduledDate: string;
-    scheduledTime: string;
-  } | null>(null);
 
   // Derived active round for Round Studio
   const safeRoundIdx = Math.min(activeRoundIdx, Math.max(0, rounds.length - 1));
@@ -239,9 +175,7 @@ function CrearSalaVipPage() {
   useEffect(() => {
     const user = getCurrentUser();
     const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-    const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
-    const hasValidName = Boolean(storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado");
-    if (!user?.email && (!isSessionActive || !hasValidName)) {
+    if (!user?.email && !isSessionActive) {
       navigate({ to: "/", search: { redirect: "/crear-sala-vip" } });
     }
   }, [navigate]);
@@ -291,13 +225,16 @@ function CrearSalaVipPage() {
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
+            const myKey = getPlayerSessionKey();
             const list = Object.values(data)
               .filter(
                 (m: any) =>
+                  m &&
                   m.isVip &&
-                  (m.host === hostName || (hostEmail && m.hostEmail === hostEmail))
+                  ((hostEmail && m.hostEmail && String(m.hostEmail).trim().toLowerCase() === hostEmail) ||
+                    (myKey && m.hostKey === myKey))
               )
-              .sort((a: any, b: any) => b.createdAt - a.createdAt);
+              .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
             setMyVipRooms(list);
           } else {
             setMyVipRooms([]);
@@ -315,105 +252,6 @@ function CrearSalaVipPage() {
       if (unsubscribe) unsubscribe();
     };
   }, [hostName, hostEmail]);
-
-  // Add registered player(s) by verified account email
-  const handleAddPlayer = async () => {
-    if (checkingEmail) return;
-    setFormError(null);
-    const raw = newPlayerEmail.trim();
-    if (!raw) return;
-
-    const candidates = raw
-      .split(/[\s,;]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-
-    if (candidates.length === 0) return;
-
-    const invalid = candidates.filter((c) => !isValidEmail(c));
-    if (invalid.length > 0) {
-      setFormError(`Ingresa un correo electrónico válido (ej. jugador@correo.com).`);
-      return;
-    }
-
-    const existingEmails = new Set(
-      registeredPlayers.map((p) => (p.email || p.name).toLowerCase())
-    );
-    const uniqueCandidates: string[] = [];
-    let skippedDuplicate = false;
-    let reachedLimit = false;
-
-    for (const email of candidates) {
-      if (registeredPlayers.length + uniqueCandidates.length >= maxPlayers) {
-        reachedLimit = true;
-        break;
-      }
-      if (existingEmails.has(email)) {
-        skippedDuplicate = true;
-        continue;
-      }
-      existingEmails.add(email);
-      uniqueCandidates.push(email);
-    }
-
-    if (uniqueCandidates.length === 0) {
-      if (reachedLimit) {
-        setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
-      } else if (skippedDuplicate) {
-        setFormError("Este correo ya está agregado en la lista de invitados.");
-      }
-      return;
-    }
-
-    setCheckingEmail(true);
-    try {
-      const results = await Promise.all(
-        uniqueCandidates.map(async (email) => ({
-          email,
-          account: await lookupRegisteredAccountByEmail(email),
-        }))
-      );
-
-      const toAdd: RegisteredPlayer[] = [];
-      const notFound: string[] = [];
-
-      for (const res of results) {
-        if (res.account) {
-          toAdd.push({
-            id: Math.random().toString(36).substring(2, 9),
-            name: res.account.name,
-            email: res.account.email,
-            status: "registrado",
-            addedAt: Date.now(),
-          });
-        } else {
-          notFound.push(res.email);
-        }
-      }
-
-      if (toAdd.length > 0) {
-        setRegisteredPlayers((prev) => [...prev, ...toAdd]);
-      }
-
-      if (notFound.length > 0) {
-        setNewPlayerEmail(notFound.join(", "));
-        setFormError(
-          `No se encontró una cuenta creada con: ${notFound.join(", ")}. Cada invitado debe tener su cuenta registrada en la aplicación.`
-        );
-      } else {
-        setNewPlayerEmail("");
-        if (reachedLimit) {
-          setFormError(`Has alcanzado la capacidad máxima de ${maxPlayers} jugadores.`);
-        }
-      }
-    } finally {
-      setCheckingEmail(false);
-    }
-  };
-
-  const handleRemovePlayer = (id: string) => {
-    setRegisteredPlayers((prev) => prev.filter((p) => p.id !== id));
-  };
 
   // Rounds management
   const handleAddRound = () => {
@@ -557,9 +395,41 @@ function CrearSalaVipPage() {
       await set(targetMesaRef, vipMesaData);
       await syncMesaIndex(vipMesaData);
 
+      // Prepare host's matching tablas up to perPlayer so mesa_boards is ready immediately
+      const existingTablas = loadTablas();
+      const matchingHostTablas = existingTablas.filter((t) => t.size === size);
+      const updatedTablas = [...existingTablas];
+      while (matchingHostTablas.length < perPlayer) {
+        const created = {
+          id:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          size,
+          cards: randomCards(size),
+          createdAt: Date.now(),
+        };
+        matchingHostTablas.push(created);
+        updatedTablas.unshift(created);
+      }
+      const hostSelected = matchingHostTablas.slice(0, perPlayer);
+      if (updatedTablas.length !== existingTablas.length) {
+        try {
+          localStorage.setItem(TABLAS_KEY, JSON.stringify(updatedTablas));
+        } catch {}
+      }
+      await set(ref(database, `mesa_boards/${mesaId}/${hostKey}`), {
+        tablas: hostSelected,
+        updatedAt: Date.now(),
+      }).catch(() => {});
+
       try {
         localStorage.setItem(`garza:host:${mesaId}`, "true");
         sessionStorage.setItem(`garza:host:${mesaId}`, "true");
+        localStorage.setItem(
+          `garza:selectedTablas:${mesaId}`,
+          JSON.stringify(hostSelected.map((t) => t.id))
+        );
         localStorage.removeItem(`garza:vip_guest:${mesaId}`);
         sessionStorage.removeItem(`garza:vip_guest:${mesaId}`);
       } catch {}
@@ -891,34 +761,6 @@ function CrearSalaVipPage() {
                       )}
                     </section>
 
-                    {/* Table Config */}
-                    <section className="rounded-3xl bg-white/[0.04] p-5 border border-amber-400/20 shadow-xl space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="text-xs font-bold text-white/70">¿Con cuántas tablas jugarás tú?</label>
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[10px] font-black text-amber-300">
-                          1 a 8 tablas · 4x4
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-white/50">
-                        Cada jugador elige de 1 a 8 de sus tablas creadas al entrar.
-                      </p>
-                      <div className="grid grid-cols-4 gap-2">
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            onClick={() => setPerPlayer(n)}
-                            className={`py-2.5 rounded-xl font-black text-xs border transition cursor-pointer ${
-                              perPlayer === n
-                                ? "bg-amber-400 text-slate-950 border-amber-300"
-                                : "bg-white/5 border-white/10 text-white/70 hover:text-white"
-                            }`}
-                          >
-                            {n} {n === 1 ? "tabla" : "tablas"}
-                          </button>
-                        ))}
-                      </div>
-                    </section>
                   </div>
                 )}
 
@@ -1484,53 +1326,6 @@ function CrearSalaVipPage() {
                   <span>{submitting ? "Creando Sala VIP..." : "Crear y Publicar Sala VIP"}</span>
                 </button>
               )}
-            </div>
-          </div>
-        )}
-
-        {/* Modal on successful creation */}
-        {successModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-md animate-fade-in">
-            <div className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-[#181232] to-[#0a0718] p-6 text-center border-2 border-amber-400 text-white shadow-[0_0_50px_rgba(245,158,11,0.4)]">
-              <div className="w-16 h-16 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center mx-auto mb-4 shadow-[0_0_25px_rgba(245,158,11,0.7)]">
-                <Crown className="w-9 h-9 fill-current" />
-              </div>
-
-              <h3 className="text-xl font-black text-amber-300">¡Sala VIP Creada!</h3>
-              <p className="text-xs text-white/70 mt-1">
-                La sala <strong>"{successModal.name}"</strong> está lista y registrada en el sistema.
-              </p>
-
-              <div className="my-3 text-left">
-                <VipInviteShareBar
-                  roomId={successModal.id}
-                  roomName={successModal.name}
-                  isScheduled={successModal.isScheduled}
-                  scheduledDate={successModal.scheduledDate}
-                  scheduledTime={successModal.scheduledTime}
-                  compact
-                />
-              </div>
-
-              <div className="space-y-2">
-                <button
-                  type="button"
-                  onClick={() => navigate({ to: "/mesa/$id", params: { id: successModal.id } })}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm active:scale-95 transition shadow-lg cursor-pointer"
-                >
-                  Ir al Pre-Lobby VIP
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSuccessModal(null);
-                    setActiveTab("mis-salas");
-                  }}
-                  className="w-full py-2.5 text-xs text-white/70 hover:text-white transition"
-                >
-                  Ver mis Salas Programadas
-                </button>
-              </div>
             </div>
           </div>
         )}

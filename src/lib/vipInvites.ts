@@ -1,6 +1,7 @@
 import { get, ref, set } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { ADMIN_INITIAL_ACCOUNT, encodeEmailKey } from "@/lib/auth";
+import { encodeEmailKey, ensureAuthReady } from "@/lib/auth";
+import { getPlayerSessionKey, getPublicAppOrigin } from "@/lib/playerIdentity";
 
 export interface VipRegisteredPlayer {
   id: string;
@@ -36,6 +37,7 @@ export async function saveVipInviteTokenToRoom(
   token: VipInviteToken
 ): Promise<void> {
   if (!roomId || !token?.id) return;
+  await ensureAuthReady();
   await set(ref(database, `mesas/${roomId}/inviteTokens/${token.id}`), token);
 }
 
@@ -82,6 +84,7 @@ export async function lookupRegisteredAccountByEmail(
   if (!isValidEmail(cleanEmail)) return null;
 
   try {
+    await ensureAuthReady();
     const snapshot = await get(ref(database, `users/${encodeEmailKey(cleanEmail)}`));
     if (snapshot.exists()) {
       const data = snapshot.val();
@@ -93,14 +96,7 @@ export async function lookupRegisteredAccountByEmail(
       }
     }
   } catch {
-    // Fallback below
-  }
-
-  if (ADMIN_INITIAL_ACCOUNT.email.toLowerCase() === cleanEmail) {
-    return {
-      name: ADMIN_INITIAL_ACCOUNT.name,
-      email: cleanEmail,
-    };
+    // ignore
   }
 
   return null;
@@ -109,17 +105,21 @@ export async function lookupRegisteredAccountByEmail(
 export function isUserPartOfVipMesa(
   mesa: any,
   userEmail: string,
-  userName: string
+  _userName?: string
 ): { matched: boolean; isHost: boolean; playerRecord?: VipRegisteredPlayer } {
   const lowerEmail = userEmail.trim().toLowerCase();
-  const lowerName = userName.trim().toLowerCase();
+  const myKey = getPlayerSessionKey(mesa?.id);
 
   const isLocalHost =
-    typeof window !== "undefined" && localStorage.getItem(`garza:host:${mesa?.id}`) === "true";
+    typeof window !== "undefined" &&
+    Boolean(mesa?.id) &&
+    localStorage.getItem(`garza:host:${mesa.id}`) === "true" &&
+    (!mesa?.hostEmail || (lowerEmail && String(mesa.hostEmail).trim().toLowerCase() === lowerEmail));
+
   const isHost = Boolean(
     isLocalHost ||
-      (lowerEmail && mesa?.hostEmail && String(mesa.hostEmail).toLowerCase() === lowerEmail) ||
-      (lowerName && mesa?.host && String(mesa.host).trim().toLowerCase() === lowerName)
+      (lowerEmail && mesa?.hostEmail && String(mesa.hostEmail).trim().toLowerCase() === lowerEmail) ||
+      (mesa?.hostKey && mesa.hostKey === myKey)
   );
 
   const registeredList = normalizeRegisteredPlayers(mesa?.registeredPlayers);
@@ -127,8 +127,8 @@ export function isUserPartOfVipMesa(
     if (lowerEmail && p.email) {
       return p.email.toLowerCase() === lowerEmail;
     }
-    if (!p.email && lowerName && p.name) {
-      return p.name.trim().toLowerCase() === lowerName;
+    if (p.id && p.id === myKey) {
+      return true;
     }
     return false;
   });
@@ -149,9 +149,7 @@ export function buildVipInviteSharePayload(params: {
   scheduledTime?: string | null;
   origin?: string;
 }) {
-  const origin =
-    params.origin ||
-    (typeof window !== "undefined" ? window.location.origin : "https://loteria-la-garza.vercel.app");
+  const origin = params.origin || getPublicAppOrigin();
   const tokenQuery = params.token ? `&token=${encodeURIComponent(params.token)}` : "";
   const url = `${origin}/mesa/${params.roomId}?invite=1${tokenQuery}`;
   const code = params.roomId.slice(0, 6).toUpperCase();

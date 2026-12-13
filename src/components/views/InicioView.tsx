@@ -6,8 +6,9 @@ import {
   ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift, Play 
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { ref, onValue, query, limitToLast } from "firebase/database";
+import { ref, onValue, query, limitToLast, update } from "firebase/database";
 import { database } from "@/lib/firebase";
+import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import cardsFan from "@/assets/cards-fan.png";
 import featureJoin from "@/assets/feature-join.png";
 import featureDecks from "@/assets/feature-decks.png";
@@ -22,6 +23,8 @@ import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
+import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
+import { recordLootClaim } from "@/lib/loot";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
 import {
   CHESTS,
@@ -327,37 +330,14 @@ export function InicioView({
     { img: featureShop, isTablaThumb: false, title: "Tienda", desc: "Compra monedas, tablas y más", onClick: onNavigateTienda },
   ];
 
-  // Reclamar recompensas de cofre abierto en el menú de inicio
-  const handleClaimRewards = (rewards: RewardItem[]) => {
-    let addedCoins = 0;
-    let owned: string[] = [];
-    try {
-      const raw = localStorage.getItem("garza:owned");
-      if (raw) owned = JSON.parse(raw);
-    } catch {}
-
-    rewards.forEach((r) => {
-      if (r.type === "coins" && r.amount) {
-        addedCoins += r.amount;
-      } else if (r.id && !owned.includes(r.id)) {
-        owned.push(r.id);
-      }
-    });
-
-    if (addedCoins > 0) {
-      const current = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-      const updated = current + addedCoins;
-      setCoins(updated);
-      localStorage.setItem("garza:coins", updated.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-    }
-
-    localStorage.setItem("garza:owned", JSON.stringify(owned));
+  // Reclamar recompensas de cofre abierto en el menú de inicio (ya acreditadas atómicamente)
+  const handleClaimRewards = (_rewards: RewardItem[]) => {
+    setCoins(getLocalCoins());
     setActiveChest(null);
     setChestRewards([]);
   };
 
-  const handleConfirmChestFromPreview = (chestConfig: ChestConfig) => {
+  const handleConfirmChestFromPreview = async (chestConfig: ChestConfig) => {
     setPreviewChest(null);
     try {
       (document.activeElement as HTMLElement | null)?.blur?.();
@@ -366,22 +346,33 @@ export function InicioView({
     const ownedCount = chestInventory[chestConfig.id] || 0;
     if (ownedCount > 0) {
       consumeChestFromInventory(chestConfig.id);
-      setChestInventory(getChestInventory());
+      const nextInv = getChestInventory();
+      setChestInventory(nextInv);
+      void syncUserProfilePatch({ chestInventory: nextInv as any });
     } else {
-      if (coins < chestConfig.price) return;
-      const updatedCoins = coins - chestConfig.price;
-      setCoins(updatedCoins);
-      localStorage.setItem("garza:coins", updatedCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
+      const paid = await spendCoins(chestConfig.price);
+      if (!paid) return;
+      setCoins(getLocalCoins());
     }
 
     const generated = openChest(chestConfig);
+    const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
+    const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
+    if (totalCoins > 0) {
+      await grantCoins(totalCoins);
+      setCoins(getLocalCoins());
+    }
+    if (newIds.length > 0) {
+      await addOwnedItems(newIds);
+    }
+    recordLootClaim(generated, chestConfig.name);
+
     setActiveChest(chestConfig);
     setChestRewards(generated);
   };
 
   // Compra directa de oferta de temporada
-  const handleBuyPromoOffer = (promo: any) => {
+  const handleBuyPromoOffer = async (promo: any) => {
     if (!promo.isCoins) {
       if (promo.type === "vip") {
         setSelectedPromoOffer(null);
@@ -393,14 +384,9 @@ export function InicioView({
       return;
     }
 
-    if (coins < promo.price) {
-      return;
-    }
-
-    const updatedCoins = coins - promo.price;
-    setCoins(updatedCoins);
-    localStorage.setItem("garza:coins", updatedCoins.toString());
-    window.dispatchEvent(new Event("garza:coins-updated"));
+    const paid = await spendCoins(promo.price);
+    if (!paid) return;
+    setCoins(getLocalCoins());
 
     if (promo.type === "chest") {
       try {
@@ -408,39 +394,23 @@ export function InicioView({
       } catch {}
       const chestConfig = CHESTS.find((c) => c.id === promo.chestId) || CHESTS[0];
       const generated = openChest(chestConfig);
+      const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
+      const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
+      if (totalCoins > 0) {
+        await grantCoins(totalCoins);
+        setCoins(getLocalCoins());
+      }
+      if (newIds.length > 0) {
+        await addOwnedItems(newIds);
+      }
+      recordLootClaim(generated, chestConfig.name);
       setSelectedPromoOffer(null);
       setActiveChest(chestConfig);
       setChestRewards(generated);
       return;
     }
 
-    let owned: string[] = [];
-    try {
-      const raw = localStorage.getItem("garza:owned");
-      if (raw) owned = JSON.parse(raw);
-    } catch {}
-
-    if (promo.type === "deck") {
-      if (!owned.includes("deck_muertos")) owned.push("deck_muertos");
-      setPurchaseSuccessMessage("¡Colección Catrinas & Calaveras desbloqueada!");
-    } else if (promo.type === "stickers") {
-      if (!owned.includes("stickers_halloween")) owned.push("stickers_halloween");
-      setPurchaseSuccessMessage("¡Pack de Stickers de Terror desbloqueado!");
-    } else if (promo.type === "skin") {
-      if (!owned.includes("skin_cempasuchil")) owned.push("skin_cempasuchil");
-      setPurchaseSuccessMessage("¡Dorso Cempasúchil Dorado desbloqueado!");
-    } else if (promo.type === "mini_bundle") {
-      const bonus = updatedCoins + 300;
-      setCoins(bonus);
-      localStorage.setItem("garza:coins", bonus.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      if (!owned.includes("sticker_calabaza")) owned.push("sticker_calabaza");
-      setPurchaseSuccessMessage("¡Mini Lote reclamado! +300 Monedas y Sticker Calabaza.");
-    }
-
-    localStorage.setItem("garza:owned", JSON.stringify(owned));
     setSelectedPromoOffer(null);
-    setTimeout(() => setPurchaseSuccessMessage(""), 4000);
   };
 
   // Ofertas de la Tienda y Especial de Temporada
@@ -479,24 +449,6 @@ export function InicioView({
       content: [
         { label: "Monedas de Oro", value: "100 - 300 Monedas", sub: "Premio en monedas asegurado al instante", icon: "coins" },
         { label: "Objetos Aleatorios", value: "2 Objetos Garantizados", sub: "Stickers, marcadores, tapetes o barajas", icon: "sparkles" },
-      ],
-    },
-    {
-      id: "promo-muertos-deck",
-      type: "deck",
-      title: "Calaveras & Catrinas",
-      subtitle: "Baraja Día de Muertos",
-      desc: "16 cartas tradicionales en ultra alta definición",
-      price: 350,
-      isCoins: true,
-      badge: "💀 LIMITADA",
-      badgeColor: "bg-orange-500/25 text-orange-300 border-orange-400/40",
-      image: colMuertos,
-      glowColor: "rgba(249, 115, 22, 0.5)",
-      content: [
-        { label: "Baraja Completa", value: "16 Cartas Ilustradas HD", sub: "Catrinas, calacas y flores tradicionales", icon: "cards" },
-        { label: "Marco Festivo", value: "Dorado con Cempasúchil", sub: "Estilo visual conmemorativo", icon: "sparkles" },
-        { label: "Uso Permanente", value: "Desbloqueo Ilimitado", sub: "Úsala en todas tus mesas públicas y privadas", icon: "gift" },
       ],
     },
     {
@@ -1236,6 +1188,15 @@ export function InicioView({
                               JSON.stringify(matching.slice(0, chosen).map((t) => t.id))
                             );
                           }
+                          const matchPlayers = (selectedVipMatch as any)?.players;
+                          if (matchPlayers) {
+                            const pKey = getPlayerSessionKey(targetId);
+                            if (matchPlayers[pKey]) {
+                              update(ref(database, `mesas/${targetId}/players/${pKey}`), {
+                                tablesCount: chosen,
+                              }).catch(() => {});
+                            }
+                          }
                         } catch {}
                       }
                       setVipCountOverride(null);
@@ -1249,7 +1210,10 @@ export function InicioView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setSelectedVipMatch(null)}
+                    onClick={() => {
+                      setVipCountOverride(null);
+                      setSelectedVipMatch(null);
+                    }}
                     className="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-white/80 font-bold text-xs border border-white/10 cursor-pointer"
                   >
                     Cerrar

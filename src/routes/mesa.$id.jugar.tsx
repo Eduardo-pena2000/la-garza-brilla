@@ -1,14 +1,13 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, useMemo, memo } from "react";
-import {
+import { Menu, Trophy, Link as LinkIcon, LayoutGrid, Check, CircleDot, Zap, Crown, ShieldCheck,
+  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward, Volume2, VolumeX, Eye,
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
-  Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock,
-  Menu, Info, Trophy, Link as LinkIcon, Edit2, Share2, LayoutGrid, Check, CircleDot, Zap, Crown, ShieldCheck,
-  ChevronLeft, ChevronRight, Sparkles, ChevronUp, History, SkipForward, Volume2, VolumeX, Eye
+  Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock
 } from "lucide-react";
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK, getCard } from "@/lib/deck";
-import { ref, onValue, update, push, set, onDisconnect, remove, runTransaction, get, query, limitToLast, increment } from "firebase/database";
+import { ref, onValue, update, push, set, onDisconnect, remove, runTransaction, get, query, limitToLast, increment, serverTimestamp } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { BrandBackground } from "@/components/BrandBackground";
 import { CoinAnimation } from "@/components/CoinAnimation";
@@ -23,7 +22,8 @@ import {
 import { SPECIAL_STICKERS, SPECIAL_EMOJIS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
+import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
+import { getLocalCoins, grantCoins, spendCoins } from "@/lib/economy";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
@@ -56,6 +56,8 @@ export interface VictoryPayload {
 export interface MesaWinner {
   name: string;
   winnerKey?: string;
+  winnerEmailKey?: string;
+  paidOut?: boolean;
   isBot?: boolean;
   prize: number;
   round?: number;
@@ -66,6 +68,7 @@ export interface MesaWinner {
 export interface PlayerGameSession {
   id?: string;
   name: string;
+  emailKey?: string;
   role: "host" | "guest" | "spectator";
   status?: "active" | "disconnected" | "spectator";
   botActive?: boolean;
@@ -85,7 +88,7 @@ interface Mesa {
   winner?: MesaWinner;
   nextRoundAt?: number;
   isVip?: boolean; hostVip?: boolean; hostEmail?: string; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
-  rounds?: any[]; currentRound?: number;
+  rounds?: any[]; currentRound?: number; roundNonce?: number;
   whitelistOnly?: boolean; registeredPlayers?: { id?: string; name: string; email?: string; status?: string }[];
   hostLeft?: boolean;
   roundPaidPlayers?: Record<string, number>;
@@ -113,7 +116,7 @@ function computeEstimatedPool(currentMesa: Mesa | null | undefined): number {
   const tableCost = getEffectiveTableCost(currentMesa);
   if (tableCost <= 0) return 0;
   return Object.values(currentMesa.players || {}).reduce((acc: number, p: any) => {
-    if (p?.role === "spectator" || p?.status === "spectator") return acc;
+    if (p?.role === "spectator" || p?.status === "spectator" || p?.status === "disconnected") return acc;
     const count = Number(p?.tablesCount || p?.tablas?.length || 1);
     return acc + count * tableCost;
   }, 0);
@@ -128,8 +131,7 @@ function computeFinalPrize(currentMesa: Mesa | null | undefined): number {
     (sum: number, v: any) => sum + Number(v || 0),
     0
   );
-  const activePlayersTotal = computeEstimatedPool(currentMesa);
-  return Math.max(recordedPool, paidMapTotal, activePlayersTotal);
+  return Math.max(0, recordedPool, paidMapTotal);
 }
 
 function speedFor(mesa?: { speed?: number } | null): number {
@@ -149,12 +151,13 @@ const MODE_META: Record<Mode, { label: string; hint: string; icon: React.Compone
   normal: { label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
   pozo: { label: "Pozo", hint: "Grupo al centro", icon: CircleDot },
   esquinas: { label: "4 Esquinas", hint: "Las cuatro esquinas", icon: LayoutGrid },
-  sieteLoco: { label: "7 Loco", hint: "Patrón de 7 cartas", icon: Zap },
+  sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
   modoX: { label: "Modo X", hint: "Forma una X", icon: X },
 };
 
 function checkWin(mode: Mode, size: Size, cards: number[], isMarked: (c: number) => boolean): boolean {
   const n = size === "4x4" ? 4 : 5;
+  if (!Array.isArray(cards) || cards.length < n * n) return false;
   const grid = Array.from({ length: n }, (_, r) => cards.slice(r * n, (r + 1) * n));
 
   if (mode === "normal") {
@@ -389,23 +392,14 @@ function JugarPage() {
   const [winDismissed, setWinDismissed] = useState(false);
   const [roundPaid, setRoundPaid] = useState(false);
   
-  const [coins, setCoins] = useState(() => {
-    if (typeof window === "undefined") return 1000;
-    const c = localStorage.getItem("garza:coins");
-    return c ? parseInt(c, 10) : 1000;
-  });
+  const [coins, setCoins] = useState(() => getLocalCoins());
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("garza:coins", coins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      const user = getCurrentUser();
-      if (user && user.email) {
-        const key = encodeEmailKey(user.email);
-        update(ref(database, `users/${key}`), { coins }).catch(() => {});
-      }
-    }
-  }, [coins]);
+    const syncCoinsLocal = () => setCoins(getLocalCoins());
+    syncCoinsLocal();
+    window.addEventListener("garza:coins-updated", syncCoinsLocal);
+    return () => window.removeEventListener("garza:coins-updated", syncCoinsLocal);
+  }, []);
 
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [paused, setPaused] = useState(false);
@@ -524,14 +518,11 @@ function JugarPage() {
   const touchStartXRef = useRef<number | null>(null);
   const touchStartYRef = useRef<number | null>(null);
 
-  // Verificación de identidad: si entra por enlace sin cuenta ni nombre, redirigir a inicio
+  // Verificación de identidad: si entra por enlace sin cuenta ni sesión activa, redirigir a inicio
   const user = getCurrentUser();
   const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
   const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-  const hasValidIdentity = Boolean(
-    (user && user.email) ||
-    (isSessionActive && storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado")
-  );
+  const hasValidIdentity = Boolean((user && user.email) || isSessionActive);
 
   useEffect(() => {
     if (!hasValidIdentity) {
@@ -544,29 +535,13 @@ function JugarPage() {
 
   const userName = (user?.name || storedName || "Jugador").trim();
   const myEmail = (user?.email || "").trim().toLowerCase();
-  const deviceId = useMemo(() => getDeviceId(), []);
-  const isInvitedGuest = useMemo(() => {
-    if (mesa?.hostDeviceId && mesa.hostDeviceId !== deviceId) return true;
-    if (typeof window !== "undefined") {
-      if (
-        sessionStorage.getItem(`garza:vip_guest:${id}`) === "true" ||
-        localStorage.getItem(`garza:vip_guest:${id}`) === "true"
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }, [mesa?.hostDeviceId, deviceId, id]);
-  const playerKey = useMemo(() => getPlayerSessionKey(id, isInvitedGuest), [id, isInvitedGuest]);
-  const isHost = Boolean(
-    !isInvitedGuest &&
-      (!mesa?.hostDeviceId || mesa.hostDeviceId === deviceId) &&
-      ((typeof window !== "undefined" &&
-        (sessionStorage.getItem(`garza:host:${id}`) === "true" ||
-          localStorage.getItem(`garza:host:${id}`) === "true")) ||
-        (myEmail && mesa?.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail)) &&
-      (mesa?.hostKey ? mesa.hostKey === playerKey : mesa?.host === userName)
-  );
+  const roomIdentity = useMemo(() => resolveRoomIdentity(id, mesa), [id, mesa]);
+  const playerKey = roomIdentity.playerKey;
+  const isHost = roomIdentity.isHost;
+  const playerKeyRef = useRef(playerKey);
+  const userNameRef = useRef(userName);
+  playerKeyRef.current = playerKey;
+  userNameRef.current = userName;
 
   // Chunk active boards into pages of 4 (e.g. 8 tablas -> Page 1: 4, Page 2: 4)
   const pages = useMemo(() => {
@@ -639,6 +614,7 @@ function JugarPage() {
             // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
             setTablasActivas((prev) => {
               if (prev.length > 0) return prev;
+              const roomLimit = Math.max(1, Math.min(MAX_TABLAS, Number(data.perPlayer) || MAX_TABLAS));
               const allTablas = loadTablas().filter((t) => t.size === data.size);
               try {
                 const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -646,13 +622,16 @@ function JugarPage() {
                   const ids = JSON.parse(savedSelected) as string[];
                   const selected = ids
                     .map((tid) => allTablas.find((t) => t.id === tid))
-                    .filter(Boolean) as Tabla[];
-                  if (selected.length >= 1 && selected.length <= MAX_TABLAS) return selected;
+                    .filter((t): t is Tabla => Boolean(t && t.size === data.size));
+                  if (selected.length >= 1) return selected.slice(0, roomLimit);
                 }
               } catch {}
-              const remoteTablas = data.players?.[playerKey]?.tablas || data.players?.[userName]?.tablas;
+              const curKey = playerKeyRef.current;
+              const curName = userNameRef.current;
+              const remoteTablas = data.players?.[curKey]?.tablas || data.players?.[curName]?.tablas;
               if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
-                return remoteTablas.slice(0, MAX_TABLAS);
+                const sizeMatched = remoteTablas.filter((t: Tabla) => t && t.size === data.size);
+                if (sizeMatched.length > 0) return sizeMatched.slice(0, roomLimit);
               }
               return allTablas.slice(0, Math.min(allTablas.length, 1));
             });
@@ -688,7 +667,7 @@ function JugarPage() {
       if (unsubscribe) unsubscribe();
       if (unsubscribeChat) unsubscribeChat();
     };
-  }, [id, playerKey, userName]);
+  }, [id]);
 
   useEffect(() => {
     if (!id || !isHost || !mesa || mesa.deck) return;
@@ -709,51 +688,35 @@ function JugarPage() {
     mesa?.isVip && vipRoundsList.length > 0 && (mesa.currentRound || 1) >= vipRoundsList.length
   );
 
-  const isVipAuthorized = useMemo(() => {
-    if (!mesa?.isVip) return true;
-    if (isHost) return true;
-    if (
-      typeof window !== "undefined" &&
-      (localStorage.getItem(`garza:vip_accepted:${id}`) === "true" ||
-        sessionStorage.getItem(`garza:vip_accepted:${id}`) === "true")
-    ) {
-      return true;
-    }
-    const myEmail = (user?.email || "").trim().toLowerCase();
-    if (!myEmail) return false;
-    if (mesa.hostEmail && mesa.hostEmail.trim().toLowerCase() === myEmail) return true;
+  const isVipAuthorized = roomIdentity.isVipMember;
+  const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
+  const isNotWhitelisted = useMemo(() => {
+    if (!mesa || isHost || !mesa.whitelistOnly || !mesa.registeredPlayers) return false;
     const regList = Array.isArray(mesa.registeredPlayers)
       ? mesa.registeredPlayers
-      : mesa.registeredPlayers
-        ? Object.values(mesa.registeredPlayers as Record<string, any>)
-        : [];
-    return regList.some((p: any) => p?.email && String(p.email).trim().toLowerCase() === myEmail);
-  }, [mesa?.isVip, mesa?.hostEmail, mesa?.registeredPlayers, isHost, user?.email, id]);
+      : Object.values(mesa.registeredPlayers as Record<string, any>);
+    if (regList.length === 0) return false;
+    return !regList.some((p: any) => {
+      if (myEmail && p?.email && String(p.email).trim().toLowerCase() === myEmail) return true;
+      if (p?.id && p.id === playerKey) return true;
+      return false;
+    });
+  }, [mesa, isHost, myEmail, playerKey]);
+
+  const currentRoundId = `${mesa?.currentRound || 1}-${mesa?.roundNonce || mesa?.deck?.[0] || "init"}`;
+  const currentRoundIdRef = useRef(currentRoundId);
+  currentRoundIdRef.current = currentRoundId;
 
   // Determinar si entra como espectador:
-  // 1. Si no ha iniciado la baraja o ya hay ganador, nadie es espectador (todos juegan)
-  // 2. Si la sala tiene whitelist y no está incluido
-  // 3. Si la ronda YA está en curso (isGameActive) y el usuario entra nuevo sin haber estado en el lobby
+  // 1. Si no tiene acceso VIP o no está en whitelist
+  // 2. Si la ronda YA está en curso (isGameActive) y el usuario entra nuevo sin haber estado en el lobby
   const isSpectator = useMemo(() => {
     if (!mesa) return false;
-    // Si la ronda terminó o no ha iniciado la baraja, nadie es espectador (todos son jugadores)
+    if (!isVipAuthorized || isNotWhitelisted) return true;
+    if (isHost) return false;
+    // Si la ronda terminó o no ha iniciado la baraja, nadie autorizado es espectador
     if (drawnIdx < 0 || Boolean(mesa.winner)) {
       return false;
-    }
-    if (isHost) return false;
-
-    if (mesa.whitelistOnly && mesa.registeredPlayers) {
-      const regList = Array.isArray(mesa.registeredPlayers)
-        ? mesa.registeredPlayers
-        : Object.values(mesa.registeredPlayers as Record<string, any>);
-      if (regList.length > 0) {
-        const myEmail = (user?.email || "").trim().toLowerCase();
-        const allowed = regList.some((p: any) => {
-          if (myEmail && p?.email && String(p.email).trim().toLowerCase() === myEmail) return true;
-          return p?.name && String(p.name).trim().toLowerCase() === userName.trim().toLowerCase();
-        });
-        if (!allowed) return true;
-      }
     }
 
     const wasInLobby = typeof window !== "undefined" && (
@@ -761,12 +724,11 @@ function JugarPage() {
       localStorage.getItem(`garza:registered:${id}`) === "true"
     );
 
-    // Si ya estaba en la sala antes de iniciar o ya jugó la ronda previa, es jugador activo
     if (wasInLobby) {
       return false;
     }
 
-    const userPlayer = mesa.players?.[playerKey] || mesa.players?.[userName];
+    const userPlayer = mesa.players?.[playerKey];
     if (userPlayer?.role === "spectator" || userPlayer?.status === "spectator") {
       return true;
     }
@@ -776,18 +738,18 @@ function JugarPage() {
       return true;
     }
     return false;
-  }, [mesa, userName, user?.email, playerKey, isHost, drawnIdx, id, isGameActive]);
+  }, [mesa, isVipAuthorized, isNotWhitelisted, playerKey, isHost, drawnIdx, id, isGameActive]);
 
-  // Transición automática: al terminar la ronda o entre rondas, los espectadores se promueven a jugadores activos
+  // Transición automática: al terminar la ronda o entre rondas, los espectadores autorizados se promueven a jugadores activos
   useEffect(() => {
-    if (!id || !playerKey) return;
-    if (drawnIdx < 0 || Boolean(mesa?.winner)) {
+    if (!id || !playerKey || !mesa || !isVipAuthorized || isNotWhitelisted) return;
+    if (drawnIdx < 0 || Boolean(mesa.winner)) {
       try {
         localStorage.setItem(`garza:registered:${id}`, "true");
         sessionStorage.setItem(`garza:registered:${id}`, "true");
       } catch {}
 
-      const userPlayer = mesa?.players?.[playerKey];
+      const userPlayer = mesa.players?.[playerKey];
       if (userPlayer && (userPlayer.role === "spectator" || userPlayer.status === "spectator")) {
         update(ref(database, `mesas/${id}/players/${playerKey}`), {
           role: isHost ? "host" : "guest",
@@ -795,44 +757,58 @@ function JugarPage() {
         }).catch(() => {});
       }
     }
-  }, [drawnIdx, mesa?.winner, id, playerKey, isHost, mesa?.players]);
+  }, [mesa, drawnIdx, id, playerKey, isHost, isVipAuthorized, isNotWhitelisted]);
 
   const initialVisualPrefsRef = useRef({ marker: settings.marker, deckSkinId: deckSkin.id });
   initialVisualPrefsRef.current = { marker: settings.marker, deckSkinId: deckSkin.id };
   const hasMesa = Boolean(mesa);
 
-  // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control
+  // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control (espectadores NO usan bot)
   useEffect(() => {
     if (!id || !playerKey || !hasMesa || tablasActivas.length === 0 || !isVipAuthorized) return;
 
     const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
     const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
 
-    // Restaurar marcas previas desde mesa_boards/ (si el bot marcó cartas mientras estaba fuera)
-    get(boardRef)
-      .then((snap) => {
-        const boardData = snap.val();
-        const remoteMarks = boardData?.marked;
-        if (remoteMarks && Array.isArray(remoteMarks) && remoteMarks.length > 0) {
-          setMarked((prev) => {
-            const next = new Set(prev);
-            remoteMarks.forEach((m: string) => next.add(m));
-            return next;
-          });
-        }
-      })
-      .catch(() => {});
+    if (!isSpectator) {
+      // Restaurar marcas previas desde mesa_boards/ solo si la ronda ya está activa y coincide roundKey
+      get(boardRef)
+        .then((snap) => {
+          if (drawnIdxRef.current < 0) return;
+          const boardData = snap.val();
+          if (boardData?.roundKey && boardData.roundKey !== currentRoundIdRef.current) return;
+          const remoteMarks = boardData?.marked;
+          if (remoteMarks && Array.isArray(remoteMarks) && remoteMarks.length > 0) {
+            const latestDeck = mesaLatestRef.current?.deck || [];
+            const curDrawnSet = new Set(latestDeck.slice(0, drawnIdxRef.current + 1));
+            setMarked((prev) => {
+              const next = new Set(prev);
+              remoteMarks.forEach((m: string) => {
+                const dash = m.lastIndexOf("-");
+                const cNum = dash >= 0 ? parseInt(m.slice(dash + 1), 10) : NaN;
+                if (Number.isFinite(cNum) && curDrawnSet.has(cNum)) {
+                  next.add(m);
+                }
+              });
+              return next;
+            });
+          }
+        })
+        .catch(() => {});
 
-    // Guardar tablas en mesa_boards/ (fuera de mesas/${id} para no sobrecargar a otros jugadores)
-    update(boardRef, {
-      tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
-      updatedAt: Date.now(),
-    }).catch(() => {});
+      // Guardar tablas en mesa_boards/ (fuera de mesas/${id} para no sobrecargar a otros jugadores)
+      update(boardRef, {
+        tablas: tablasActivas.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+        roundKey: currentRoundIdRef.current,
+        updatedAt: Date.now(),
+      }).catch(() => {});
+    }
 
     // Guardar solo metadata ligera en mesas/${id}/players/${playerKey}
     update(playerRef, {
       id: playerKey,
       name: userName,
+      ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
       role: isSpectator ? "spectator" : (isHost ? "host" : "guest"),
       status: isSpectator ? "spectator" : "active",
       botActive: false,
@@ -842,18 +818,21 @@ function JugarPage() {
       lastActive: Date.now(),
     }).catch(() => {});
 
-    // IMPORTANTE: Al desconectarse, NO eliminar al jugador. Marcarlo como desconectado para que el bot juegue por él.
     const discRef = onDisconnect(playerRef);
-    discRef.update({
-      status: "disconnected",
-      botActive: true,
-      disconnectedAt: Date.now(),
-    });
+    if (isSpectator) {
+      discRef.remove();
+    } else {
+      discRef.update({
+        status: "disconnected",
+        botActive: true,
+        disconnectedAt: serverTimestamp(),
+      });
+    }
 
     return () => {
       discRef.cancel();
     };
-  }, [id, playerKey, userName, isHost, tablasActivas, isSpectator, isVipAuthorized, hasMesa]);
+  }, [id, playerKey, userName, myEmail, isHost, tablasActivas, isSpectator, isVipAuthorized, hasMesa]);
 
   useEffect(() => {
     if (!id || !playerKey || !hasMesa || !isVipAuthorized) return;
@@ -863,25 +842,31 @@ function JugarPage() {
     }).catch(() => {});
   }, [id, playerKey, hasMesa, isVipAuthorized, settings.marker, deckSkin.id]);
 
-  // Elección del active caller (Host Failover) usando playerKey único
+  // Elección del active caller (Host Failover) usando playerKey único y excluyendo espectadores
   const activeCallerKey = useMemo(() => {
     if (!mesa?.players) return isHost ? playerKey : null;
     const entries = Object.entries(mesa.players);
     if (entries.length === 0) return isHost ? playerKey : null;
 
-    const activeEntries = entries.filter(([, p]) => p.status !== "disconnected");
+    const activeEntries = entries.filter(
+      ([, p]) => p.status !== "disconnected" && p.role !== "spectator" && p.status !== "spectator"
+    );
     if (activeEntries.length > 0) {
-      const activeHost = activeEntries.find(([k, p]) => k === mesa.hostKey || p.role === "host" || p.name === mesa.host);
+      const activeHost = activeEntries.find(([k, p]) => k === mesa.hostKey || p.role === "host");
       if (activeHost) return activeHost[0];
       activeEntries.sort(([a], [b]) => a.localeCompare(b));
       return activeEntries[0][0];
     }
 
-    const hostFallback = entries.find(([k, p]) => k === mesa.hostKey || p.role === "host" || p.name === mesa.host);
+    const hostFallback = entries.find(([k, p]) => k === mesa.hostKey || p.role === "host");
     return hostFallback ? hostFallback[0] : entries[0][0];
-  }, [mesa?.players, mesa?.host, mesa?.hostKey, isHost, playerKey]);
+  }, [mesa?.players, mesa?.hostKey, isHost, playerKey]);
 
   const isCaller = playerKey === activeCallerKey;
+  const hostOfflineOrLeft = Boolean(
+    mesa?.hostLeft || (mesa?.hostKey && mesa?.players?.[mesa.hostKey]?.status === "disconnected")
+  );
+  const canControl = isHost || (isCaller && hostOfflineOrLeft);
 
   // --- TUTORIAL DE RASCAR CON LA MONEDA ---
   const [showTutorial, setShowTutorial] = useState(true);
@@ -940,28 +925,32 @@ function JugarPage() {
   const timeSecs = mesa?.speed && mesa.speed >= 1 ? mesa.speed : 4;
 
   const handleSetSpeed = (newSpeed: number) => {
-    if (!isHost) return;
+    if (!canControl) return;
     update(ref(database, `mesas/${id}`), { speed: newSpeed }).catch(() => {});
     setShowSpeedMenu(false);
-  };
-
-  const handleCycleSpeed = () => {
-    if (!isHost) return;
-    const current = mesa?.speed && mesa.speed >= 1 ? mesa.speed : 4;
-    const currentIdx = SPEED_OPTIONS.indexOf(current);
-    const nextSpeed = currentIdx === -1 ? 4 : SPEED_OPTIONS[(currentIdx + 1) % SPEED_OPTIONS.length];
-    handleSetSpeed(nextSpeed);
   };
 
   const [isStartingIntro, setIsStartingIntro] = useState(false);
   const lastPlayedIntroRef = useRef<number>(0);
   const creditedWinTsRef = useRef<number>(0);
   const paidRoundKeyRef = useRef<string>("");
+  const lastRoundIdRef = useRef<string>("");
   const mesaLatestRef = useRef<Mesa | null>(null);
   const drawnIdxRef = useRef<number>(-1);
   const botBoardsCacheRef = useRef<Record<string, { tablas: Tabla[]; marked: Set<string> }>>({});
   const isClaimingWinRef = useRef<boolean>(false);
+  const randomFinishInFlightRef = useRef<boolean>(false);
   const markedSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [insufficientCoinsBanner, setInsufficientCoinsBanner] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  }, []);
 
   mesaLatestRef.current = mesa;
   drawnIdxRef.current = drawnIdx;
@@ -989,7 +978,7 @@ function JugarPage() {
       if (settings.audio) {
         await soundManager.playIntroCallout(settings.voice);
       } else {
-        await new Promise((r) => setTimeout(r, 1400));
+        await new Promise((r) => setTimeout(r, 2600));
       }
 
       await update(ref(database, `mesas/${id}`), {
@@ -1016,16 +1005,22 @@ function JugarPage() {
 
     if (drawnIdx >= mesa.deck.length - 1) return;
 
-    const nextIdx = drawnIdx + 1;
+    const targetIdx = drawnIdx;
     setPaused(true);
     playSfx("pop");
     if (navigator.vibrate) navigator.vibrate(40);
 
-    // Avanza a la siguiente carta y pausa el avance automático para quedar en modo manual
-    update(ref(database, `mesas/${id}`), {
-      drawnIdx: nextIdx,
-      serverPaused: true,
-    }).catch(() => {});
+    runTransaction(ref(database, `mesas/${id}/drawnIdx`), (val) => {
+      const current = typeof val === "number" ? val : -1;
+      if (current !== targetIdx) return;
+      return current + 1;
+    })
+      .then((tx) => {
+        if (tx.committed) {
+          update(ref(database, `mesas/${id}`), { serverPaused: true }).catch(() => {});
+        }
+      })
+      .catch(() => {});
   };
 
   // Pre-carga anticipada de audios en memoria con Web Audio API para cero latencia (incluye b0 intro)
@@ -1042,13 +1037,12 @@ function JugarPage() {
   // Escuchar inicio de ronda ("¡Corre y se va corriendo!") para todos los jugadores
   useEffect(() => {
     const introTs = mesa?.introStartedAt;
-    if (!introTs || lastPlayedIntroRef.current === introTs) return;
-    if (Date.now() - introTs > 6000) return;
+    if (!introTs || lastPlayedIntroRef.current === introTs || drawnIdx >= 0 || mesa?.winner) return;
     lastPlayedIntroRef.current = introTs;
     if (settings.audio) {
       soundManager.playIntroCallout(settings.voice).catch(() => {});
     }
-  }, [mesa?.introStartedAt, settings.audio, settings.voice]);
+  }, [mesa?.introStartedAt, drawnIdx, mesa?.winner, settings.audio, settings.voice]);
 
   const [audioBlocked, setAudioBlocked] = useState(() => soundManager.isBlocked());
 
@@ -1065,10 +1059,10 @@ function JugarPage() {
   // Reproducción de voz en tiempo real con cero latencia y prevención de solapamiento
   const currentCard = deck[drawnIdx];
   useEffect(() => {
-    if (currentCard !== undefined && settings.audio && drawnIdx >= 0) {
+    if (currentCard !== undefined && settings.audio && drawnIdx >= 0 && !mesa?.winner) {
       soundManager.playCardVoice(currentCard, settings.voice);
     }
-  }, [currentCard, drawnIdx, settings.audio, settings.voice]);
+  }, [currentCard, drawnIdx, mesa?.winner, settings.audio, settings.voice]);
 
   const drawn = drawnIdx >= 0 ? getThemedCard(deck[drawnIdx], deckSkin.id) : null;
 
@@ -1115,20 +1109,33 @@ function JugarPage() {
   }, [isGameActive, activeModal]);
 
   useEffect(() => {
-    if (drawnIdx === -1) {
+    const roundChanged = Boolean(mesa && lastRoundIdRef.current && lastRoundIdRef.current !== currentRoundId);
+    if (mesa) {
+      lastRoundIdRef.current = currentRoundId;
+    }
+    if (drawnIdx === -1 || roundChanged) {
       setWon(false);
       setWinDismissed(false);
       setMarked(new Set());
       setRoundPaid(false);
+      setInsufficientCoinsBanner(null);
       paidRoundKeyRef.current = "";
       isClaimingWinRef.current = false;
+      randomFinishInFlightRef.current = false;
       botBoardsCacheRef.current = {};
       if (markedSyncTimerRef.current) {
         clearTimeout(markedSyncTimerRef.current);
         markedSyncTimerRef.current = null;
       }
     }
-  }, [drawnIdx]);
+  }, [drawnIdx, currentRoundId, Boolean(mesa)]);
+
+  useEffect(() => {
+    if (mesa?.winner && markedSyncTimerRef.current) {
+      clearTimeout(markedSyncTimerRef.current);
+      markedSyncTimerRef.current = null;
+    }
+  }, [mesa?.winner]);
 
   useEffect(() => {
     return () => {
@@ -1140,7 +1147,7 @@ function JugarPage() {
     if (!mesa || mesa.winner || isSpectator || tablasActivas.length === 0) return;
     if (drawnIdx < 0 || roundPaid) return;
 
-    const currentRoundKey = `${id}-r${mesa.currentRound || 1}`;
+    const currentRoundKey = `${id}-${currentRoundId}`;
     if (paidRoundKeyRef.current === currentRoundKey || mesa.roundPaidPlayers?.[playerKey] !== undefined) {
       paidRoundKeyRef.current = currentRoundKey;
       setRoundPaid(true);
@@ -1148,28 +1155,56 @@ function JugarPage() {
     }
 
     const tableCost = getEffectiveTableCost(mesa);
-    const myCost = tablasActivas.length * tableCost;
+    let tablasToUse = tablasActivas;
+    const balance = getLocalCoins();
+
+    if (tableCost > 0) {
+      const maxAffordable = Math.floor(balance / tableCost);
+      if (maxAffordable <= 0) {
+        // Sin monedas suficientes: pasar a espectador en esta ronda para no jugar gratis ni inflar el pozo
+        paidRoundKeyRef.current = currentRoundKey;
+        setRoundPaid(true);
+        setInsufficientCoinsBanner(`Necesitas al menos ${tableCost} monedas para jugar esta ronda. Estás observando como espectador.`);
+        update(ref(database, `mesas/${id}/players/${playerKey}`), {
+          role: "spectator",
+          status: "spectator",
+        }).catch(() => {});
+        return;
+      }
+      if (maxAffordable < tablasActivas.length) {
+        tablasToUse = tablasActivas.slice(0, maxAffordable);
+        setTablasActivas(tablasToUse);
+        setInsufficientCoinsBanner(`Saldo ajustado: jugando con ${tablasToUse.length} ${tablasToUse.length === 1 ? "tabla" : "tablas"} (${tablasToUse.length * tableCost} monedas).`);
+        update(ref(database, `mesas/${id}/players/${playerKey}`), {
+          tablesCount: tablasToUse.length,
+        }).catch(() => {});
+        update(ref(database, `mesa_boards/${id}/${playerKey}`), {
+          tablas: tablasToUse.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
+    }
+
+    const myCost = tablasToUse.length * tableCost;
     paidRoundKeyRef.current = currentRoundKey;
     setRoundPaid(true);
 
-    if (myCost > 0) {
-      const storedCoins = parseInt(localStorage.getItem("garza:coins") || String(coins), 10);
-      const currentBalance = Number.isFinite(storedCoins) ? Math.max(0, storedCoins) : Math.max(0, coins);
-      const actualPaid = Math.min(currentBalance, myCost);
-
-      if (actualPaid > 0) {
-        setCoins((prev) => Math.max(0, prev - actualPaid));
-      }
-      update(ref(database, `mesas/${id}`), {
-        prizePool: increment(actualPaid),
-        [`roundPaidPlayers/${playerKey}`]: actualPaid,
-      }).catch(() => {});
-    } else {
-      update(ref(database, `mesas/${id}/roundPaidPlayers`), {
-        [playerKey]: 0,
-      }).catch(() => {});
-    }
-  }, [drawnIdx, roundPaid, tablasActivas.length, mesa, id, isSpectator, playerKey, coins]);
+    const paidPlayerRef = ref(database, `mesas/${id}/roundPaidPlayers/${playerKey}`);
+    runTransaction(paidPlayerRef, (existing) => {
+      if (existing !== null && existing !== undefined) return;
+      return myCost;
+    })
+      .then(async (tx) => {
+        if (!tx.committed) return;
+        if (myCost > 0) {
+          await spendCoins(myCost);
+          await update(ref(database, `mesas/${id}`), {
+            prizePool: increment(myCost),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, [drawnIdx, roundPaid, tablasActivas, mesa, id, isSpectator, playerKey, currentRoundId]);
 
   function resolveRoundPrizeLabel(currentMesa: Mesa, round: number, numericPrize: number): string | undefined {
     if (currentMesa.isVip && currentMesa.rounds) {
@@ -1216,12 +1251,20 @@ function JugarPage() {
 
   async function claimVictoryAtomic(victoryData: VictoryPayload, winnerKey: string): Promise<boolean> {
     try {
+      const latestMesa = mesaLatestRef.current;
+      const winnerPlayer = latestMesa?.players?.[winnerKey];
+      const winnerEmailKey =
+        winnerPlayer?.emailKey ||
+        (winnerKey === playerKey && myEmail ? encodeEmailKey(myEmail) : undefined);
+
       const winnerRef = ref(database, `mesas/${id}/winner`);
       const tx = await runTransaction(winnerRef, (currentWinner) => {
         if (currentWinner) return; // Ya existe un ganador en esta ronda
         return {
           name: victoryData.winnerName,
           winnerKey,
+          ...(winnerEmailKey ? { winnerEmailKey } : {}),
+          paidOut: false,
           isBot: Boolean(victoryData.isBot),
           prize: victoryData.prize,
           round: victoryData.round,
@@ -1233,7 +1276,6 @@ function JugarPage() {
 
       if (!tx.committed) return false;
 
-      const latestMesa = mesaLatestRef.current;
       const latestRounds = Array.isArray(latestMesa?.rounds)
         ? latestMesa.rounds
         : latestMesa?.rounds
@@ -1279,7 +1321,9 @@ function JugarPage() {
       const prize = computeFinalPrize(mesa);
       const nowTs = Date.now();
       const round = mesa.currentRound || 1;
-      const markedCards = winningTabla.cards.filter((c) => marked.has(`${winningTabla.id}-${c}`));
+      const markedCards = winningTabla.cards.filter(
+        (c) => marked.has(`${winningTabla.id}-${c}`) && drawnSet.has(c)
+      );
       const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
       const victoryData: VictoryPayload = {
         round,
@@ -1323,9 +1367,12 @@ function JugarPage() {
       // Debounce de 600ms hacia mesa_boards/ para evitar tormenta de escrituras en salas de 20-30+ personas
       if (markedSyncTimerRef.current) clearTimeout(markedSyncTimerRef.current);
       const snapshotArr = Array.from(next);
+      const roundSnapshot = currentRoundIdRef.current;
       markedSyncTimerRef.current = setTimeout(() => {
+        if (mesaLatestRef.current?.winner || currentRoundIdRef.current !== roundSnapshot) return;
         update(ref(database, `mesa_boards/${id}/${playerKey}`), {
           marked: snapshotArr,
+          roundKey: roundSnapshot,
           updatedAt: Date.now(),
         }).catch(() => {});
       }, 600);
@@ -1401,25 +1448,29 @@ function JugarPage() {
     }
 
     // Si algún jugador se desconectó y nunca regresó durante la ronda, se desconecta de la sala
+    const boardClearOps: Promise<any>[] = [];
     if (mesa.players) {
       let activeCount = 0;
       for (const [pKey, pData] of Object.entries<any>(mesa.players)) {
         if (pData.status === "disconnected") {
-          remove(ref(database, `mesas/${id}/players/${pKey}`)).catch(() => {});
-          remove(ref(database, `mesa_boards/${id}/${pKey}`)).catch(() => {});
+          boardClearOps.push(remove(ref(database, `mesas/${id}/players/${pKey}`)).catch(() => {}));
+          boardClearOps.push(remove(ref(database, `mesa_boards/${id}/${pKey}`)).catch(() => {}));
         } else {
           activeCount++;
           if (pData.role === "spectator" || pData.status === "spectator") {
-            // Los espectadores pasan a ser jugadores activos para la nueva ronda
-            update(ref(database, `mesas/${id}/players/${pKey}`), {
-              role: "guest",
-              status: "active",
-            }).catch(() => {});
+            boardClearOps.push(
+              update(ref(database, `mesas/${id}/players/${pKey}`), {
+                role: "guest",
+                status: "active",
+              }).catch(() => {})
+            );
           }
-          update(ref(database, `mesa_boards/${id}/${pKey}`), {
-            marked: null,
-            updatedAt: Date.now(),
-          }).catch(() => {});
+          boardClearOps.push(
+            update(ref(database, `mesa_boards/${id}/${pKey}`), {
+              marked: null,
+              updatedAt: Date.now(),
+            }).catch(() => {})
+          );
         }
       }
 
@@ -1428,6 +1479,7 @@ function JugarPage() {
         return;
       }
     }
+    await Promise.all(boardClearOps);
     botBoardsCacheRef.current = {};
 
     // Avanzar de ronda (en todas las salas: regulares y VIP)
@@ -1449,6 +1501,7 @@ function JugarPage() {
       roundPaidPlayers: null,
       introStartedAt: null,
       currentRound: nextRound,
+      roundNonce: Date.now(),
       mode: nextMode,
     });
     patchMesaIndex(id, { status: "en-juego", mode: nextMode });
@@ -1492,17 +1545,41 @@ function JugarPage() {
   }
 
   function openChangeTablasModal() {
-    if (isGameActive) return;
-    const currentIds = tablasActivas.map((t) => t.id);
+    if (isGameActive || !mesa) return;
+    const matching = loadTablas().filter((t) => t.size === mesa.size);
+    const savedVipRaw =
+      typeof window !== "undefined" ? localStorage.getItem(`garza:vip_chosen_count:${id}`) : null;
+    const lockedCount =
+      mesa.isVip && !isHost && savedVipRaw
+        ? Math.max(1, Math.min(roomMaxTablas, matching.length || 1, parseInt(savedVipRaw, 10) || 1))
+        : null;
+    let currentIds = tablasActivas
+      .filter((t) => t.size === mesa.size)
+      .map((t) => t.id)
+      .slice(0, roomMaxTablas);
+    if (lockedCount !== null) {
+      if (currentIds.length > lockedCount) {
+        currentIds = currentIds.slice(0, lockedCount);
+      } else if (currentIds.length < lockedCount) {
+        const extra = matching
+          .filter((t) => !currentIds.includes(t.id))
+          .slice(0, lockedCount - currentIds.length)
+          .map((t) => t.id);
+        currentIds = [...currentIds, ...extra];
+      }
+    }
     setDraftSelectedTablaIds(currentIds);
-    setDraftTablasCount(Math.max(1, Math.min(MAX_TABLAS, currentIds.length || 1)));
+    setDraftTablasCount(
+      lockedCount !== null ? lockedCount : Math.max(1, Math.min(roomMaxTablas, currentIds.length || 1))
+    );
     setActiveModal("tablas");
   }
 
   function handleDraftCountChange(qty: number) {
     if (!mesa) return;
+    if (mesa.isVip && !isHost) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
-    const maxSelectable = Math.min(MAX_TABLAS, matching.length);
+    const maxSelectable = Math.min(roomMaxTablas, matching.length);
     if (qty < 1 || qty > maxSelectable) return;
     setDraftTablasCount(qty);
     setDraftSelectedTablaIds((prev) => {
@@ -1530,8 +1607,8 @@ function JugarPage() {
     const matching = loadTablas().filter((t) => t.size === mesa.size);
     const picked = draftSelectedTablaIds
       .map((tid) => matching.find((t) => t.id === tid))
-      .filter((t): t is Tabla => Boolean(t));
-    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > MAX_TABLAS) return;
+      .filter((t): t is Tabla => Boolean(t && t.size === mesa.size));
+    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > roomMaxTablas) return;
 
     setTablasActivas(picked);
     setMarked(new Set());
@@ -1548,22 +1625,83 @@ function JugarPage() {
     update(ref(database, `mesa_boards/${id}/${playerKey}`), {
       tablas: picked.map((t) => ({ id: t.id, size: t.size, cards: t.cards, createdAt: t.createdAt })),
       marked: null,
+      roundKey: currentRoundIdRef.current,
       updatedAt: Date.now(),
     }).catch(() => {});
 
     setActiveModal(null);
   }
 
-  function handleInvite() {
-    const url = window.location.href;
-    if (navigator.share) {
-      navigator.share({ title: 'Lotería La Garza', text: `¡Únete a mi mesa de Lotería!`, url });
-    } else {
-      navigator.clipboard.writeText(url);
-      alert("Enlace copiado al portapapeles.");
+  async function handleInvite() {
+    const url = `${getPublicAppOrigin()}/mesa/${id}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Lotería La Garza", text: "¡Únete a mi mesa de Lotería!", url });
+      } else {
+        await navigator.clipboard.writeText(url);
+        showToast("Enlace copiado al portapapeles.");
+      }
+    } catch {
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("Enlace copiado al portapapeles.");
+      } catch {}
     }
     setActiveModal(null);
   }
+
+  const triggerRandomFinish = useCallback(async (latest: Mesa) => {
+    if (randomFinishInFlightRef.current || latest.winner) return;
+    randomFinishInFlightRef.current = true;
+    try {
+      const eligible = Object.entries(latest.players || {}).filter(
+        ([, p]) => p && p.role !== "spectator" && p.status !== "spectator"
+      );
+      if (eligible.length === 0) {
+        setPaused(true);
+        return;
+      }
+      const [rwKey, randomWinner] = eligible[Math.floor(Math.random() * eligible.length)];
+      const prize = computeFinalPrize(latest);
+      const nowTs = Date.now();
+      const round = latest.currentRound || 1;
+      const drawnSet = new Set((latest.deck || []).slice(0, Math.max(0, (latest.drawnIdx ?? 0) + 1)));
+      const snap = await get(ref(database, `mesa_boards/${id}/${rwKey}`));
+      const bData = snap.val() || {};
+      const rwTablas: Tabla[] = bData.tablas || randomWinner.tablas || [];
+      const pMarks = new Set<string>(bData.marked || randomWinner.marked || []);
+      const bestTabla = rwTablas.reduce<Tabla | null>((best, t) => {
+        if (!best) return t;
+        const bestCount = best.cards.filter((c) => pMarks.has(`${best.id}-${c}`) && drawnSet.has(c)).length;
+        const curCount = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`) && drawnSet.has(c)).length;
+        return curCount > bestCount ? t : best;
+      }, null);
+      const markedCards = bestTabla
+        ? bestTabla.cards.filter((c) => pMarks.has(`${bestTabla.id}-${c}`) && drawnSet.has(c))
+        : [];
+      const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
+      const victoryData: VictoryPayload = {
+        round,
+        winnerName: randomWinner.name,
+        isBot: randomWinner.status === "disconnected",
+        mode: latest.mode,
+        prize,
+        ...(prizeLabel ? { prizeLabel } : {}),
+        reason: "random_finish",
+        size: bestTabla?.size || latest.size,
+        cards: bestTabla?.cards || [],
+        markedCards,
+        marker: randomWinner.marker || "/markers/ifrijol.png",
+        deckSkinId: randomWinner.deckSkinId || "classic",
+        timestamp: nowTs,
+      };
+      await claimVictoryAtomic(victoryData, rwKey);
+    } catch {
+      // ignore
+    } finally {
+      randomFinishInFlightRef.current = false;
+    }
+  }, [id]);
 
   // Motor de cartas desacoplado: las marcas de los jugadores JAMÁS reinician el temporizador
   useEffect(() => {
@@ -1587,78 +1725,47 @@ function JugarPage() {
           return current + 1;
         }).catch(() => {});
       } else {
-        // La baraja terminó: dar un ganador al azar si nadie cantó victoria
-        const entries = Object.entries(latest.players || {});
-        if (entries.length > 0) {
-          const [rwKey, randomWinner] = entries[Math.floor(Math.random() * entries.length)];
-          const prize = computeFinalPrize(latest);
-          const nowTs = Date.now();
-          const round = latest.currentRound || 1;
-          get(ref(database, `mesa_boards/${id}/${rwKey}`))
-            .then((snap) => {
-              const bData = snap.val() || {};
-              const rwTablas: Tabla[] = bData.tablas || randomWinner.tablas || [];
-              const pMarks = new Set<string>(bData.marked || randomWinner.marked || []);
-              const bestTabla = rwTablas.reduce<Tabla | null>((best, t) => {
-                if (!best) return t;
-                const bestCount = best.cards.filter((c) => pMarks.has(`${best.id}-${c}`)).length;
-                const curCount = t.cards.filter((c) => pMarks.has(`${t.id}-${c}`)).length;
-                return curCount > bestCount ? t : best;
-              }, null);
-              const markedCards = bestTabla
-                ? bestTabla.cards.filter((c) => pMarks.has(`${bestTabla.id}-${c}`))
-                : [];
-              const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
-              const victoryData: VictoryPayload = {
-                round,
-                winnerName: randomWinner.name,
-                isBot: randomWinner.status === "disconnected",
-                mode: latest.mode,
-                prize,
-                ...(prizeLabel ? { prizeLabel } : {}),
-                reason: "random_finish",
-                size: bestTabla?.size || latest.size,
-                cards: bestTabla?.cards || [],
-                markedCards,
-                marker: randomWinner.marker || "/markers/ifrijol.png",
-                deckSkinId: randomWinner.deckSkinId || "classic",
-                timestamp: nowTs,
-              };
-              return claimVictoryAtomic(victoryData, rwKey);
-            })
-            .catch(() => {});
-        } else {
-          setPaused(true);
-        }
+        void triggerRandomFinish(latest);
       }
     }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, paused, won, Boolean(mesa?.winner), id]);
+  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, Boolean(mesa?.deck?.length), paused, won, Boolean(mesa?.winner), id, triggerRandomFinish]);
 
-  // Limpieza automática de la mesa (incluyendo mesa_boards y mesa_chat) si el anfitrión se fue o no quedan humanos
-  // Nunca auto-elimina salas VIP para no perder torneos multi-ronda ni salas programadas si el host recarga.
+  // Si en modo manual se llega a la última carta (54/54) y nadie canta Lotería en 4s, sortear ganador automáticamente
+  useEffect(() => {
+    if (!isCaller || !mesa || mesa.status !== "en-juego" || mesa.winner) return;
+    const deckLen = mesa.deck?.length || 0;
+    if (deckLen === 0 || drawnIdx < deckLen - 1) return;
+    const timer = setTimeout(() => {
+      const latest = mesaLatestRef.current;
+      if (latest && latest.status === "en-juego" && !latest.winner && drawnIdxRef.current >= deckLen - 1) {
+        void triggerRandomFinish(latest);
+      }
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [isCaller, mesa?.status, mesa?.winner, mesa?.deck?.length, drawnIdx, triggerRandomFinish]);
+
+  // Limpieza automática de la mesa solo cuando NO quedan jugadores humanos activos en sala normal terminada
   useEffect(() => {
     if (!isCaller || !mesa || mesa.isVip || (mesa.status !== "terminada" && !mesa.winner)) return;
 
-    const hostPlayer = mesa.hostKey ? mesa.players?.[mesa.hostKey] : mesa.players?.[mesa.host];
-    const isHostGone = Boolean(mesa.hostLeft || !hostPlayer || hostPlayer.status === "disconnected");
     const activeHumanPlayers = Object.values(mesa.players || {}).filter(
       (p: any) => p.status === "active" && !p.isBot && p.role !== "spectator"
     );
 
-    if (isHostGone || activeHumanPlayers.length === 0) {
+    if (activeHumanPlayers.length === 0) {
       const timer = setTimeout(() => {
         removeMesaResources(id).catch(() => {});
-      }, 5000);
+      }, 15000);
       return () => clearTimeout(timer);
     }
-  }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.host, mesa?.hostKey, mesa?.hostLeft, id]);
+  }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.isVip, id]);
 
-  // Bot automático: juega por los jugadores desconectados usando mesa_boards/ y transacción atómica
+  // Bot automático: juega por los jugadores desconectados (tanto en modo automático como manual; excluye espectadores)
   useEffect(() => {
     const latest = mesaLatestRef.current;
-    if (!isCaller || !latest || latest.status !== "en-juego" || latest.serverPaused || !latest.deck || drawnIdx < 0 || latest.winner) return;
+    if (!isCaller || !latest || latest.status !== "en-juego" || !latest.deck || drawnIdx < 0 || latest.winner) return;
     const card = latest.deck[drawnIdx];
     if (!card || !latest.players) return;
 
@@ -1666,6 +1773,7 @@ function JugarPage() {
     (async () => {
       for (const [pKey, player] of Object.entries(latest.players || {})) {
         if (cancelled || mesaLatestRef.current?.winner) break;
+        if (player.role === "spectator" || player.status === "spectator") continue;
         if (player.status !== "disconnected" && !player.botActive) continue;
 
         let cached = botBoardsCacheRef.current[pKey];
@@ -1674,7 +1782,13 @@ function JugarPage() {
             const snap = await get(ref(database, `mesa_boards/${id}/${pKey}`));
             const bData = snap.val() || {};
             const tablas: Tabla[] = Array.isArray(bData.tablas) ? bData.tablas : (player.tablas || []);
-            const markedSet = new Set<string>(Array.isArray(bData.marked) ? bData.marked : (player.marked || []));
+            const remoteMarks =
+              bData.roundKey && bData.roundKey !== currentRoundIdRef.current
+                ? []
+                : Array.isArray(bData.marked)
+                  ? bData.marked
+                  : player.marked || [];
+            const markedSet = new Set<string>(remoteMarks);
             cached = { tablas, marked: markedSet };
             botBoardsCacheRef.current[pKey] = cached;
           } catch {
@@ -1699,6 +1813,7 @@ function JugarPage() {
           const nextArr = Array.from(cached.marked);
           update(ref(database, `mesa_boards/${id}/${pKey}`), {
             marked: nextArr,
+            roundKey: currentRoundIdRef.current,
             updatedAt: Date.now(),
           }).catch(() => {});
 
@@ -1711,7 +1826,9 @@ function JugarPage() {
             const prize = computeFinalPrize(latest);
             const nowTs = Date.now();
             const round = latest.currentRound || 1;
-            const markedCards = winningTabla.cards.filter((c) => cached!.marked.has(`${winningTabla.id}-${c}`));
+            const markedCards = winningTabla.cards.filter(
+              (c) => cached!.marked.has(`${winningTabla.id}-${c}`) && drawnSetBot.has(c)
+            );
             const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
             const victoryData: VictoryPayload = {
               round,
@@ -1766,6 +1883,7 @@ function JugarPage() {
         if (connectionToastTimerRef.current) clearTimeout(connectionToastTimerRef.current);
         connectionToastTimerRef.current = setTimeout(() => setConnectionToast(null), 4500);
       } else if (prevStatus === "disconnected" && currentStatus === "active") {
+        delete botBoardsCacheRef.current[pKey];
         setConnectionToast({
           msg: `🎮 ${pData.name || pKey} se ha reconectado a la partida.`,
           type: "reconnect",
@@ -1777,38 +1895,58 @@ function JugarPage() {
     });
   }, [mesa?.players, playerKey]);
 
-  // Listener único de ganador: festeja y acredita monedas UNA sola vez únicamente al ganador real
+  // Listener único de ganador: festeja y acredita monedas UNA sola vez atómicamente (a prueba de recargas y bots)
   useEffect(() => {
     const currentWinner = mesa?.winner;
     if (!currentWinner || !currentWinner.timestamp) return;
 
+    const prize = Number(currentWinner.prize || 0);
+    const winnerEmailKey =
+      currentWinner.winnerEmailKey ||
+      (currentWinner.winnerKey ? mesa?.players?.[currentWinner.winnerKey]?.emailKey : undefined);
+    const myEmailKey = myEmail ? encodeEmailKey(myEmail) : undefined;
     const isMyWin = currentWinner.winnerKey
       ? currentWinner.winnerKey === playerKey
       : currentWinner.name === userName;
+
+    // 1. Si soy el caller o el ganador y el premio aún no se ha acreditado atómicamente en nube, ejecutar transacción única
+    if (prize > 0 && !currentWinner.paidOut && (isMyWin || (isCaller && winnerEmailKey))) {
+      runTransaction(ref(database, `mesas/${id}/winner/paidOut`), (val) => {
+        if (val === true) return;
+        return true;
+      })
+        .then(async (tx) => {
+          if (!tx.committed) return;
+          if (winnerEmailKey) {
+            await update(ref(database, `users/${winnerEmailKey}`), {
+              coins: increment(prize),
+            }).catch(() => {});
+            if (winnerEmailKey === myEmailKey) {
+              const next = getLocalCoins() + prize;
+              try {
+                localStorage.setItem("garza:coins", String(next));
+                window.dispatchEvent(new Event("garza:coins-updated"));
+              } catch {}
+            }
+          } else if (isMyWin) {
+            const claimKey = `garza:win_claimed:${id}:${currentWinner.timestamp}`;
+            if (localStorage.getItem(claimKey) !== "true") {
+              localStorage.setItem(claimKey, "true");
+              await grantCoins(prize);
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
     if (!isMyWin) return;
     if (creditedWinTsRef.current === currentWinner.timestamp) return;
-
     creditedWinTsRef.current = currentWinner.timestamp;
     setWon(true);
 
-    const prize = Number(currentWinner.prize || 0);
-    if (prize > 0) {
-      setCoins((prev) => {
-        const nextCoins = prev + prize;
-        localStorage.setItem("garza:coins", nextCoins.toString());
-        window.dispatchEvent(new Event("garza:coins-updated"));
-        const u = getCurrentUser();
-        if (u && u.email) {
-          const key = encodeEmailKey(u.email);
-          update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
-        }
-        return nextCoins;
-      });
-    }
-
     if (settings.effects) playSfx("winner");
     if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
-  }, [mesa?.winner, playerKey, userName, settings.effects, settings.vibration]);
+  }, [mesa?.winner, mesa?.players, id, playerKey, userName, myEmail, isCaller, settings.effects, settings.vibration]);
 
   // Asegurar que no haya anuncios automáticos sobre los perdedores en standby
   useEffect(() => {
@@ -1861,7 +1999,36 @@ function JugarPage() {
     );
   }
 
-  const connectedPlayers = mesa.players ? Object.keys(mesa.players) : [mesa.host];
+  const connectedPlayers = mesa.players ? Object.keys(mesa.players) : [];
+
+  const leaveMesaToMenu = () => {
+    const remainingKeys = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
+    if (isHost) {
+      if (remainingKeys.length === 0 && !mesa?.isVip) {
+        removeMesaResources(id).catch(() => {});
+      } else {
+        update(ref(database, `mesas/${id}`), { hostLeft: true }).catch(() => {});
+        remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
+        remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
+        patchMesaIndex(id, { playersCount: remainingKeys.length });
+      }
+    } else {
+      remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
+      remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
+      patchMesaIndex(id, { playersCount: remainingKeys.length });
+    }
+    try {
+      if (!mesa?.isVip) {
+        localStorage.removeItem(`garza:host:${id}`);
+        sessionStorage.removeItem(`garza:host:${id}`);
+        localStorage.removeItem(`garza:registered:${id}`);
+        sessionStorage.removeItem(`garza:registered:${id}`);
+        localStorage.removeItem(`garza:selectedTablas:${id}`);
+      }
+    } catch {}
+    setActiveModal(null);
+    navigate({ to: "/menu" });
+  };
 
   return (
     <BrandBackground>
@@ -1953,34 +2120,7 @@ function JugarPage() {
                 
                 <div className="flex flex-col gap-3">
                   <button
-                    onClick={() => {
-                      const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
-                      if (isHost) {
-                        if (otherPlayers.length === 0 && !mesa?.isVip) {
-                          removeMesaResources(id).catch(() => {});
-                        } else {
-                          update(ref(database, `mesas/${id}`), {
-                            hostLeft: true,
-                          }).catch(() => {});
-                          remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
-                          remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
-                        }
-                      } else {
-                        remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
-                        remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
-                      }
-                      try {
-                        if (!mesa?.isVip) {
-                          localStorage.removeItem(`garza:host:${id}`);
-                          sessionStorage.removeItem(`garza:host:${id}`);
-                          localStorage.removeItem(`garza:registered:${id}`);
-                          sessionStorage.removeItem(`garza:registered:${id}`);
-                          localStorage.removeItem(`garza:selectedTablas:${id}`);
-                        }
-                      } catch {}
-                      setActiveModal(null);
-                      navigate({ to: "/menu" });
-                    }}
+                    onClick={leaveMesaToMenu}
                     className="w-full bg-red-500 text-white font-bold py-3.5 rounded-xl hover:bg-red-600 active:scale-95 transition-all shadow-md"
                   >
                     Sí, abandonar partida
@@ -2051,7 +2191,7 @@ function JugarPage() {
 
               {/* Control Bar */}
               <div className="shrink-0 flex flex-col gap-2 pt-1 border-t border-white/10">
-                {isHost ? (
+                {canControl ? (
                   isFinalVipRound ? (
                     <button
                       onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
@@ -2069,6 +2209,14 @@ function JugarPage() {
                       <span>Iniciar Siguiente Ronda</span>
                     </button>
                   )
+                ) : isFinalVipRound ? (
+                  <button
+                    onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                    className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Trophy className="w-4 h-4" />
+                    <span>Torneo VIP Finalizado · Volver a la Sala</span>
+                  </button>
                 ) : (
                   <button
                     onClick={() => setWinDismissed(true)}
@@ -2080,27 +2228,20 @@ function JugarPage() {
 
                 <div className="flex items-center justify-between gap-2">
                   <button
-                    onClick={() => {
-                      const otherPlayers = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
-                      if (isHost && otherPlayers.length === 0 && !mesa?.isVip) {
-                        removeMesaResources(id).catch(() => {});
-                      } else {
-                        remove(ref(database, `mesas/${id}/players/${playerKey}`)).catch(() => {});
-                        remove(ref(database, `mesa_boards/${id}/${playerKey}`)).catch(() => {});
-                      }
-                      navigate({ to: "/menu" });
-                    }}
+                    onClick={leaveMesaToMenu}
                     className="flex-1 py-2 rounded-xl bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 text-xs font-bold transition active:scale-95 text-center"
                   >
                     Salir al Menú
                   </button>
-                  <button
-                    onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
-                    className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 hover:text-white text-xs font-bold transition active:scale-95 border border-white/10 text-center"
-                  >
-                    Salir a la sala
-                  </button>
-                  {isHost && (
+                  {(!mesa?.isVip || isFinalVipRound) && (
+                    <button
+                      onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                      className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 hover:text-white text-xs font-bold transition active:scale-95 border border-white/10 text-center"
+                    >
+                      Salir a la sala
+                    </button>
+                  )}
+                  {canControl && (
                     <button
                       onClick={() => setWinDismissed(true)}
                       className="py-2 px-2.5 rounded-xl bg-transparent hover:bg-white/5 text-white/50 hover:text-white text-xs font-medium transition text-center"
@@ -2365,8 +2506,10 @@ function JugarPage() {
                         <div className="flex flex-col gap-2">
                           {connectedPlayers.map((p) => {
                             const pData = mesa.players?.[p];
+                            const displayName = pData?.name || p;
                             const isDisconnected = pData?.status === "disconnected";
                             const isPlayerSpectator = pData?.role === "spectator" || pData?.status === "spectator";
+                            const isThisHost = p === mesa.hostKey || pData?.role === "host";
                             return (
                               <div key={p} className="flex items-center justify-between bg-white/10 p-3 rounded-xl border border-white/5">
                                 <div className="flex items-center gap-2 min-w-0">
@@ -2375,8 +2518,8 @@ function JugarPage() {
                                   }`} />
                                   <span className="text-white font-bold truncate flex items-center gap-1.5">
                                     <Users className="w-4 h-4 text-[color:var(--brand-cyan)] shrink-0" />
-                                    <span>{p}</span>
-                                    {p === userName && <span className="text-[10px] text-white/50">(Tú)</span>}
+                                    <span className="truncate">{displayName}</span>
+                                    {p === playerKey && <span className="text-[10px] text-white/50">(Tú)</span>}
                                   </span>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
@@ -2390,7 +2533,7 @@ function JugarPage() {
                                       🤖 Bot jugando
                                     </span>
                                   )}
-                                  {p === mesa.host && (
+                                  {isThisHost && (
                                     <span className="text-[10px] bg-[color:var(--brand-gold)] text-black px-2 py-0.5 rounded-full font-bold">
                                       ANFITRIÓN
                                     </span>
@@ -2490,42 +2633,44 @@ function JugarPage() {
                         ) : (
                           (() => {
                             const matching = loadTablas().filter((t) => t.size === mesa.size);
+                            const hideVipCountPicker = Boolean(mesa.isVip && !isHost);
                             return (
                               <div className="flex flex-col gap-4">
-                                {/* Step 1: ¿Con cuántas tablas quieres jugar? (1 a 8) */}
-                                <div>
-                                  <div className="flex items-center justify-between mb-2">
-                                    <span className="text-xs font-black uppercase tracking-wider text-white/90">
-                                      1. ¿Con cuántas tablas quieres jugar?
-                                    </span>
-                                    <span className="text-[11px] font-bold text-amber-300">
-                                      Máx. {MAX_TABLAS} (tienes {matching.length})
-                                    </span>
+                                {!hideVipCountPicker && (
+                                  <div>
+                                    <div className="flex items-center justify-between mb-2">
+                                      <span className="text-xs font-black uppercase tracking-wider text-white/90">
+                                        1. ¿Con cuántas tablas quieres jugar?
+                                      </span>
+                                      <span className="text-[11px] font-bold text-amber-300">
+                                        Máx. {roomMaxTablas} (tienes {matching.length})
+                                      </span>
+                                    </div>
+                                    <div className="grid grid-cols-4 gap-1.5">
+                                      {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
+                                        const isDisabled = qty > matching.length;
+                                        const isSelected = draftTablasCount === qty;
+                                        return (
+                                          <button
+                                            key={qty}
+                                            type="button"
+                                            disabled={isDisabled}
+                                            onClick={() => handleDraftCountChange(qty)}
+                                            className={`py-2 px-1 rounded-xl text-xs font-black border transition ${
+                                              isDisabled
+                                                ? "bg-white/5 text-white/25 border-white/5 opacity-35 cursor-not-allowed"
+                                                : isSelected
+                                                  ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                                  : "bg-white/10 text-white/75 border-white/10 hover:bg-white/20"
+                                            }`}
+                                          >
+                                            {qty} {qty === 1 ? "tabla" : "tablas"}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
                                   </div>
-                                  <div className="grid grid-cols-4 gap-1.5">
-                                    {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => {
-                                      const isDisabled = qty > matching.length;
-                                      const isSelected = draftTablasCount === qty;
-                                      return (
-                                        <button
-                                          key={qty}
-                                          type="button"
-                                          disabled={isDisabled}
-                                          onClick={() => handleDraftCountChange(qty)}
-                                          className={`py-2 px-1 rounded-xl text-xs font-black border transition ${
-                                            isDisabled
-                                              ? "bg-white/5 text-white/25 border-white/5 opacity-35 cursor-not-allowed"
-                                              : isSelected
-                                                ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                                                : "bg-white/10 text-white/75 border-white/10 hover:bg-white/20"
-                                          }`}
-                                        >
-                                          {qty} {qty === 1 ? "tabla" : "tablas"}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
+                                )}
 
                                 {/* Step 2: Selecciona tus tablas */}
                                 <div>
@@ -2678,23 +2823,61 @@ function JugarPage() {
           <>
             <div className="absolute inset-0 z-40 bg-transparent" onClick={() => setActiveModal(null)} />
             <div className="absolute top-14 right-2 z-50 bg-[color:var(--brand-navy-deep)] rounded-xl shadow-2xl py-2 w-56 border border-white/10 animate-slide-up-soft origin-top-right">
-               <button onClick={() => { restart(); setActiveModal(null); }} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white font-bold border-b border-white/5 transition-colors">
-                 <RotateCcw className="w-5 h-5 text-[color:var(--brand-gold)]" /> Nueva partida
-               </button>
-               <button onClick={handleInvite} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white font-bold border-b border-white/5 transition-colors">
-                 <LinkIcon className="w-5 h-5 text-[color:var(--brand-cyan)]" /> Invitar amigos
-               </button>
-               <button onClick={() => { setActiveModal(null); /* Marcador modal in future */ }} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white/80 font-bold border-b border-white/5 transition-colors">
-                 <Edit2 className="w-5 h-5 text-white/50" /> Marcador
-               </button>
-               <button onClick={() => { setActiveModal(null); }} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white/80 font-bold border-b border-white/5 transition-colors">
-                 <Trophy className="w-5 h-5 text-[color:var(--brand-gold)] opacity-70" /> Ganadores
-               </button>
-               <button onClick={() => { setActiveModal(null); }} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white/80 font-bold transition-colors">
-                 <Info className="w-5 h-5 text-[color:var(--brand-cyan)] opacity-70" /> Info de la mesa
+               {canControl && (
+                 <button
+                   onClick={() => {
+                     setActiveModal(null);
+                     if (isGameActive) {
+                       setConfirmRestartOpen(true);
+                     } else {
+                       restart();
+                     }
+                   }}
+                   className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white font-bold border-b border-white/5 transition-colors"
+                 >
+                   <RotateCcw className="w-5 h-5 text-[color:var(--brand-gold)]" /> Nueva partida
+                 </button>
+               )}
+               {!mesa?.isVip && (
+                 <button onClick={handleInvite} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-white font-bold border-b border-white/5 transition-colors">
+                   <LinkIcon className="w-5 h-5 text-[color:var(--brand-cyan)]" /> Invitar amigos
+                 </button>
+               )}
+               <button onClick={() => { setActiveModal(null); setActiveModal("exitConfirm"); }} className="w-full text-left px-4 py-3 hover:bg-white/10 flex items-center gap-3 text-red-300 font-bold transition-colors">
+                 <ArrowLeft className="w-5 h-5 text-red-400" /> Abandonar mesa
                </button>
             </div>
           </>
+        )}
+
+        {confirmRestartOpen && (
+          <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+            <div className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-6 border border-white/15 shadow-2xl text-center space-y-4">
+              <h3 className="text-lg font-black text-white">¿Reiniciar la ronda actual?</h3>
+              <p className="text-xs text-white/70">
+                La ronda está en curso. Si reinicias ahora, se repartirá una nueva baraja y comenzará la siguiente ronda.
+              </p>
+              <div className="flex gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setConfirmRestartOpen(false)}
+                  className="flex-1 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmRestartOpen(false);
+                    restart();
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs"
+                >
+                  Sí, reiniciar
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* TOP HEADER */}
@@ -2732,15 +2915,17 @@ function JugarPage() {
             {mesa?.isVip && (
               <div className="flex items-center gap-1 bg-gradient-to-r from-amber-400/25 to-yellow-500/25 rounded-full px-2 py-0.5 border border-amber-400/50 text-[9px] text-amber-300 font-black shadow-sm">
                 <Crown className="w-2.5 h-2.5 fill-current" />
-                <span>VIP {mesa.rounds ? `R${mesa.currentRound || 1}/${mesa.rounds.length}` : ""}</span>
+                <span>VIP {vipRoundsList.length > 0 ? `R${mesa.currentRound || 1}/${vipRoundsList.length}` : ""}</span>
               </div>
             )}
           </div>
           
           <div className="flex items-center gap-4 text-[color:var(--brand-cyan)]">
-            <button onClick={isHost ? restart : undefined} className="active:scale-95 hover:text-white transition hidden sm:block">
-              <RotateCcw className="w-6 h-6" strokeWidth={2.5} />
-            </button>
+            {canControl && (
+              <button onClick={() => (isGameActive ? setConfirmRestartOpen(true) : restart())} className="active:scale-95 hover:text-white transition hidden sm:block">
+                <RotateCcw className="w-6 h-6" strokeWidth={2.5} />
+              </button>
+            )}
             <button onClick={() => setActiveModal("players")} className="active:scale-95 hover:text-white transition relative">
               <Users className="w-6 h-6" strokeWidth={2.5} />
               <span className="absolute -top-1.5 -right-2 bg-[color:var(--brand-pink)] text-white text-[9px] font-black w-4 h-4 flex items-center justify-center rounded-full border-2 border-[color:var(--brand-navy-deep)]">{connectedPlayers.length}</span>
@@ -2750,7 +2935,7 @@ function JugarPage() {
               onClick={() => {
                 if (audioBlocked && settings.audio) {
                   soundManager.unlock();
-                  if (currentCard !== undefined && drawnIdx >= 0) {
+                  if (currentCard !== undefined && drawnIdx >= 0 && !mesa?.winner) {
                     soundManager.playCardVoice(currentCard, settings.voice);
                   }
                 } else {
@@ -2758,9 +2943,6 @@ function JugarPage() {
                   setSettings((prev) => ({ ...prev, audio: nextAudio }));
                   if (nextAudio) {
                     soundManager.unlock();
-                    if (currentCard !== undefined && drawnIdx >= 0) {
-                      soundManager.playCardVoice(currentCard, settings.voice);
-                    }
                   } else {
                     soundManager.stopVoice();
                   }
@@ -2799,6 +2981,18 @@ function JugarPage() {
             </button>
           </div>
         </header>
+
+        {insufficientCoinsBanner && (
+          <div className="w-full bg-amber-500/90 text-slate-950 px-3.5 py-2 text-xs font-black text-center z-20 shadow">
+            {insufficientCoinsBanner}
+          </div>
+        )}
+
+        {toastMsg && (
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[120] rounded-full bg-slate-950/95 border border-amber-400/50 px-4 py-2 text-xs font-bold text-amber-200 shadow-2xl">
+            {toastMsg}
+          </div>
+        )}
 
         {/* Spectator Mode Top Banner */}
         {isSpectator && (
@@ -3035,7 +3229,7 @@ function JugarPage() {
           {/* BARAJA A VOCEAR (ARRIBA A LA DERECHA - BARAJA VOLTEADA HASTA DARLE CLIC A CORRE Y SE VA) */}
           <div 
             onClick={
-              isHost
+              canControl
                 ? mesa?.winner
                   ? isFinalVipRound
                     ? () => navigate({ to: "/mesa/$id", params: { id: mesa.id } })
@@ -3046,10 +3240,10 @@ function JugarPage() {
                 : undefined
             }
             className={`w-[84px] sm:w-[94px] h-[116px] shrink-0 p-1 flex items-center justify-center relative select-none transition-transform ${
-              isHost ? "cursor-pointer hover:scale-[1.03] active:scale-95" : ""
+              canControl ? "cursor-pointer hover:scale-[1.03] active:scale-95" : ""
             }`}
             title={
-              isHost
+              canControl
                 ? mesa?.winner
                   ? isFinalVipRound
                     ? "Torneo VIP finalizado — volver a la sala"
@@ -3219,7 +3413,7 @@ function JugarPage() {
                                onPointerDown={(e) => handlePointerDown(e, tablaItem.id, c)}
                                onPointerMove={(e) => handlePointerMove(e, tablaItem.id, c)}
                                onPointerUp={(e) => handlePointerUp(e, tablaItem.id, c)}
-                               onPointerCancel={(e) => handlePointerUp(e, tablaItem.id, c)}
+                               onPointerCancel={() => setInteraction(null)}
                                className="relative block p-0 border-0 aspect-[3/4] bg-transparent w-full overflow-hidden active:scale-95 transition-transform touch-none select-none rounded-none"
                              >
                                <img
@@ -3313,8 +3507,8 @@ function JugarPage() {
           );
         })()}
 
-        {/* MAIN BOTTOM BAR — SOLO VISIBLE PARA EL HOST */}
-        {isHost && (
+        {/* MAIN BOTTOM BAR — VISIBLE PARA HOST O CALLER FAILOVER */}
+        {canControl && (
           <div className="bg-[color:var(--brand-navy)] px-4 py-3 flex items-center gap-3 shrink-0 z-30 border-t border-white/10 relative shadow-inner">
             
             {/* Speed Selector Button (Segundero configurable por el host) */}
@@ -3429,20 +3623,29 @@ function JugarPage() {
               >
                 {isStartingIntro ? "¡CORRE Y SE VA CORRIENDO!..." : "¡CORRE Y SE VA CORRIENDO!"}
               </button>
+            ) : drawnIdx >= (mesa?.deck?.length || 54) - 1 ? (
+              <button
+                type="button"
+                onClick={() => mesa && void triggerRandomFinish(mesa)}
+                className="flex-1 py-2.5 px-4 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 shadow-lg active:scale-95 transition cursor-pointer"
+              >
+                <Trophy className="w-4 h-4 shrink-0" />
+                <span>Sortear ganador</span>
+              </button>
             ) : (
               <button
                 type="button"
                 onClick={handleNextCard}
-                disabled={drawnIdx >= (mesa?.deck?.length || 54) - 1 || Boolean(mesa?.winner)}
+                disabled={Boolean(mesa?.winner)}
                 className={`flex-1 py-2.5 px-4 rounded-full border-2 font-extrabold text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  drawnIdx >= (mesa?.deck?.length || 54) - 1 || Boolean(mesa?.winner)
+                  Boolean(mesa?.winner)
                     ? "border-white/10 bg-white/5 text-white/30 cursor-not-allowed"
                     : "border-[#F25A2A] bg-[#F25A2A]/10 hover:bg-[#F25A2A]/20 active:scale-95 text-[#F25A2A] dark:text-orange-400 shadow-[0_0_15px_rgba(242,90,42,0.25)]"
                 }`}
                 title="Toca para sacar la siguiente carta manualmente (detiene el modo automático)"
               >
                 <SkipForward className="w-4 h-4 fill-current shrink-0" />
-                <span>{drawnIdx >= (mesa?.deck?.length || 54) - 1 ? "Fin de baraja" : "Siguiente"}</span>
+                <span>Siguiente</span>
               </button>
             )}
           </div>

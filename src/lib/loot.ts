@@ -1,5 +1,7 @@
 import { RewardItem } from "@/lib/chests";
 import { WALLPAPERS, type WallpaperConfig } from "@/lib/wallpapers";
+import { isGuestSession } from "@/lib/auth";
+import { addOwnedItems, DEFAULT_OWNED, syncUserProfilePatch } from "@/lib/economy";
 
 export interface LootHistoryEntry {
   id: string;
@@ -19,21 +21,9 @@ export function getOwnedItemIds(): string[] {
   try {
     const raw = localStorage.getItem(OWNED_KEY);
     const list: string[] = raw ? JSON.parse(raw) : [];
-    // Siempre posee el fondo clásico y los marcadores base y la baraja clásica
-    if (!list.includes("wp_clasico")) list.push("wp_clasico");
-    if (!list.includes("wp_cempasuchil")) list.push("wp_cempasuchil");
-    if (!list.includes("marker_frijol")) list.push("marker_frijol");
-    if (!list.includes("marker_ficha")) list.push("marker_ficha");
-    if (!list.includes("deck_clasica")) list.push("deck_clasica");
-    return list;
+    return Array.from(new Set([...DEFAULT_OWNED, "marker_ficha", ...list]));
   } catch {
-    return [
-      "wp_clasico",
-      "wp_cempasuchil",
-      "marker_frijol",
-      "marker_ficha",
-      "deck_clasica",
-    ];
+    return [...DEFAULT_OWNED, "marker_ficha"];
   }
 }
 
@@ -69,9 +59,10 @@ export function recordLootClaim(items: RewardItem[], source: string): void {
       });
     });
 
-    // Guardar lista de posesiones si cambió
+    // Guardar lista de posesiones si cambió (local + cloud)
     if (ownedChanged) {
       localStorage.setItem(OWNED_KEY, JSON.stringify(owned));
+      void addOwnedItems(owned);
     }
 
     // Limitar historial a los últimos 60 registros para rendimiento
@@ -186,9 +177,12 @@ export function getOwnedMarkers(): MarkerCatalogItem[] {
  */
 export function getEquippedMarker(): { id: string; name: string; image?: string; emoji: string } {
   try {
-    const raw = localStorage.getItem(EQUIPPED_MARKER_KEY);
+    const storage = isGuestSession() ? sessionStorage : localStorage;
+    const raw = storage.getItem(EQUIPPED_MARKER_KEY) || (!isGuestSession() ? null : localStorage.getItem(EQUIPPED_MARKER_KEY));
     if (raw) {
-      const parsed = JSON.parse(raw);
+      const parsed = raw.startsWith("{")
+        ? JSON.parse(raw)
+        : CATALOG_MARKERS.find((m) => m.id === raw);
       if (parsed?.id) return parsed;
     }
   } catch {}
@@ -206,7 +200,11 @@ export function getEquippedMarker(): { id: string; name: string; image?: string;
  */
 export function setEquippedMarker(marker: { id: string; name: string; image?: string; emoji: string }): void {
   try {
-    localStorage.setItem(EQUIPPED_MARKER_KEY, JSON.stringify(marker));
+    const storage = isGuestSession() ? sessionStorage : localStorage;
+    storage.setItem(EQUIPPED_MARKER_KEY, JSON.stringify(marker));
+    if (!isGuestSession()) {
+      void syncUserProfilePatch({ equippedMarker: marker.id });
+    }
     // Sincronizar con settings si aplica
     try {
       const rawSettings = localStorage.getItem("garza:settings");

@@ -1,8 +1,8 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { database } from "@/lib/firebase";
-import { onValue, ref, update, remove, onDisconnect, set, runTransaction } from "firebase/database";
-import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
+import { onValue, ref, update, remove, onDisconnect, set, runTransaction, get } from "firebase/database";
+import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import {
   ArrowLeft,
@@ -31,9 +31,8 @@ import {
   CheckCircle2,
   Loader2,
 } from "lucide-react";
-import { getCard, DECK } from "@/lib/deck";
-import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
-import { getThemedCard } from "@/lib/deckSkins";
+import { DECK } from "@/lib/deck";
+import { getCurrentUser, ensureAuthReady, encodeEmailKey } from "@/lib/auth";
 import { BrandBackground } from "@/components/BrandBackground";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
@@ -45,7 +44,9 @@ import { soundManager } from "@/lib/soundManager";
 import {
   loadTablas,
   MAX_TABLAS,
+  randomCards,
   shuffleArray as shuffleCards,
+  TABLAS_KEY,
   type Mode,
   type Size,
   type Tabla,
@@ -126,14 +127,11 @@ interface Mesa {
   serverPaused?: boolean;
 }
 
-const MESAS_KEY = "garza:mesas";
-const TABLAS_KEY = "garza:tablas";
-
 const MODE_META: Record<Mode, { label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = {
   normal: { label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
   pozo: { label: "Pozo", hint: "Grupo al centro", icon: CircleDot },
   esquinas: { label: "4 Esquinas", hint: "Las cuatro esquinas", icon: LayoutGrid },
-  sieteLoco: { label: "7 Loco", hint: "Patrón de 7 cartas", icon: Zap },
+  sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
   modoX: { label: "Modo X", hint: "Forma una X", icon: X },
 };
 
@@ -196,23 +194,31 @@ function MesaPage() {
   const [tempSelectedTablas, setTempSelectedTablas] = useState<string[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [inviteState, setInviteState] = useState<
-    "prompt" | "accepted_scheduled" | "in_lobby" | "link_expired" | "unauthorized"
-  >("in_lobby");
+    "checking" | "prompt" | "accepted_scheduled" | "in_lobby" | "link_expired" | "unauthorized"
+  >("checking");
   const [showInviteAuthModal, setShowInviteAuthModal] = useState(false);
   const [acceptingInvite, setAcceptingInvite] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteTablasCount, setInviteTablasCount] = useState<number>(1);
   const [authVersion, setAuthVersion] = useState(0);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [unlockedPrivateRoom, setUnlockedPrivateRoom] = useState(false);
+  const [privatePwdInput, setPrivatePwdInput] = useState("");
+  const [privatePwdError, setPrivatePwdError] = useState("");
 
-  // Verificación de identidad: si entra por enlace sin cuenta ni nombre, redirigir a inicio
+  function showToast(msg: string) {
+    setToastMsg(msg);
+    setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  }
+
+  // Verificación de identidad: si entra por enlace sin cuenta ni sesión activa, redirigir a inicio
   const user = getCurrentUser();
   const myEmail = (user?.email || "").trim().toLowerCase();
   const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
   const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-  const hasIdentity = Boolean(
-    (user && user.email) ||
-    (isSessionActive && storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado")
-  );
+  const hasIdentity = Boolean((user && user.email) || isSessionActive);
   const isInviteLink = search.invite === "1";
   const inviteToken = (search.token || "").trim();
 
@@ -229,44 +235,27 @@ function MesaPage() {
   }, [hasIdentity, id, isInviteLink, inviteToken, navigate, authVersion]);
 
   const myName = (user?.name || storedName || "Jugador").trim();
-  const deviceId = useMemo(() => getDeviceId(), []);
-  const isInvitedGuest = useMemo(() => {
-    if (isInviteLink) return true;
-    if (mesa?.hostDeviceId && mesa.hostDeviceId !== deviceId) return true;
-    if (typeof window !== "undefined") {
-      if (
-        sessionStorage.getItem(`garza:vip_guest:${id}`) === "true" ||
-        localStorage.getItem(`garza:vip_guest:${id}`) === "true"
-      ) {
-        return true;
-      }
-    }
-    return false;
-  }, [isInviteLink, mesa?.hostDeviceId, deviceId, id]);
-
-  useEffect(() => {
-    if (!isInviteLink || typeof window === "undefined") return;
-    try {
-      sessionStorage.setItem(`garza:vip_guest:${id}`, "true");
-      if (mesa?.hostDeviceId && mesa.hostDeviceId !== deviceId) {
-        localStorage.setItem(`garza:vip_guest:${id}`, "true");
-      }
-    } catch {}
-  }, [isInviteLink, id, mesa?.hostDeviceId, deviceId]);
-
-  const myPlayerKey = useMemo(() => getPlayerSessionKey(id, isInvitedGuest), [id, isInvitedGuest]);
-  const playersList = Object.values(mesa?.players || {});
-  const me = mesa?.players?.[myPlayerKey] || playersList.find((p) => p.name === myName);
-  const isHostInLobby = Boolean(
-    !isInvitedGuest &&
-      (!mesa?.hostDeviceId || mesa.hostDeviceId === deviceId) &&
-      ((typeof window !== "undefined" &&
-        (sessionStorage.getItem(`garza:host:${id}`) === "true" ||
-          localStorage.getItem(`garza:host:${id}`) === "true")) ||
-        (myEmail && mesa?.hostEmail && mesa.hostEmail.toLowerCase() === myEmail)) &&
-      (mesa?.hostKey ? mesa.hostKey === myPlayerKey : mesa?.host === myName)
+  const roomIdentity = useMemo(
+    () => resolveRoomIdentity(id, mesa, { isInviteLink }),
+    [id, mesa, isInviteLink, authVersion]
   );
-  const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, mesa?.perPlayer || MAX_TABLAS));
+  const myPlayerKey = roomIdentity.playerKey;
+  const isHostInLobby = roomIdentity.isHost;
+  const isRegisteredVipMember = roomIdentity.isVipMember;
+  const playersList = Object.values(mesa?.players || {});
+  const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
+  const vipRoundsList = useMemo<VipRound[]>(() => {
+    if (!mesa?.rounds) return [];
+    const raw = Array.isArray(mesa.rounds) ? mesa.rounds : Object.values(mesa.rounds);
+    return raw.filter((r): r is VipRound => Boolean(r && typeof r === "object"));
+  }, [mesa?.rounds]);
+  const alreadyInPlayers = Boolean(mesa?.players?.[myPlayerKey]);
+  const needsPrivatePassword = Boolean(
+    mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom
+  );
+  const isRoomFull = Boolean(
+    mesa && !mesa.isVip && !isHostInLobby && !alreadyInPlayers && playersList.length >= (mesa.maxPlayers || 16)
+  );
 
   // Live 1s clock only when VIP room has a future scheduled countdown
   const scheduledVipTs =
@@ -286,22 +275,11 @@ function MesaPage() {
     [mesa?.registeredPlayers]
   );
 
-  const isRegisteredVipMember = useMemo(() => {
-    if (!mesa?.isVip) return true;
-    if (isHostInLobby) return true;
-    if (
-      typeof window !== "undefined" &&
-      (localStorage.getItem(`garza:vip_accepted:${id}`) === "true" ||
-        sessionStorage.getItem(`garza:vip_accepted:${id}`) === "true")
-    ) {
-      return true;
-    }
-    if (!myEmail) return false;
-    return normalizedRegistered.some((p) => p.email?.toLowerCase() === myEmail);
-  }, [mesa?.isVip, isHostInLobby, myEmail, normalizedRegistered, id]);
-
   useEffect(() => {
-    if (!mesa) return;
+    if (!mesa) {
+      setInviteState("checking");
+      return;
+    }
     if (!mesa.isVip || isHostInLobby) {
       setInviteState("in_lobby");
       return;
@@ -369,21 +347,45 @@ function MesaPage() {
     };
   }, [id, hasIdentity, reloadTick]);
 
-  // Auto-redirect authorized guests to game when started
+  // Auto-redirect authorized guests to game when started (only if round not already finished)
   useEffect(() => {
-    if (mesa?.status === "en-juego" && (!mesa.isVip || isRegisteredVipMember)) {
+    if (
+      mesa?.status === "en-juego" &&
+      !mesa?.winner &&
+      (!mesa.isVip || isRegisteredVipMember) &&
+      !needsPrivatePassword &&
+      !isRoomFull
+    ) {
       navigate({ to: "/mesa/$id/jugar", params: { id: mesa.id } });
     }
-  }, [mesa?.status, mesa?.id, mesa?.isVip, isRegisteredVipMember, navigate]);
+  }, [mesa?.status, mesa?.winner, mesa?.id, mesa?.isVip, isRegisteredVipMember, needsPrivatePassword, isRoomFull, navigate]);
 
   // Register player in room (only when inside the lobby and authorized)
   useEffect(() => {
     if (inviteState !== "in_lobby") return;
     if (mesa?.isVip && !isRegisteredVipMember) return;
+    if (needsPrivatePassword || isRoomFull) return;
     if (mesa && myName && id) {
       const isGameAlreadyActive = Boolean(
         mesa.status === "en-juego" && (mesa.drawnIdx ?? -1) >= 0 && !mesa.winner
       );
+
+      let savedIds: string[] = [];
+      try {
+        const raw = localStorage.getItem(`garza:selectedTablas:${id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) savedIds = parsed;
+        }
+      } catch {}
+      const matching = tablas.filter((t) => t.size === mesa.size);
+      const picked =
+        savedIds.length > 0
+          ? savedIds
+              .map((tid) => matching.find((t) => t.id === tid))
+              .filter((t): t is Tabla => Boolean(t))
+              .slice(0, roomMaxTablas)
+          : matching.slice(0, 1);
 
       const playerRef = ref(database, `mesas/${id}/players/${myPlayerKey}`);
       update(playerRef, {
@@ -391,46 +393,56 @@ function MesaPage() {
         name: myName,
         role: isGameAlreadyActive ? "spectator" : (isHostInLobby ? "host" : "guest"),
         status: isGameAlreadyActive ? "spectator" : "active",
-      }).catch(() => { });
+        ready: true,
+        ...(picked.length > 0 ? { tablesCount: picked.length } : {}),
+        ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
+      }).catch(() => {});
+
+      if (!isGameAlreadyActive && picked.length > 0) {
+        set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+          tablas: picked,
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
 
       if (!isGameAlreadyActive) {
         try {
           localStorage.setItem(`garza:registered:${id}`, "true");
           sessionStorage.setItem(`garza:registered:${id}`, "true");
-        } catch { }
+        } catch {}
       }
 
-      // En el lobby de salas normales, si el jugador cierra la ventana antes de iniciar, se limpia su lugar.
-      // En salas VIP el lugar y la sala permanecen intactos aunque cambien a WhatsApp.
+      // En el lobby de salas normales, si el jugador cierra la ventana antes de iniciar, se limpia su lugar
+      // (nunca eliminamos la sala entera en onDisconnect para evitar cortes al refrescar o cambiar a WhatsApp).
       let discRef: any = null;
-      let roomDiscRef: any = null;
       if (!mesa.isVip && mesa.status === "abierta") {
         discRef = onDisconnect(playerRef);
         discRef.remove();
-        if (isHostInLobby) {
-          roomDiscRef = onDisconnect(ref(database, `mesas/${id}`));
-          roomDiscRef.remove();
-        }
       }
 
       return () => {
         if (discRef) discRef.cancel();
-        if (roomDiscRef) roomDiscRef.cancel();
       };
     }
   }, [
     mesa?.id,
     myName,
+    myEmail,
     id,
     mesa?.host,
     mesa?.status,
     mesa?.drawnIdx,
     mesa?.winner,
     mesa?.isVip,
+    mesa?.size,
     myPlayerKey,
     isHostInLobby,
     isRegisteredVipMember,
     inviteState,
+    needsPrivatePassword,
+    isRoomFull,
+    roomMaxTablas,
+    tablas,
   ]);
 
   // Cargar tablas del jugador sin inventar barajas si no existen
@@ -485,10 +497,8 @@ function MesaPage() {
     }
 
     const maxCap = mesa.maxPlayers || 16;
-    if (
-      normalizedRegistered.length >= maxCap &&
-      !normalizedRegistered.some((p) => p.email?.toLowerCase() === myEmail)
-    ) {
+    const isAlreadyInReg = normalizedRegistered.some((p) => p.email?.toLowerCase() === myEmail);
+    if (normalizedRegistered.length + 1 >= maxCap && !isAlreadyInReg) {
       setInviteError(`Esta Sala VIP ya alcanzó su capacidad máxima (${maxCap} jugadores).`);
       return;
     }
@@ -496,85 +506,120 @@ function MesaPage() {
     setAcceptingInvite(true);
     try {
       await ensureAuthReady();
-      const matching = tablas.filter((t) => t.size === mesa.size);
-      const chosenCount = Math.max(
-        1,
-        Math.min(roomMaxTablas, inviteTablasCount, Math.max(1, matching.length))
-      );
+      const chosenCount = Math.max(1, Math.min(roomMaxTablas, inviteTablasCount));
 
-      // 1. Canjear atómicamente el token de 1 solo clic
-      const tokenRef = ref(database, `mesas/${id}/inviteTokens/${inviteToken}`);
-      const tokenTx = await runTransaction(tokenRef, (current) => {
-        if (!current || current.usedAt) return; // Ya fue usado o no existe
+      // Transacción atómica en mesas/${id}: valida token único, verifica capacidad (incluyendo anfitrión),
+      // quema el token y registra al invitado en una sola operación atómica.
+      let txRejectReason: "used" | "full" | null = null;
+      const mesaRef = ref(database, `mesas/${id}`);
+      const txResult = await runTransaction(mesaRef, (current) => {
+        if (!current) return current;
+        const tokenObj = current.inviteTokens?.[inviteToken];
+        if (!tokenObj || tokenObj.usedAt) {
+          txRejectReason = "used";
+          return;
+        }
+        const currentReg = normalizeRegisteredPlayers(current.registeredPlayers);
+        const alreadyIdx = currentReg.findIndex(
+          (p) => (myEmail && p.email?.toLowerCase() === myEmail) || p.id === myPlayerKey
+        );
+        const cap = Number(current.maxPlayers) || 16;
+        if (alreadyIdx < 0 && currentReg.length + 1 >= cap) {
+          txRejectReason = "full";
+          return;
+        }
+
+        const nextReg =
+          alreadyIdx >= 0
+            ? currentReg.map((p, idx) =>
+                idx === alreadyIdx ? { ...p, id: myPlayerKey, name: myName, email: myEmail, status: "confirmado" } : p
+              )
+            : [
+                ...currentReg,
+                {
+                  id: myPlayerKey,
+                  name: myName,
+                  email: myEmail,
+                  status: "confirmado",
+                  addedAt: Date.now(),
+                },
+              ];
+
         return {
           ...current,
-          usedAt: Date.now(),
-          usedByEmail: myEmail,
-          usedByName: myName,
+          inviteTokens: {
+            ...(current.inviteTokens || {}),
+            [inviteToken]: {
+              ...tokenObj,
+              usedAt: Date.now(),
+              usedByEmail: myEmail,
+              usedByName: myName,
+            },
+          },
+          registeredPlayers: nextReg,
         };
       });
 
-      if (!tokenTx.committed) {
-        setInviteError("Este enlace de invitación ya fue utilizado por otro jugador. Cada enlace VIP es de un solo clic.");
-        setInviteState("link_expired");
+      if (!txResult.committed) {
+        if (txRejectReason === "full") {
+          setInviteError(`Esta Sala VIP ya alcanzó su capacidad máxima (${maxCap} jugadores).`);
+        } else {
+          setInviteError("Este enlace de invitación ya fue utilizado por otro jugador. Cada enlace VIP es de un solo clic.");
+          setInviteState("link_expired");
+        }
         setAcceptingInvite(false);
         return;
       }
 
-      // 2. Registrar/confirmar al jugador atómicamente en registeredPlayers
-      const regRef = ref(database, `mesas/${id}/registeredPlayers`);
-      await runTransaction(regRef, (raw) => {
-        const list = normalizeRegisteredPlayers(raw);
-        const existingIdx = list.findIndex((p) => p.email?.toLowerCase() === myEmail);
-        if (existingIdx >= 0) {
-          return list.map((p, idx) =>
-            idx === existingIdx ? { ...p, name: myName, email: myEmail, status: "confirmado" } : p
-          );
-        }
-        return [
-          ...list,
-          {
-            id: Math.random().toString(36).substring(2, 9),
-            name: myName,
-            email: myEmail,
-            status: "confirmado",
-            addedAt: Date.now(),
-          },
-        ];
-      });
+      // Preparar exactamente `chosenCount` tablas del tamaño de la sala (autogenerar si faltan)
+      const allUserTablas = loadTablas();
+      const matching = allUserTablas.filter((t) => t.size === mesa.size);
+      const updatedAll = [...allUserTablas];
+      while (matching.length < chosenCount) {
+        const created: Tabla = {
+          id:
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          size: mesa.size,
+          cards: randomCards(mesa.size),
+          createdAt: Date.now(),
+        };
+        matching.push(created);
+        updatedAll.unshift(created);
+      }
+      if (updatedAll.length !== allUserTablas.length) {
+        try {
+          localStorage.setItem(TABLAS_KEY, JSON.stringify(updatedAll));
+          setTablas(updatedAll);
+        } catch {}
+      }
+      const picked = matching.slice(0, chosenCount);
 
       try {
-        localStorage.removeItem(`garza:host:${id}`);
-        sessionStorage.removeItem(`garza:host:${id}`);
-        localStorage.setItem(`garza:vip_guest:${id}`, "true");
-        sessionStorage.setItem(`garza:vip_guest:${id}`, "true");
+        if (roomIdentity.isInviteSelfTest) {
+          sessionStorage.setItem(`garza:vip_accepted:${id}`, "true");
+        }
         localStorage.setItem(`garza:registered:${id}`, "true");
         sessionStorage.setItem(`garza:registered:${id}`, "true");
-        localStorage.setItem(`garza:vip_accepted:${id}`, "true");
-        sessionStorage.setItem(`garza:vip_accepted:${id}`, "true");
         localStorage.setItem(`garza:vip_chosen_count:${id}`, String(chosenCount));
-
-        if (matching.length > 0) {
-          const picked = matching.slice(0, chosenCount);
-          localStorage.setItem(
-            `garza:selectedTablas:${id}`,
-            JSON.stringify(picked.map((t) => t.id))
-          );
-          const guestKey = getPlayerSessionKey(id, true);
-          await update(ref(database, `mesas/${id}/players/${guestKey}`), {
-            id: guestKey,
-            name: myName,
-            role: "guest",
-            status: "active",
-            tablesCount: picked.length,
-            ready: true,
-          }).catch(() => {});
-          await set(ref(database, `mesa_boards/${id}/${guestKey}`), {
-            tablas: picked,
-            updatedAt: Date.now(),
-          }).catch(() => {});
-        }
+        localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map((t) => t.id)));
       } catch {}
+
+      await update(ref(database, `mesas/${id}/players/${myPlayerKey}`), {
+        id: myPlayerKey,
+        name: myName,
+        role: "guest",
+        status: "active",
+        tablesCount: picked.length,
+        ready: true,
+        ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
+      }).catch(() => {});
+
+      await set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+        tablas: picked,
+        updatedAt: Date.now(),
+      }).catch(() => {});
 
       const targetTs = mesa.isScheduled
         ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
@@ -583,7 +628,7 @@ function MesaPage() {
 
       if (isFutureScheduled) {
         setInviteState("accepted_scheduled");
-      } else if (mesa.status === "en-juego") {
+      } else if (mesa.status === "en-juego" && !mesa.winner) {
         navigate({ to: "/mesa/$id/jugar", params: { id: mesa.id } });
       } else {
         setInviteState("in_lobby");
@@ -609,19 +654,36 @@ function MesaPage() {
     soundManager.unlock();
     if (!mesa) return;
     if (mesaTablas.length === 0) {
-      alert("Aún no tienes barajas creadas para jugar. Por favor crea al menos una baraja primero.");
+      showToast("Aún no tienes barajas creadas para jugar. Elige o crea al menos una.");
       setIsChangingTablas(true);
       return;
     }
     try {
+      const boardsSnap = await get(ref(database, `mesa_boards/${id}`)).catch(() => null);
+      if (boardsSnap?.exists()) {
+        const boardKeys = Object.keys(boardsSnap.val() || {});
+        await Promise.all(
+          boardKeys.map((k) =>
+            update(ref(database, `mesa_boards/${id}/${k}`), { marked: null }).catch(() => {})
+          )
+        );
+      }
       const mesaRef = ref(database, `mesas/${id}`);
       const initialDeck = shuffleCards(DECK.map((c) => c.n));
       await update(mesaRef, {
         status: "en-juego",
+        currentRound: 1,
+        mode: mesa.isVip && vipRoundsList[0]?.mode ? vipRoundsList[0].mode : mesa.mode,
         serverPaused: true,
         deck: initialDeck,
         drawnIdx: -1,
         winner: null,
+        prizePool: 0,
+        roundPaidPlayers: null,
+        introStartedAt: null,
+        nextRoundAt: null,
+        hostLeft: null,
+        roundNonce: Date.now(),
       });
       patchMesaIndex(id, { status: "en-juego" });
       navigate({ to: "/mesa/$id/jugar", params: { id: mesa.id } });
@@ -646,9 +708,9 @@ function MesaPage() {
     if (
       tempSelectedTablas.length !== desiredTablasCount ||
       tempSelectedTablas.length < 1 ||
-      tempSelectedTablas.length > MAX_TABLAS
+      tempSelectedTablas.length > roomMaxTablas
     ) {
-      alert(`Debes seleccionar exactamente ${desiredTablasCount} ${desiredTablasCount === 1 ? "tabla" : "tablas"}.`);
+      showToast(`Debes seleccionar exactamente ${desiredTablasCount} ${desiredTablasCount === 1 ? "tabla" : "tablas"}.`);
       return;
     }
     try {
@@ -843,6 +905,101 @@ function MesaPage() {
   const vipSeconds = Math.floor((vipDiffMs / 1000) % 60);
   const pad2 = (n: number) => n.toString().padStart(2, "0");
 
+  // VIP CHECKING / LOCKED / CAPACITY GATES
+  if (mesa.isVip && inviteState === "checking") {
+    return (
+      <BrandBackground>
+        <div className="grid min-h-screen place-items-center text-amber-200/80">
+          <div className="flex flex-col items-center gap-3">
+            <Loader2 className="h-7 w-7 animate-spin text-amber-400" />
+            <span className="text-xs font-bold uppercase tracking-widest">Verificando acceso VIP…</span>
+          </div>
+        </div>
+      </BrandBackground>
+    );
+  }
+
+  if (needsPrivatePassword) {
+    return (
+      <BrandBackground>
+        <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-5 py-10 text-white">
+          <div className="rounded-3xl bg-[color:var(--brand-navy-deep)] border border-white/15 p-6 shadow-2xl space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[color:var(--brand-gold)]/20 text-[color:var(--brand-gold)] border border-[color:var(--brand-gold)]/35">
+              <Lock className="h-7 w-7" />
+            </div>
+            <div className="text-center">
+              <h1 className="text-xl font-black text-white">Mesa Privada</h1>
+              <p className="text-xs text-white/70 mt-1">
+                Ingresa la contraseña para unirte a <strong>{mesa.name}</strong>.
+              </p>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (privatePwdInput === mesa.password) {
+                  setPrivatePwdError("");
+                  setUnlockedPrivateRoom(true);
+                } else {
+                  setPrivatePwdError("Contraseña incorrecta");
+                }
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                value={privatePwdInput}
+                onChange={(e) => setPrivatePwdInput(e.target.value)}
+                placeholder="Contraseña de la sala"
+                className="w-full rounded-2xl bg-black/40 border border-white/15 px-4 py-3 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-[color:var(--brand-cyan)]"
+              />
+              {privatePwdError && (
+                <p className="text-xs font-bold text-red-400 text-center">{privatePwdError}</p>
+              )}
+              <button
+                type="submit"
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm shadow-lg active:scale-95 transition"
+              >
+                Entrar a la sala
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate({ to: "/menu" })}
+                className="w-full py-2.5 rounded-2xl bg-white/10 text-white/80 font-bold text-xs"
+              >
+                Volver al menú
+              </button>
+            </form>
+          </div>
+        </main>
+      </BrandBackground>
+    );
+  }
+
+  if (isRoomFull) {
+    return (
+      <BrandBackground>
+        <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-5 py-10 text-white">
+          <div className="rounded-3xl bg-[color:var(--brand-navy-deep)] border border-white/15 p-6 shadow-2xl text-center space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-red-500/20 text-red-300 border border-red-400/35">
+              <Users className="h-7 w-7" />
+            </div>
+            <h1 className="text-xl font-black text-white">Sala llena</h1>
+            <p className="text-xs text-white/70">
+              La sala <strong>{mesa.name}</strong> ya alcanzó su capacidad máxima ({playersList.length}/{mesa.maxPlayers || 16} jugadores).
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate({ to: "/menu" })}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm shadow-lg"
+            >
+              Volver al menú
+            </button>
+          </div>
+        </main>
+      </BrandBackground>
+    );
+  }
+
   // VIP BLOCKED SCREEN (Expired/Used 1-click link OR Unauthorized direct visit)
   if (mesa.isVip && (inviteState === "link_expired" || inviteState === "unauthorized")) {
     const isExpired = inviteState === "link_expired";
@@ -924,9 +1081,9 @@ function MesaPage() {
               </div>
             </div>
 
-            {mesa.rounds && mesa.rounds.length > 0 && (
+            {vipRoundsList.length > 0 && (
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {mesa.rounds.map((r, idx) => (
+                {vipRoundsList.map((r, idx) => (
                   <div
                     key={idx}
                     className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2 border border-white/10 text-xs"
@@ -1241,15 +1398,15 @@ function MesaPage() {
         )}
 
         {/* VIP Rounds and Prizes */}
-        {mesa.isVip && mesa.rounds && mesa.rounds.length > 0 && (
+        {mesa.isVip && vipRoundsList.length > 0 && (
           <section className="rounded-3xl bg-white/[0.04] p-4 border border-amber-400/30 shadow-lg text-white">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                <Trophy className="w-4 h-4" /> Rondas del Torneo ({mesa.rounds.length})
+                <Trophy className="w-4 h-4" /> Rondas del Torneo ({vipRoundsList.length})
               </h2>
             </div>
             <div className="space-y-2">
-              {mesa.rounds.map((r, idx) => (
+              {vipRoundsList.map((r, idx) => (
                 <div
                   key={idx}
                   className="flex items-center justify-between rounded-xl bg-white/5 p-3 border border-white/5 text-xs"
@@ -1335,25 +1492,31 @@ function MesaPage() {
             ) : (
               <button
                 onClick={async () => {
+                  const shareUrl = `${getPublicAppOrigin()}/mesa/${mesa.id}`;
                   try {
                     const inviteText = `¡Únete a mi mesa de Lotería!`;
                     if (navigator.share) {
                       await navigator.share({
                         title: mesa.name,
                         text: inviteText,
-                        url: window.location.href,
+                        url: shareUrl,
                       });
                     } else {
-                    navigator.clipboard.writeText(window.location.href);
-                    alert("¡Enlace copiado al portapapeles!");
+                      await navigator.clipboard.writeText(shareUrl);
+                      showToast("¡Enlace copiado al portapapeles!");
+                    }
+                  } catch {
+                    try {
+                      await navigator.clipboard.writeText(shareUrl);
+                      showToast("¡Enlace copiado al portapapeles!");
+                    } catch {}
                   }
-                } catch (e) { }
-              }}
-              className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white font-bold py-3.5 rounded-2xl border border-white/20 shadow-lg active:scale-95 transition-all text-sm"
-            >
-              <Share2 className="w-4 h-4" /> Invitar amigos
-            </button>
-          )}
+                }}
+                className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white font-bold py-3.5 rounded-2xl border border-white/20 shadow-lg active:scale-95 transition-all text-sm"
+              >
+                <Share2 className="w-4 h-4" /> Invitar amigos
+              </button>
+            )}
         </section>
         )}
 
@@ -1660,6 +1823,11 @@ function MesaPage() {
               </>
             )}
           </div>
+        </div>
+      )}
+      {toastMsg && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[120] rounded-full bg-slate-950/95 border border-amber-400/50 px-4 py-2 text-xs font-bold text-amber-200 shadow-2xl">
+          {toastMsg}
         </div>
       )}
     </BrandBackground>

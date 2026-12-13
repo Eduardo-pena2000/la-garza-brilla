@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { X, Loader2, ArrowRight } from "lucide-react";
+import { X, Loader2, ArrowRight, ShieldCheck } from "lucide-react";
 import { loginWithOAuth, type UserAccount } from "@/lib/auth";
 
 interface OAuthModalProps {
@@ -10,37 +10,19 @@ interface OAuthModalProps {
 }
 
 export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalProps) {
-  const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!open || !provider) return null;
 
   const isGoogle = provider === "google";
-  const defaultDomain = isGoogle ? "@gmail.com" : "@icloud.com";
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleOAuthConnect = async () => {
+    if (loading) return;
     setError(null);
-
-    let cleanEmail = email.trim();
-    if (!cleanEmail) {
-      setError("Por favor ingresa tu correo electrónico.");
-      return;
-    }
-    if (!cleanEmail.includes("@")) {
-      cleanEmail = `${cleanEmail}${defaultDomain}`;
-    }
-    const cleanName = name.trim();
-    if (!cleanName) {
-      setError("Por favor ingresa tu nombre de jugador.");
-      return;
-    }
-
     setLoading(true);
     try {
-      const user = await loginWithOAuth(provider, cleanEmail, cleanName);
+      const user = await loginWithOAuth(provider);
       onSuccess(user);
     } catch (err: any) {
       setError(err?.message || "Ocurrió un error al iniciar sesión.");
@@ -59,14 +41,12 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
             : "0 20px 50px rgba(0,0,0,0.8), 0 0 40px rgba(255,255,255,0.15)",
         }}
       >
-        {/* Glow ambient background elements */}
         <div
           className={`absolute -top-16 -right-16 w-36 h-36 ${
             isGoogle ? "bg-blue-500/20" : "bg-white/10"
           } rounded-full blur-3xl pointer-events-none`}
         />
 
-        {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
@@ -76,7 +56,6 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
           <X className="w-4 h-4" />
         </button>
 
-        {/* Modal Header */}
         <div className="flex flex-col items-center text-center mb-5">
           <div
             className={`w-14 h-14 rounded-2xl ${
@@ -116,8 +95,8 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
           </h2>
           <p className="text-xs text-white/70 mt-1 max-w-xs">
             {isGoogle
-              ? "Conecta tu cuenta de Google para guardar tus partidas, monedas y compras en la nube."
-              : "Conecta tu Apple ID para sincronizar tu perfil y compras en todos tus dispositivos."}
+              ? "Verifica tu cuenta oficial de Google para guardar tus partidas, monedas y compras en la nube."
+              : "Verifica tu Apple ID oficial para sincronizar tu perfil y compras en todos tus dispositivos."}
           </p>
         </div>
 
@@ -127,56 +106,29 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div>
-            <label className="block text-xs font-semibold text-white/80 mb-1.5">
-              {isGoogle ? "Correo de Google" : "Correo o Apple ID"}
-            </label>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={isGoogle ? "ejemplo@gmail.com" : "ejemplo@icloud.com"}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white placeholder-white/40 text-sm focus:outline-none focus:border-cyan-400"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-white/80 mb-1.5">
-              Tu nombre de jugador
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="¿Cómo quieres que te llamen en la partida?"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/15 text-white placeholder-white/40 text-sm focus:outline-none focus:border-cyan-400"
-            />
+        <div className="space-y-3">
+          <div className="flex items-center gap-2 rounded-xl bg-white/5 border border-white/10 px-3 py-2.5 text-[11px] text-white/75">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>Autenticación verificada de forma segura con {isGoogle ? "Google" : "Apple"}.</span>
           </div>
 
           <button
-            type="submit"
+            type="button"
+            onClick={handleOAuthConnect}
             disabled={loading}
-            className={`w-full py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition active:scale-95 shadow-lg ${
-              isGoogle
-                ? "bg-white text-slate-950 hover:bg-white/90 shadow-white/10"
-                : "bg-white text-black hover:bg-white/90 shadow-white/10"
-            }`}
+            className="w-full py-3.5 rounded-2xl bg-white text-slate-950 hover:bg-white/90 font-bold text-sm flex items-center justify-center gap-2 transition active:scale-95 shadow-lg disabled:opacity-60 cursor-pointer"
           >
             {loading ? (
               <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
             ) : (
               <>
-                <span>Continuar</span>
+                <span>{isGoogle ? "Continuar con Google" : "Continuar con Apple"}</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}
           </button>
-        </form>
+        </div>
       </div>
     </div>
   );
 }
-

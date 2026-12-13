@@ -83,6 +83,24 @@ export async function initPurchases(userId?: string): Promise<void> {
   }
 }
 
+export async function identifyPurchasesUser(userId: string): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !_initialized || !userId || userId === "guest") return;
+  try {
+    await Purchases.logIn({ appUserID: userId });
+  } catch (err) {
+    console.warn("[Purchases] Error identificando usuario en RevenueCat:", err);
+  }
+}
+
+export async function logoutPurchasesUser(): Promise<void> {
+  if (!Capacitor.isNativePlatform() || !_initialized) return;
+  try {
+    await Purchases.logOut();
+  } catch (err) {
+    console.warn("[Purchases] Error cerrando sesión en RevenueCat:", err);
+  }
+}
+
 // ─────────────────────────────────────────────────────────────
 //  Verificar estado VIP (entitlement / Firebase / local)
 // ─────────────────────────────────────────────────────────────
@@ -95,12 +113,13 @@ export async function checkVipStatus(userId?: string): Promise<boolean> {
         customerInfo.entitlements.active["vip_access"] ||
         customerInfo.entitlements.active["vip"]
       );
-      if (hasActiveVip) {
-        localStorage.setItem("garza:vip", "true");
-        _updateLocalUserCache({ isVip: true });
-        window.dispatchEvent(new Event("garza:vip-updated"));
-        return true;
+      localStorage.setItem("garza:vip", hasActiveVip ? "true" : "false");
+      _updateLocalUserCache({ isVip: hasActiveVip });
+      window.dispatchEvent(new Event("garza:vip-updated"));
+      if (userId && userId !== "guest") {
+        await _syncVipToFirebase(userId, hasActiveVip);
       }
+      return hasActiveVip;
     } catch (err) {
       console.warn("[Purchases] Error consultando entitlements de RevenueCat:", err);
     }
@@ -172,21 +191,28 @@ export async function purchaseVip(
   pkg: PurchasesPackage
 ): Promise<PurchaseResult> {
   if (!Capacitor.isNativePlatform() || !_initialized) {
-    // Modo web o desarrollo: simular compra exitosa
-    console.log("[Purchases] Simulación de compra VIP");
-    localStorage.setItem("garza:vip", "true");
-    const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-    const newCoins = currentCoins + 2000;
-    localStorage.setItem("garza:coins", newCoins.toString());
-    _updateLocalUserCache({ isVip: true, coinsToAdd: 2000 });
-    window.dispatchEvent(new Event("garza:vip-updated"));
-    window.dispatchEvent(new Event("garza:coins-updated"));
+    if (import.meta.env.DEV) {
+      console.log("[Purchases] Simulación DEV de compra VIP");
+      localStorage.setItem("garza:vip", "true");
+      const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+      const newCoins = currentCoins + 2000;
+      localStorage.setItem("garza:coins", newCoins.toString());
+      _updateLocalUserCache({ isVip: true, coinsToAdd: 2000 });
+      window.dispatchEvent(new Event("garza:vip-updated"));
+      window.dispatchEvent(new Event("garza:coins-updated"));
 
-    if (userId && userId !== "guest") {
-      await _syncVipToFirebase(userId, true);
-      await _addCoinsToFirebase(userId, 2000);
+      if (userId && userId !== "guest") {
+        await _syncVipToFirebase(userId, true);
+        await _addCoinsToFirebase(userId, 2000);
+      }
+      return { success: true };
     }
-    return { success: true };
+
+    return {
+      success: false,
+      cancelled: false,
+      error: "Las compras integradas estarán disponibles en la app oficial de iOS y Android.",
+    };
   }
 
   try {
@@ -241,19 +267,26 @@ export async function purchaseCoins(
   }
 
   if (!Capacitor.isNativePlatform() || !_initialized) {
-    // Modo web o desarrollo: simular compra
-    console.log("[Purchases] Simulación de compra de monedas:", coinsToAdd);
-    const current = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-    const total = current + (coinsToAdd > 0 ? coinsToAdd : 500);
-    const added = coinsToAdd > 0 ? coinsToAdd : 500;
-    localStorage.setItem("garza:coins", total.toString());
-    _updateLocalUserCache({ coinsToAdd: added });
-    window.dispatchEvent(new Event("garza:coins-updated"));
+    if (import.meta.env.DEV) {
+      console.log("[Purchases] Simulación DEV de compra de monedas:", coinsToAdd);
+      const current = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+      const added = coinsToAdd > 0 ? coinsToAdd : 500;
+      const total = current + added;
+      localStorage.setItem("garza:coins", total.toString());
+      _updateLocalUserCache({ coinsToAdd: added });
+      window.dispatchEvent(new Event("garza:coins-updated"));
 
-    if (userId && userId !== "guest") {
-      await _addCoinsToFirebase(userId, added);
+      if (userId && userId !== "guest") {
+        await _addCoinsToFirebase(userId, added);
+      }
+      return { success: true, coinsAdded: added };
     }
-    return { success: true, coinsAdded: added };
+
+    return {
+      success: false,
+      cancelled: false,
+      error: "Las compras integradas estarán disponibles en la app oficial de iOS y Android.",
+    };
   }
 
   try {

@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid, Crown, Calendar } from "lucide-react";
+import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue, query, limitToLast } from "firebase/database";
 import { database } from "@/lib/firebase";
@@ -34,9 +34,7 @@ function LobbyBrowserPage() {
   useEffect(() => {
     const user = getCurrentUser();
     const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-    const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
-    const hasValidName = Boolean(storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado");
-    if (!user?.email && (!isSessionActive || !hasValidName)) {
+    if (!user?.email && !isSessionActive) {
       navigate({ to: "/", search: { redirect: "/unirse" } });
     }
   }, [navigate]);
@@ -194,7 +192,6 @@ function LobbyBrowserPage() {
                     <div className="flex items-start justify-between gap-2 w-full relative z-10">
                       <span className="text-lg font-bold text-white leading-tight truncate flex items-center gap-2">
                         {m.name} 
-                        {m.isVip && <Crown className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />}
                         {m.locked && <Lock className="w-4 h-4 text-[color:var(--brand-gold)] shrink-0" />}
                       </span>
                       <span className="flex items-center gap-1 rounded-full bg-[color:var(--brand-cyan)]/20 px-2 py-1 text-[10px] font-bold text-[color:var(--brand-cyan)] shrink-0">
@@ -207,19 +204,31 @@ function LobbyBrowserPage() {
                         <span>Anfitrión: <strong className="text-white/90">{m.host}</strong></span>
                         <span className="text-white/40 tracking-wider">#{m.id}</span>
                       </span>
-                      <span>Modo: <strong className="text-white/90">{m.mode === "normal" ? "Normal" : "Pozo"}</strong> ({m.size})</span>
+                      <span>
+                        Modo:{" "}
+                        <strong className="text-white/90">
+                          {m.mode === "normal"
+                            ? "Normal"
+                            : m.mode === "pozo"
+                              ? "Pozo"
+                              : m.mode === "esquinas"
+                                ? "4 Esquinas"
+                                : m.mode === "sieteLoco"
+                                  ? "7 Loco"
+                                  : m.mode === "modoX"
+                                    ? "Modo X"
+                                    : "Normal"}
+                        </strong>{" "}
+                        ({m.size})
+                      </span>
                     </div>
 
                     {/* Badge de Límite de Tablas y Estatus */}
                     <div className="flex items-center gap-1.5 flex-wrap mt-1 relative z-10">
                       <span className="flex items-center gap-1 rounded-full bg-amber-400/15 border border-amber-400/30 px-2.5 py-0.5 text-[11px] font-black text-amber-300 shadow-sm">
-                        <LayoutGrid className="size-3" /> 1 a 8 tablas
+                        <LayoutGrid className="size-3" /> 1 a {Math.max(1, Math.min(8, Number(m.perPlayer) || 8))} tablas
                       </span>
-                      {m.status === "programada" ? (
-                        <span className="flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                          <Calendar className="size-3 text-amber-400" /> {m.scheduledDate ? `${m.scheduledDate} ${m.scheduledTime || ""}` : "Programada"}
-                        </span>
-                      ) : isGameInProgress ? (
+                      {isGameInProgress ? (
                         <span className="flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
                           <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" /> En juego
                         </span>
@@ -237,13 +246,11 @@ function LobbyBrowserPage() {
                       <span className={`text-xs uppercase font-bold px-4 py-1.5 rounded-full shadow-sm ${
                         m.locked 
                           ? "bg-white/10 text-white/80" 
-                          : m.status === "programada"
-                            ? "bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black shadow-[0_0_10px_rgba(245,158,11,0.3)]"
-                            : isGameInProgress
-                              ? "bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-black shadow-[0_0_10px_rgba(16,185,129,0.3)]"
-                              : "bg-[color:var(--brand-cyan)]/90 text-[color:var(--brand-navy-deep)] font-black"
+                          : isGameInProgress
+                            ? "bg-gradient-to-r from-emerald-500 to-teal-500 text-slate-950 font-black shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+                            : "bg-[color:var(--brand-cyan)]/90 text-[color:var(--brand-navy-deep)] font-black"
                       }`}>
-                        {m.locked ? "Desbloquear" : m.status === "programada" ? "Lobby VIP" : isGameInProgress ? "Espectar / Unirse" : "Elegir tablas"}
+                        {m.locked ? "Desbloquear" : isGameInProgress ? "Espectar / Unirse" : "Elegir tablas"}
                       </span>
                     </div>
                   </button>

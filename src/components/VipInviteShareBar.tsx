@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck, RefreshCw, AlertTriangle } from "lucide-react";
 import {
   buildVipInviteSharePayload,
   createVipInviteToken,
@@ -19,6 +19,34 @@ interface VipInviteShareBarProps {
   onTokenGenerated?: (token: VipInviteToken) => void;
 }
 
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    if (typeof document !== "undefined") {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export function VipInviteShareBar({
   roomId,
   roomName,
@@ -35,11 +63,62 @@ export function VipInviteShareBar({
   const [currentToken, setCurrentToken] = useState<VipInviteToken>(() =>
     createVipInviteToken(createdBy)
   );
+  const [tokenReady, setTokenReady] = useState<boolean>(isDraft);
+  const [tokenError, setTokenError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    setCurrentToken(createVipInviteToken(createdBy));
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const persistToken = useCallback(
+    async (token: VipInviteToken) => {
+      if (isDraft) {
+        onTokenGenerated?.(token);
+        if (mountedRef.current) {
+          setTokenReady(true);
+          setTokenError(null);
+        }
+        return true;
+      }
+      if (!roomId) return false;
+      if (mountedRef.current) {
+        setSaving(true);
+        setTokenError(null);
+      }
+      try {
+        await saveVipInviteTokenToRoom(roomId, token);
+        if (mountedRef.current) {
+          setTokenReady(true);
+          setTokenError(null);
+        }
+        return true;
+      } catch (err) {
+        console.warn("[VipInviteShareBar] Error persisting invite token:", err);
+        if (mountedRef.current) {
+          setTokenReady(false);
+          setTokenError("No se pudo registrar el enlace en la nube. Toca Reintentar.");
+        }
+        return false;
+      } finally {
+        if (mountedRef.current) setSaving(false);
+      }
+    },
+    [isDraft, onTokenGenerated, roomId]
+  );
+
+  useEffect(() => {
+    const fresh = createVipInviteToken(createdBy);
+    setCurrentToken(fresh);
     setIssuedCount(0);
-  }, [roomId, createdBy]);
+    setTokenReady(isDraft);
+    setTokenError(null);
+    void persistToken(fresh);
+  }, [roomId, createdBy, isDraft, persistToken]);
 
   const previewPayload = buildVipInviteSharePayload({
     roomId,
@@ -50,67 +129,66 @@ export function VipInviteShareBar({
     scheduledTime,
   });
 
-  const commitAndRotateToken = async () => {
-    const tokenToShare = currentToken;
+  const rotateNextToken = useCallback(() => {
     const nextToken = createVipInviteToken(createdBy);
     setCurrentToken(nextToken);
     setIssuedCount((c) => c + 1);
+    setTokenReady(isDraft);
+    void persistToken(nextToken);
+  }, [createdBy, isDraft, persistToken]);
 
-    if (isDraft) {
-      onTokenGenerated?.(tokenToShare);
-    } else {
-      try {
-        await saveVipInviteTokenToRoom(roomId, tokenToShare);
-      } catch {
-        // Fallback if offline
-      }
-    }
-
-    return buildVipInviteSharePayload({
-      roomId,
-      roomName: roomName || "Sala VIP La Garza",
-      token: tokenToShare.id,
-      isScheduled,
-      scheduledDate,
-      scheduledTime,
-    });
-  };
+  const ensureCurrentTokenReady = useCallback(async () => {
+    if (tokenReady) return true;
+    return persistToken(currentToken);
+  }, [tokenReady, persistToken, currentToken]);
 
   const handleCopy = async () => {
-    const payload = await commitAndRotateToken();
-    try {
-      await navigator.clipboard.writeText(payload.url);
+    const okReady = await ensureCurrentTokenReady();
+    if (!okReady) return;
+    const okCopy = await copyTextSafe(previewPayload.url);
+    if (okCopy) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Fallback
+      rotateNextToken();
     }
   };
 
   const handleNativeShare = async () => {
-    const payload = await commitAndRotateToken();
+    const okReady = await ensureCurrentTokenReady();
+    if (!okReady) return;
+
     if (typeof navigator !== "undefined" && navigator.share) {
       try {
         await navigator.share({
-          title: payload.title,
-          text: payload.text,
-          url: payload.url,
+          title: previewPayload.title,
+          text: previewPayload.text,
+          url: previewPayload.url,
         });
+        rotateNextToken();
         return;
       } catch (err: any) {
-        if (err?.name === "AbortError") return;
+        if (err?.name === "AbortError") {
+          return;
+        }
       }
     }
-    try {
-      await navigator.clipboard.writeText(payload.url);
+
+    const okCopy = await copyTextSafe(previewPayload.url);
+    if (okCopy) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {}
+      rotateNextToken();
+    }
   };
 
-  const handleWhatsApp = async () => {
-    const payload = await commitAndRotateToken();
-    window.open(payload.whatsappUrl, "_blank", "noopener,noreferrer");
+  const handleWhatsApp = () => {
+    if (!tokenReady) {
+      void ensureCurrentTokenReady();
+      return;
+    }
+    // Open synchronously on user gesture so iOS Safari / Capacitor doesn't block popup
+    window.open(previewPayload.whatsappUrl, "_blank", "noopener,noreferrer");
+    rotateNextToken();
   };
 
   return (
@@ -135,8 +213,28 @@ export function VipInviteShareBar({
           : "Cada enlace funciona para 1 sola persona (1 clic). Al compartirlo se genera automáticamente otro distinto."}
       </p>
 
+      {tokenError && (
+        <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-red-200">
+          <span className="flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-red-300" />
+            <span>{tokenError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void persistToken(currentToken)}
+            disabled={saving}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-red-500/30 hover:bg-red-500/40 text-white font-bold flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className={`w-3 h-3 ${saving ? "animate-spin" : ""}`} />
+            Reintentar
+          </button>
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-2 rounded-xl bg-black/40 border border-white/10 px-3 py-1.5 text-[11px] text-white/75 font-mono">
-        <span className="truncate">{previewPayload.url}</span>
+        <span className="truncate">
+          {tokenReady ? previewPayload.url : saving ? "Generando enlace seguro..." : "Enlace pendiente de sincronización"}
+        </span>
         {issuedCount > 0 && (
           <span className="shrink-0 text-[9px] font-sans font-black text-amber-300 bg-amber-400/15 px-1.5 py-0.5 rounded">
             +{issuedCount} enviado{issuedCount === 1 ? "" : "s"}
@@ -148,7 +246,8 @@ export function VipInviteShareBar({
         <button
           type="button"
           onClick={handleWhatsApp}
-          className="py-2 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer shadow-md"
+          disabled={!tokenReady || saving}
+          className="py-2 px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer shadow-md"
         >
           <MessageCircle className="w-3.5 h-3.5 fill-current shrink-0" />
           <span>WhatsApp</span>
@@ -157,7 +256,8 @@ export function VipInviteShareBar({
         <button
           type="button"
           onClick={handleNativeShare}
-          className="py-2 px-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:brightness-105 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer shadow-md"
+          disabled={!tokenReady || saving}
+          className="py-2 px-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer shadow-md"
         >
           <Share2 className="w-3.5 h-3.5 shrink-0" />
           <span>Compartir</span>
@@ -166,7 +266,8 @@ export function VipInviteShareBar({
         <button
           type="button"
           onClick={handleCopy}
-          className="py-2 px-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-[11px] border border-white/15 flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+          disabled={!tokenReady || saving}
+          className="py-2 px-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-50 text-white font-bold text-[11px] border border-white/15 flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
         >
           {copied ? (
             <>

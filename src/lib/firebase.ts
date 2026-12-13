@@ -1,6 +1,12 @@
+import { Capacitor } from "@capacitor/core";
 import { initializeApp } from "firebase/app";
 import { getDatabase } from "firebase/database";
-import { getAuth } from "firebase/auth";
+import {
+  browserLocalPersistence,
+  getAuth,
+  initializeAuth,
+  type Auth,
+} from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyDi0AQO49GJhwIHY9IZHY-OKi-vgxOe6QQ",
@@ -10,9 +16,23 @@ const firebaseConfig = {
   storageBucket: "loteria-la-garza-ed90b.firebasestorage.app",
   messagingSenderId: "233458148701",
   appId: "1:233458148701:web:c7358ec477e146861074b4",
-  measurementId: "G-0DXNXHJ4NF"
+  measurementId: "G-0DXNXHJ4NF",
 };
 
 const app = initializeApp(firebaseConfig);
 export const database = getDatabase(app);
-export const auth = getAuth(app);
+
+let resolvedAuth: Auth;
+if (typeof window !== "undefined" && Capacitor.isNativePlatform()) {
+  try {
+    resolvedAuth = initializeAuth(app, {
+      persistence: browserLocalPersistence,
+    });
+  } catch {
+    resolvedAuth = getAuth(app);
+  }
+} else {
+  resolvedAuth = getAuth(app);
+}
+
+export const auth = resolvedAuth;

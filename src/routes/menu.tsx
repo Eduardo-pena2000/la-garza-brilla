@@ -46,9 +46,7 @@ function MainTabsLayout() {
   useEffect(() => {
     const user = getCurrentUser();
     const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-    const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
-    const hasValidName = Boolean(storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado");
-    if (!user?.email && (!isSessionActive || !hasValidName)) {
+    if (!user?.email && !isSessionActive) {
       navigate({ to: "/" });
     }
   }, [navigate]);

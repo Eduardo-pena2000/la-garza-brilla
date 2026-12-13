@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Package, Sparkles, Crown } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
@@ -18,7 +19,19 @@ export function ChestPreviewModal({
   onClose,
   onConfirmPurchase,
 }: ChestPreviewModalProps) {
+  const confirmingRef = useRef(false);
+
+  useEffect(() => {
+    confirmingRef.current = false;
+  }, [chest?.id, ownedCount, coins]);
+
   if (!chest || typeof document === "undefined") return null;
+
+  const handleConfirm = () => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
+    onConfirmPurchase(chest);
+  };
 
   const isGold = chest.id === "oro";
   const canAfford = ownedCount > 0 || coins >= chest.price;
@@ -208,7 +221,7 @@ export function ChestPreviewModal({
             {ownedCount > 0 ? (
               <button
                 type="button"
-                onClick={() => onConfirmPurchase(chest)}
+                onClick={handleConfirm}
                 className="btn-clash-green w-full py-3 rounded-full font-game text-sm flex items-center justify-center gap-2 cursor-pointer active:translate-y-[2px]"
               >
                 <Sparkles className="w-4 h-4 fill-current" />
@@ -217,7 +230,7 @@ export function ChestPreviewModal({
             ) : canAfford ? (
               <button
                 type="button"
-                onClick={() => onConfirmPurchase(chest)}
+                onClick={handleConfirm}
                 className="btn-clash-yellow w-full py-3 rounded-full font-game text-sm flex items-center justify-center gap-2 cursor-pointer active:translate-y-[2px]"
               >
                 <Package className="w-4 h-4 fill-current" />

@@ -3,6 +3,27 @@ import { createPortal } from "react-dom";
 import { X, Volume2, VolumeX, Sparkles, Play, Check } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { playRewardChime } from "@/lib/soundManager";
+import { syncUserProfilePatch } from "@/lib/economy";
+
+const MAX_DAILY_REWARDED_ADS = 5;
+
+export function getDailyRewardedAdState(): { count: number; remaining: number; date: string } {
+  const today = new Date().toISOString().slice(0, 10);
+  if (typeof window === "undefined") {
+    return { count: 0, remaining: MAX_DAILY_REWARDED_ADS, date: today };
+  }
+  try {
+    const savedDate = localStorage.getItem("garza:daily_ad_date");
+    const savedCount = parseInt(localStorage.getItem("garza:daily_ad_count") || "0", 10);
+    if (savedDate !== today) {
+      return { count: 0, remaining: MAX_DAILY_REWARDED_ADS, date: today };
+    }
+    const count = Number.isFinite(savedCount) && savedCount >= 0 ? savedCount : 0;
+    return { count, remaining: Math.max(0, MAX_DAILY_REWARDED_ADS - count), date: today };
+  } catch {
+    return { count: 0, remaining: MAX_DAILY_REWARDED_ADS, date: today };
+  }
+}
 
 interface RewardedAdModalProps {
   open: boolean;
@@ -52,7 +73,16 @@ export function RewardedAdModal({
 
   const handleClaim = () => {
     if (timeLeft > 0 || claimedRef.current) return;
+    const adState = getDailyRewardedAdState();
+    if (adState.remaining <= 0) {
+      onClose();
+      return;
+    }
     claimedRef.current = true;
+    void syncUserProfilePatch({
+      dailyAdDate: adState.date,
+      dailyAdCount: adState.count + 1,
+    });
     playRewardChime();
     onRewardClaimed(rewardCoins);
     onClose();

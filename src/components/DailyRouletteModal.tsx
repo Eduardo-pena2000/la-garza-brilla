@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { X, Sparkles, Check, Package, Clock } from "lucide-react";
 import { recordLootClaim } from "@/lib/loot";
+import { addOwnedItems, getLocalOwned, grantCoins, syncUserProfilePatch } from "@/lib/economy";
 import { playWheelTick, playRewardChime } from "@/lib/soundManager";
 import { addChestToInventory, type ChestId } from "@/lib/chests";
 import { ref, update } from "firebase/database";
@@ -43,7 +44,7 @@ export const ROULETTE_PRIZES: RoulettePrize[] = [
   { id: "p_100_a", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/peso_mexicano.png", color: "#2563eb", weight: 20 },
   { id: "chest_silver", type: "chest", label: "Cofre de Plata", shortLabel: "Plata", sub: "1 objeto aleatorio en la Tienda", image: "/chests/chest_silver_closed.png", openImage: "/chests/chest_silver_open.png", chestId: "plata", color: "#475569", weight: 3 },
   { id: "p_50_b", type: "coins", label: "50 Monedas", shortLabel: "50", sub: "Oro de la Suerte", amount: 50, image: "/images/peso_mexicano.png", color: "#0d9488", weight: 30 },
-  { id: "marker_frijol", type: "marker", label: "Frijol de la Suerte", shortLabel: "Ficha", sub: "Marcador de Cartas", image: "/markers/ifrijol.png", color: "#ca8a04", weight: 2.5 },
+  { id: "skin_frijol_oro", type: "marker", label: "Frijol de Oro Puro", shortLabel: "Ficha", sub: "Marcador de Cartas", image: "/markers/ifrijol.png", color: "#ca8a04", weight: 2.5 },
   { id: "p_200", type: "coins", label: "200 Monedas", shortLabel: "200", sub: "Premio de Fortuna", amount: 200, image: "/images/peso_mexicano.png", color: "#ea580c", weight: 4 },
   { id: "emoji_suerte", type: "emoji", label: "Pack Emojis Suerte", shortLabel: "Emojis", sub: "Reacciones para el Chat", image: "/stickers/29.png", color: "#db2777", weight: 2.5 },
   { id: "p_100_b", type: "coins", label: "100 Monedas", shortLabel: "100", sub: "Oro de la Suerte", amount: 100, image: "/images/peso_mexicano.png", color: "#4f46e5", weight: 18 },
@@ -111,7 +112,9 @@ export function getRouletteCooldown(): { canSpinFree: boolean; remainingMs: numb
 
 export function markRouletteFreeUsed(): void {
   try {
-    localStorage.setItem("garza:roulette_cooldown", Date.now().toString());
+    const now = Date.now();
+    localStorage.setItem("garza:roulette_cooldown", now.toString());
+    void syncUserProfilePatch({ rouletteCooldown: now });
   } catch {}
 }
 
@@ -217,6 +220,9 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     const prizeIdx = pickWeightedPrizeIndex(activePrizes);
     const selected = activePrizes[prizeIdx];
 
+    // Acreditar atómicamente el premio en el instante del giro para que recargar/cerrar no lo pierda
+    void applyRolledRoulettePrize(selected);
+
     // Slices are at 30 deg each: center of slice i = i * 30 + 15
     // Top needle is at 270 deg (-90 deg)
     const sliceAngle = 360 / activePrizes.length;
@@ -289,79 +295,88 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     spinRafRef.current = requestAnimationFrame(step);
   };
 
-  const handleClaim = () => {
-    if (!winningPrize) return;
-
-    if (winningPrize.type === "coins" && winningPrize.amount) {
-      const cur = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-      const updated = cur + winningPrize.amount;
-      localStorage.setItem("garza:coins", updated.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      syncCoinsToCloud(updated);
-
+  const applyRolledRoulettePrize = async (prize: RoulettePrize) => {
+    if (prize.type === "coins" && prize.amount) {
+      await grantCoins(prize.amount);
       recordLootClaim(
         [
           {
             id: `coins_${Date.now()}`,
             type: "coins",
-            title: `${winningPrize.amount.toLocaleString()} Monedas`,
+            title: `${prize.amount.toLocaleString()} Monedas`,
             description: isWelcomeMode ? "Premio de Bienvenida" : "Premio de la Ruleta (12h)",
-            amount: winningPrize.amount,
-            rarity: winningPrize.amount >= 500 ? "legendaria" : winningPrize.amount >= 200 ? "epica" : "comun",
+            amount: prize.amount,
+            rarity: prize.amount >= 500 ? "legendaria" : prize.amount >= 200 ? "epica" : "comun",
             image: "/images/peso_mexicano.png",
             emoji: "🪙",
           },
         ],
         isWelcomeMode ? "Ruleta de Bienvenida" : "Ruleta Gratis"
       );
-    } else if (winningPrize.type === "chest" && winningPrize.chestId) {
-      addChestToInventory(winningPrize.chestId as ChestId, 1);
+    } else if (prize.type === "chest" && prize.chestId) {
+      const nextInv = addChestToInventory(prize.chestId as ChestId, 1);
+      void syncUserProfilePatch({ chestInventory: nextInv as any });
       recordLootClaim(
         [
           {
-            id: `chest_${winningPrize.chestId}_${Date.now()}`,
+            id: `chest_${prize.chestId}_${Date.now()}`,
             type: "coins",
-            title: winningPrize.label,
+            title: prize.label,
             description: "¡Guardado en tu inventario de la Tienda!",
             rarity: "comun",
             emoji: "📦",
           },
         ],
-        `Ruleta: ${winningPrize.label}`
+        `Ruleta: ${prize.label}`
       );
     } else {
-      let owned: string[] = [];
-      try {
-        const raw = localStorage.getItem("garza:owned");
-        if (raw) owned = JSON.parse(raw);
-      } catch {}
-      if (!owned.includes(winningPrize.id)) {
-        owned.push(winningPrize.id);
-        localStorage.setItem("garza:owned", JSON.stringify(owned));
+      const alreadyOwned = getLocalOwned().includes(prize.id);
+      if (alreadyOwned) {
+        await grantCoins(50);
+        recordLootClaim(
+          [
+            {
+              id: `coins_dup_${Date.now()}`,
+              type: "coins",
+              title: "+50 Monedas (Artículo Repetido)",
+              description: `Ya tenías ${prize.label} — ¡reembolso en monedas!`,
+              amount: 50,
+              rarity: "especial",
+              image: "/images/peso_mexicano.png",
+              emoji: "🪙",
+            },
+          ],
+          "Ruleta Gratis"
+        );
+      } else {
+        await addOwnedItems([prize.id]);
+        recordLootClaim(
+          [
+            {
+              id: prize.id,
+              type: prize.type === "marker" ? "marker" : "sticker",
+              title: prize.label,
+              description: prize.sub,
+              rarity: "especial",
+              image: prize.image,
+              emoji: "🎁",
+            },
+          ],
+          "Ruleta Gratis"
+        );
       }
-
-      recordLootClaim(
-        [
-          {
-            id: winningPrize.id,
-            type: winningPrize.type === "marker" ? "marker" : "sticker",
-            title: winningPrize.label,
-            description: winningPrize.sub,
-            rarity: "especial",
-            image: winningPrize.image,
-            emoji: "🎁",
-          },
-        ],
-        "Ruleta Gratis"
-      );
     }
 
     if (isWelcomeMode) {
       localStorage.removeItem("garza:onboarding_roulette_pending");
       localStorage.setItem("garza:onboarding_roulette_done", "true");
+      void syncUserProfilePatch({ onboardingRouletteDone: true });
       window.dispatchEvent(new Event("garza:roulette-updated"));
     }
+  };
 
+  const handleClaim = () => {
+    if (!winningPrize) return;
     setWinningPrize(null);
     onClose();
   };

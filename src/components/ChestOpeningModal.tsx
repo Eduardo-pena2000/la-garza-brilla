@@ -228,10 +228,12 @@ export function ChestOpeningModal({
 
   const particlesRef = useRef<ChestParticlesHandle>(null);
   const chestRef = useRef<HTMLDivElement>(null);
+  const claimedRef = useRef(false);
 
   // Reset state whenever opened
   useEffect(() => {
     if (open && chest) {
+      claimedRef.current = false;
       setPhase("idle");
       setCurrentIdx(0);
       setIsShaking(false);
@@ -384,8 +386,13 @@ export function ChestOpeningModal({
     }
   };
 
-  // Final claim button
+  // Final claim button (idempotent)
   const handleFinalClaim = () => {
+    if (claimedRef.current) {
+      onClose();
+      return;
+    }
+    claimedRef.current = true;
     try {
       recordLootClaim(rewards, chest?.name || "Cofre");
     } catch {}
@@ -524,10 +531,10 @@ export function ChestOpeningModal({
           </div>
         )}
 
-        {/* Close Button (only when idle or summary) */}
+        {/* Close Button (only when idle or summary; preserves rewards) */}
         {(phase === "idle" || phase === "summary") && (
           <button
-            onClick={onClose}
+            onClick={handleFinalClaim}
             className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white transition active:scale-95 border border-white/15 backdrop-blur-md shadow-lg"
           >
             <X className="w-5 h-5" />

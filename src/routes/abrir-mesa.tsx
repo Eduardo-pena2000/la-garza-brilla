@@ -13,9 +13,7 @@ import {
   Eye,
   EyeOff,
   LayoutGrid,
-  Sparkles,
   PlusCircle,
-  PartyPopper,
   AlertCircle,
   CircleDot,
   X,
@@ -23,7 +21,6 @@ import {
 import { BrandBackground } from "@/components/BrandBackground";
 import { PapelPicado } from "@/components/Fiesta";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
-import { getCard } from "@/lib/deck";
 import { getThemedCard } from "@/lib/deckSkins";
 import { ref, push, set } from "firebase/database";
 import { database } from "@/lib/firebase";
@@ -42,7 +39,6 @@ export const Route = createFileRoute("/abrir-mesa")({
   component: AbrirMesaPage,
 });
 
-const MESAS_KEY = "garza:mesas";
 const NAME_KEY = "garza:name";
 
 const STEPS = ["Nombre", "Modo", "Tablas", "Acceso", "Elegir"] as const;
@@ -51,7 +47,7 @@ const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<
   { id: "normal", label: "Normal", hint: "Tradicional: línea, cuadro chico, 4 esquinas o llena.", icon: Trophy, gradient: "var(--gradient-card-cyan)" },
   { id: "pozo", label: "Pozo", hint: "Grupo de cartas en el centro de la tabla.", icon: CircleDot, gradient: "var(--gradient-card-pink)" },
   { id: "esquinas", label: "4 Esquinas", hint: "Las 4 esquinas de la tabla.", icon: LayoutGrid, gradient: "var(--gradient-card-gold)" },
-  { id: "sieteLoco", label: "7 Loco", hint: "Siete cartas específicas en la tabla.", icon: Zap, gradient: "var(--gradient-card-teal)" },
+  { id: "sieteLoco", label: "7 Loco", hint: "Siete cartas cualesquiera en la tabla.", icon: Zap, gradient: "var(--gradient-card-teal)" },
   { id: "modoX", label: "Modo X", hint: "Forma una 'X' en la tabla.", icon: X, gradient: "var(--gradient-card-pink)" },
 ];
 
@@ -71,15 +67,12 @@ function AbrirMesaPage() {
   const [selected, setSelected] = useState<string[]>([]);
   const [tablas, setTablas] = useState<Tabla[]>([]);
   const [hostName, setHostName] = useState<string>("");
-  const [createdMesa, setCreatedMesa] = useState<null | { name: string; id: string }>(null);
   const [error, setError] = useState<string>("");
 
   useEffect(() => {
     const user = getCurrentUser();
     const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
-    const storedName = typeof window !== "undefined" ? localStorage.getItem(NAME_KEY) : null;
-    const hasValidName = Boolean(storedName && storedName.trim().length > 0 && storedName !== "Jugador" && storedName !== "Invitado");
-    if (!user?.email && (!isSessionActive || !hasValidName)) {
+    if (!user?.email && !isSessionActive) {
       navigate({ to: "/", search: { redirect: "/abrir-mesa" } });
     }
   }, [navigate]);
@@ -154,6 +147,8 @@ function AbrirMesaPage() {
       
       if (!mesaId) throw new Error("No key generated");
 
+      const currentUser = getCurrentUser();
+      const hostEmail = currentUser?.email ? currentUser.email.trim().toLowerCase() : null;
       const hostKey = getPlayerSessionKey();
       const mesa = {
         id: mesaId,
@@ -168,6 +163,7 @@ function AbrirMesaPage() {
         tablaIds: selected,
         host: hostName || "Anfitrión",
         hostKey,
+        ...(hostEmail ? { hostEmail } : {}),
         hostDeviceId: getDeviceId(),
         players: {
           [hostKey]: {
@@ -333,52 +329,6 @@ function AbrirMesaPage() {
         </div>
       </div>
     </BrandBackground>
-  );
-}
-
-function SuccessOverlay({
-  mesaName,
-  host,
-  onClose,
-  onGoMesa,
-}: {
-  mesaName: string;
-  host: string;
-  onClose: () => void;
-  onGoMesa: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-[oklch(0.08_0.09_262)/.75] px-6 backdrop-blur-md">
-      <div className="animate-slide-up-soft w-full max-w-sm overflow-hidden rounded-3xl bg-white/10 p-6 text-center ring-1 ring-white/20 shadow-[var(--shadow-card)] backdrop-blur-xl">
-        <div
-          className="mx-auto mb-4 grid h-16 w-16 place-items-center rounded-2xl text-white shadow-[var(--shadow-card)]"
-          style={{ background: "var(--gradient-brand)" }}
-        >
-          <PartyPopper className="h-7 w-7" />
-        </div>
-        <h3 className="text-lg font-extrabold text-white">¡Mesa creada!</h3>
-        <p className="mt-1 text-sm text-white/75">
-          <span className="font-semibold text-white">{mesaName}</span>
-          <br />
-          Anfitrión: <span className="text-[color:var(--brand-cyan)]">{host}</span>
-        </p>
-        <button
-          type="button"
-          onClick={onGoMesa}
-          className="mt-5 h-12 w-full rounded-full text-sm font-bold text-white shadow-[var(--shadow-card)] ring-1 ring-white/25 transition hover:-translate-y-0.5 active:scale-[0.98]"
-          style={{ background: "var(--gradient-brand)" }}
-        >
-          Entrar a la mesa
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="mt-2 h-11 w-full rounded-full text-sm font-semibold text-white/80 ring-1 ring-white/15 transition hover:bg-white/10"
-        >
-          Ir al menú
-        </button>
-      </div>
-    </div>
   );
 }
 

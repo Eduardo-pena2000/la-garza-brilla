@@ -204,13 +204,15 @@ export const SPECIAL_EMOJIS: RewardItem[] = [
   { id: "emoji_realeza", type: "emoji", title: "Pack Emojis: Corona Imperial", description: "Expresiones para el chat: 👑 💎 🏆 ✨", rarity: "legendaria", emoji: "👑" },
 ];
 
-/** Helper seguro para obtener posesiones del jugador sin dependencias circulares */
+/** Helper seguro para obtener posesiones del jugador incluyendo los artículos base */
 function getOwnedItemIdsSafely(): string[] {
   try {
     const raw = localStorage.getItem("garza:owned");
-    return raw ? JSON.parse(raw) : [];
+    const list = raw ? JSON.parse(raw) : [];
+    const base = ["wp_clasico", "deck_clasica", "marker_frijol", "marker_ficha"];
+    return Array.from(new Set([...base, ...(Array.isArray(list) ? list : [])]));
   } catch {
-    return [];
+    return ["wp_clasico", "deck_clasica", "marker_frijol", "marker_ficha"];
   }
 }
 
@@ -219,11 +221,9 @@ function pickRandomFromPool(
   excludeIds: Set<string>,
   ownedIds: string[]
 ): RewardItem | null {
-  const available = pool.filter((item) => !excludeIds.has(item.id));
+  const available = pool.filter((item) => !excludeIds.has(item.id) && !ownedIds.includes(item.id));
   if (available.length === 0) return null;
-  const unowned = available.filter((item) => !ownedIds.includes(item.id));
-  const candidates = unowned.length > 0 ? unowned : available;
-  return candidates[Math.floor(Math.random() * candidates.length)];
+  return available[Math.floor(Math.random() * available.length)];
 }
 
 function pickRandomCatalogItem(excludeIds: Set<string>, luckBoost: boolean): RewardItem {
@@ -260,11 +260,22 @@ function pickRandomCatalogItem(excludeIds: Set<string>, luckBoost: boolean): Rew
     ...SPECIAL_WALLPAPERS,
     ...SPECIAL_DECKS,
   ];
-  const fallback =
-    pickRandomFromPool(allCatalog, excludeIds, ownedIds) ||
-    allCatalog[Math.floor(Math.random() * allCatalog.length)];
-  excludeIds.add(fallback.id);
-  return fallback;
+  const fallback = pickRandomFromPool(allCatalog, excludeIds, ownedIds);
+  if (fallback) {
+    excludeIds.add(fallback.id);
+    return fallback;
+  }
+
+  const refundCoins = luckBoost ? 100 : 50;
+  return {
+    id: `coins_dup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    type: "coins",
+    title: `+${refundCoins} Monedas (Colección Completa)`,
+    description: "Ya tienes este artículo — ¡reembolso en monedas!",
+    rarity: "especial",
+    amount: refundCoins,
+    emoji: "🪙",
+  };
 }
 
 /**

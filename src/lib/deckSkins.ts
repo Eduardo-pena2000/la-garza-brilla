@@ -230,12 +230,16 @@ export const CUSTOM_SKIN_IMAGES: Record<string, Record<number, { image: string; 
   ),
 };
 
+import { isGuestSession } from "@/lib/auth";
+import { syncUserProfilePatch } from "@/lib/economy";
+import { getOwnedItemIds } from "@/lib/loot";
+
 const EQUIPPED_DECK_KEY = "garza:equipped_deck";
-const OWNED_KEY = "garza:owned";
 
 export function getEquippedDeckSkin(): DeckSkinConfig {
   try {
-    const raw = localStorage.getItem(EQUIPPED_DECK_KEY);
+    const storage = isGuestSession() ? sessionStorage : localStorage;
+    const raw = storage.getItem(EQUIPPED_DECK_KEY) || (!isGuestSession() ? null : localStorage.getItem(EQUIPPED_DECK_KEY));
     const found = DECK_SKINS.find((d) => d.id === raw);
     if (found && (found.id === "deck_clasica" || isDeckSkinUnlocked(found.id))) {
       return found;
@@ -248,7 +252,11 @@ export function getEquippedDeckSkin(): DeckSkinConfig {
 
 export function setEquippedDeckSkin(id: string): void {
   try {
-    localStorage.setItem(EQUIPPED_DECK_KEY, id);
+    const storage = isGuestSession() ? sessionStorage : localStorage;
+    storage.setItem(EQUIPPED_DECK_KEY, id);
+    if (!isGuestSession()) {
+      void syncUserProfilePatch({ equippedDeck: id });
+    }
     // Sync with settings.deckStyle if applicable
     try {
       const rawSettings = localStorage.getItem("garza:settings");
@@ -264,8 +272,6 @@ export function setEquippedDeckSkin(id: string): void {
 }
 
 export const equipDeckSkin = setEquippedDeckSkin;
-
-import { getOwnedItemIds } from "@/lib/loot";
 
 export function isDeckSkinUnlocked(id: string): boolean {
   if (id === "deck_clasica") return true;

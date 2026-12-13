@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { useNavigate } from "@tanstack/react-router";
+import { syncUserProfilePatch } from "@/lib/economy";
 import { getCurrentUser, logoutUser, deleteUserAccount, type UserAccount } from "@/lib/auth";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
@@ -105,99 +106,17 @@ interface CollectibleItem {
   deckConfig?: DeckSkinConfig;
 }
 
-// Expanded catalog of stickers including iconic character stickers
-const ALL_CATALOG_STICKERS: CollectibleItem[] = [
-  ...SPECIAL_STICKERS.map((s) => ({
-    id: s.id,
-    type: "sticker" as const,
-    title: s.title,
-    description: s.description,
-    rarity: s.rarity,
-    image: s.image,
-    emoji: s.emoji,
-    sourceHint: "Cofres de la Tienda o Ruleta Diaria",
-  })),
-  {
-    id: "stk_la_dama",
-    type: "sticker",
-    title: "La Dama Elegante",
-    description: "Sticker con gran porte y distinción",
-    rarity: "especial",
-    image: "/stickers/14.png",
-    emoji: "💃",
-    sourceHint: "Cofre de Plata u Oro",
-  },
-  {
-    id: "stk_el_valiente",
-    type: "sticker",
-    title: "El Gran Valiente",
-    description: "Para jugadores sin miedo en la mesa",
-    rarity: "epica",
-    image: "/stickers/12.png",
-    emoji: "⚔️",
-    sourceHint: "Cofre Mágico",
-  },
-  {
-    id: "stk_el_sol",
-    type: "sticker",
-    title: "El Sol Radiante",
-    description: "La bendición de la fortuna solar",
-    rarity: "legendaria",
-    image: "/stickers/46.png",
-    emoji: "☀️",
-    sourceHint: "Cofre Legendario",
-  },
-  {
-    id: "stk_la_luna",
-    type: "sticker",
-    title: "La Luna Mística",
-    description: "Reacción nocturna para partidas reñidas",
-    rarity: "especial",
-    image: "/stickers/23.png",
-    emoji: "🌙",
-    sourceHint: "Cofre de Plata u Oro",
-  },
-  {
-    id: "stk_el_borracho",
-    type: "sticker",
-    title: "El Borracho Alegre",
-    description: "¡Festejando cada ronda con humor!",
-    rarity: "comun",
-    image: "/stickers/25.png",
-    emoji: "🍷",
-    sourceHint: "Cofre Diario Gratis o de Plata",
-  },
-  {
-    id: "stk_la_chalupa",
-    type: "sticker",
-    title: "La Chalupa Fiestera",
-    description: "Navegando hacia la victoria",
-    rarity: "especial",
-    image: "/stickers/48.png",
-    emoji: "🛶",
-    sourceHint: "Cofre de Oro",
-  },
-  {
-    id: "stk_la_sirena",
-    type: "sticker",
-    title: "La Sirena Encantada",
-    description: "El canto de la buena suerte suprema",
-    rarity: "legendaria",
-    image: "/stickers/6.png",
-    emoji: "🧜‍♀️",
-    sourceHint: "Cofre Legendario",
-  },
-  {
-    id: "stk_la_muerte",
-    type: "sticker",
-    title: "La Muerte Festiva",
-    description: "Reacción icónica para cuando te ganan la carta",
-    rarity: "epica",
-    image: "/stickers/10.png",
-    emoji: "💀",
-    sourceHint: "Cofre Mágico",
-  },
-];
+// Expanded catalog of stickers (single source of truth from SPECIAL_STICKERS)
+const ALL_CATALOG_STICKERS: CollectibleItem[] = SPECIAL_STICKERS.map((s) => ({
+  id: s.id,
+  type: "sticker" as const,
+  title: s.title,
+  description: s.description,
+  rarity: s.rarity,
+  image: s.image,
+  emoji: s.emoji,
+  sourceHint: "Cofres de la Tienda o Ruleta Diaria",
+}));
 
 // All Marker Tokens
 const ALL_CATALOG_MARKERS: CollectibleItem[] = [
@@ -303,6 +222,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
   const [isVip, setIsVip] = useState(false);
   const [showVipModal, setShowVipModal] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Loot state
   const [equippedWp, setEquippedWpState] = useState<WallpaperConfig>(getEquippedWallpaper());
@@ -420,7 +340,10 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
 
   function saveName() {
     try {
-      localStorage.setItem("garza:name", settings.name.trim());
+      const clean = settings.name.trim();
+      if (!clean) return;
+      localStorage.setItem("garza:name", clean);
+      void syncUserProfilePatch({ name: clean });
       showFeedback("Nombre de perfil guardado");
       playSfx("sacar");
     } catch {}
@@ -1299,15 +1222,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                 const order: Settings["voice"][] = ["mujer", "hombre", "nino"];
                 const idx = order.indexOf(settings.voice);
                 const nextVoice = order[(idx + 1) % order.length];
-
-                const isUnlocked =
-                  localStorage.getItem(`garza:unlocked:voice:${nextVoice}`) === "true" ||
-                  nextVoice === "mujer";
-                if (!isUnlocked) {
-                  if (onNavigateTienda) onNavigateTienda();
-                } else {
-                  update("voice", nextVoice);
-                }
+                update("voice", nextVoice);
               }}
             />
 
@@ -1346,14 +1261,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
               }
               onClick={() => {
                 const nextStyle = settings.deckStyle === "clasica" ? "moderna" : "clasica";
-                const isUnlocked =
-                  localStorage.getItem(`garza:unlocked:deck:${nextStyle}`) === "true" ||
-                  nextStyle === "clasica";
-                if (!isUnlocked) {
-                  if (onNavigateTienda) onNavigateTienda();
-                } else {
-                  update("deckStyle", nextStyle);
-                }
+                update("deckStyle", nextStyle);
               }}
             />
 
@@ -1445,7 +1353,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
               type="button"
               onClick={() => {
                 logoutUser();
-                window.location.href = "/";
+                navigate({ to: "/" });
               }}
               className="w-full bg-white/10 hover:bg-white/15 text-white/90 border border-white/15 rounded-2xl py-3.5 font-bold flex items-center justify-center gap-2 active:scale-[0.98] transition-all shadow-md text-sm"
             >
@@ -1517,16 +1425,24 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
               Esta acción es <strong>irreversible</strong>. Se eliminará tu cuenta en la nube, tu nombre de jugador, todas tus monedas acumuladas, barajas desbloqueadas y estadísticas de juego.
             </p>
 
+            {deleteError && (
+              <div className="mb-3 rounded-xl bg-red-500/20 border border-red-400/40 px-3 py-2 text-xs text-red-200">
+                {deleteError}
+              </div>
+            )}
+
             <div className="flex flex-col gap-2">
               <button
                 type="button"
                 disabled={isDeleting}
                 onClick={async () => {
                   setIsDeleting(true);
+                  setDeleteError(null);
                   try {
                     await deleteUserAccount(currentUser?.email);
-                    window.location.href = "/";
-                  } catch {
+                    navigate({ to: "/" });
+                  } catch (err: any) {
+                    setDeleteError(err?.message || "No se pudo eliminar la cuenta.");
                     setIsDeleting(false);
                   }
                 }}

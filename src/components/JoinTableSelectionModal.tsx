@@ -6,9 +6,9 @@ import { ref, update, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getThemedCard } from "@/lib/deckSkins";
 import { soundManager } from "@/lib/soundManager";
-import { getPlayerSessionKey } from "@/lib/playerIdentity";
+import { getPlayerSessionKey, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { patchMesaIndex } from "@/lib/mesaIndex";
-import { getCurrentUser } from "@/lib/auth";
+import { getLocalCoins } from "@/lib/economy";
 
 type Size = "4x4" | "5x5";
 const MAX_TABLAS = 8;
@@ -53,7 +53,7 @@ export function JoinTableSelectionModal({
   const [isJoining, setIsJoining] = useState(false);
 
   const roomSize: Size = (mesa?.size as Size) || "4x4";
-  const limit: number = MAX_TABLAS;
+  const limit: number = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
 
   // Load user boards & initialize
   useEffect(() => {
@@ -72,7 +72,7 @@ export function JoinTableSelectionModal({
       if (saved) {
         const ids = JSON.parse(saved) as string[];
         const validIds = ids.filter((id) => matching.some((t) => t.id === id));
-        if (validIds.length > 0 && validIds.length <= MAX_TABLAS) {
+        if (validIds.length > 0 && validIds.length <= limit) {
           initialSelected = validIds;
           initialCount = validIds.length;
         }
@@ -93,9 +93,9 @@ export function JoinTableSelectionModal({
     return tablas.filter((t) => t.size === roomSize);
   }, [tablas, roomSize]);
 
-  // Handle changing desired count (capped by how many created tablas the user has, max 8)
+  // Handle changing desired count (capped by how many created tablas the user has and room limit)
   function handleCountChange(count: number) {
-    const maxSelectable = Math.min(MAX_TABLAS, matchingTablas.length);
+    const maxSelectable = Math.min(limit, matchingTablas.length);
     if (count < 1 || count > maxSelectable) return;
     setDesiredCount(count);
 
@@ -125,18 +125,26 @@ export function JoinTableSelectionModal({
     });
   }
 
-  const playerKey = useMemo(() => getPlayerSessionKey(), []);
+  const identity = useMemo(
+    () => (mesa?.id ? resolveRoomIdentity(mesa.id, mesa) : null),
+    [mesa]
+  );
+  const playerKey = identity?.playerKey || getPlayerSessionKey(mesa?.id);
   const currentPlayersObj = (mesa?.players || {}) as Record<string, any>;
   const activePlayerCount = Object.keys(currentPlayersObj).length;
   const maxPlayers = mesa?.maxPlayers || 16;
   const isRoomFull = Boolean(
     mesa && !mesa.isVip && activePlayerCount >= maxPlayers && !currentPlayersObj[playerKey]
   );
+  const tableCost = Number(mesa?.tableCost || 0);
+  const requiredCoins = tableCost > 0 ? selectedIds.length * tableCost : 0;
+  const userCoins = getLocalCoins();
+  const hasInsufficientCoins = Boolean(mesa && requiredCoins > 0 && userCoins < requiredCoins);
 
   // Confirm and proceed to game or lobby
   async function handleConfirm() {
     soundManager.unlock();
-    if (!mesa || isRoomFull) return;
+    if (!mesa || isRoomFull || hasInsufficientCoins) return;
     setIsJoining(true);
 
     const userName = (localStorage.getItem("garza:name") || "Invitado").trim();
@@ -150,20 +158,8 @@ export function JoinTableSelectionModal({
       .map((tid) => matchingTablas.find((t) => t.id === tid))
       .filter((t): t is Tabla => Boolean(t));
 
-    const currentUser = getCurrentUser();
-    const myEmail = (currentUser?.email || "").trim().toLowerCase();
-    const isHostJoining = Boolean(
-      (mesa.hostKey ? mesa.hostKey === playerKey : mesa.host === userName) ||
-      (myEmail && mesa.hostEmail && String(mesa.hostEmail).trim().toLowerCase() === myEmail)
-    );
-    const regList = Array.isArray(mesa.registeredPlayers)
-      ? mesa.registeredPlayers
-      : mesa.registeredPlayers
-        ? Object.values(mesa.registeredPlayers as Record<string, any>)
-        : [];
-    const isVipAllowed = !mesa.isVip || isHostJoining || Boolean(
-      myEmail && regList.some((p: any) => p?.email && String(p.email).trim().toLowerCase() === myEmail)
-    );
+    const isHostJoining = Boolean(identity?.isHost);
+    const isVipAllowed = Boolean(!mesa.isVip || identity?.isVipMember);
 
     if (!isVipAllowed) {
       setIsJoining(false);
@@ -265,7 +261,7 @@ export function JoinTableSelectionModal({
           {/* Límite de tablas */}
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 font-black">
             <Trophy className="w-3.5 h-3.5" />
-            <span>De 1 a 8 tablas</span>
+            <span>De 1 a {limit} {limit === 1 ? "tabla" : "tablas"}</span>
           </div>
 
           {/* Status pill */}
@@ -343,7 +339,7 @@ export function JoinTableSelectionModal({
                 );
               })}
             </div>
-            {matchingTablas.length < MAX_TABLAS && (
+            {matchingTablas.length < limit && (
               <p className="mt-2 text-[11px] text-amber-200/80">
                 Solo puedes seleccionar hasta {matchingTablas.length} porque son las que tienes creadas en Mis Tablas.
               </p>
@@ -468,6 +464,12 @@ export function JoinTableSelectionModal({
               </div>
             )}
 
+            {hasInsufficientCoins && (
+              <div className="rounded-xl bg-amber-500/20 border border-amber-400/40 px-3 py-2 text-center text-xs font-bold text-amber-200">
+                Necesitas {requiredCoins} monedas para jugar con {selectedIds.length} {selectedIds.length === 1 ? "tabla" : "tablas"} (tienes {userCoins}).
+              </div>
+            )}
+
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -481,11 +483,19 @@ export function JoinTableSelectionModal({
               <button
                 type="button"
                 onClick={handleConfirm}
-                disabled={!isValidSelection || isJoining || isRoomFull}
+                disabled={!isValidSelection || isJoining || isRoomFull || hasInsufficientCoins}
                 className="flex-[2] py-3.5 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black text-sm hover:scale-[1.02] active:scale-95 transition-all shadow-[0_5px_20px_rgba(251,191,36,0.35)] disabled:opacity-40 disabled:pointer-events-none flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{isRoomFull ? "Sala Llena" : isGameInProgress ? "Entrar como Espectador" : "Entrar al Lobby"}</span>
+                <span>
+                  {isRoomFull
+                    ? "Sala Llena"
+                    : hasInsufficientCoins
+                      ? "Monedas insuficientes"
+                      : isGameInProgress
+                        ? "Entrar como Espectador"
+                        : "Entrar al Lobby"}
+                </span>
               </button>
             </div>
           </div>
