@@ -594,32 +594,33 @@ export function InicioView({
         </div>
       </header>
 
-      {/* Row 2: Acciones rápidas (Ruleta + Amigos) */}
-      <div className={`mt-3 px-4 grid grid-cols-2 gap-2.5 relative shrink-0 ${tutorialStep === "roulette" ? "z-50" : "z-20"}`}>
-        {/* Ruleta Diaria */}
-        <div className="relative">
+      {/* Logo con nubecitas laterales pegadas a los bordes */}
+      <div className={`relative mt-1 flex w-full items-center justify-center shrink-0 ${tutorialStep === "roulette" ? "z-50" : "z-20"}`}>
+        {/* Nubecita izquierda: Ruleta Diaria */}
+        <div className="absolute left-0 top-1/2 -translate-y-1/2">
           <button
             type="button"
             onClick={() => setShowRouletteModal(true)}
-            className={`w-full flex items-center justify-between gap-1.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-purple-900/75 via-amber-900/55 to-black/80 border-2 border-amber-400/70 shadow-[0_4px_15px_rgba(245,158,11,0.35)] hover:scale-[1.02] active:scale-95 transition-all group cursor-pointer ${
-              tutorialStep === "roulette" ? "ring-4 ring-[color:var(--brand-cyan)] scale-[1.02] shadow-[0_0_25px_rgba(0,255,255,0.6)]" : ""
+            className={`relative flex flex-col items-center justify-center gap-0.5 pl-2.5 pr-3 py-2 rounded-r-2xl border-y-2 border-r-2 border-l-0 border-amber-400/75 bg-gradient-to-r from-purple-950/90 via-amber-950/80 to-black/85 shadow-[4px_6px_18px_rgba(245,158,11,0.35)] hover:pl-3.5 active:scale-95 transition-all cursor-pointer ${
+              tutorialStep === "roulette" ? "ring-4 ring-[color:var(--brand-cyan)] shadow-[0_0_25px_rgba(0,255,255,0.6)]" : ""
             }`}
+            title="Ruleta diaria"
+            aria-label="Ruleta diaria"
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
-                <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
-              </div>
-              <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200 truncate">
-                Ruleta
-              </span>
+            <div className="w-7 h-7 relative flex items-center justify-center animate-spin-slow">
+              <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
             </div>
+            <span className="font-game text-[9px] text-amber-300 uppercase tracking-wider leading-none">
+              Ruleta
+            </span>
+
             {rouletteCooldown.canSpinFree ? (
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse shrink-0">
-                ¡GRATIS!
+              <span className="absolute -top-2 -right-2 px-1.5 py-0.5 rounded-full text-[8px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_8px_rgba(34,197,94,0.9)] animate-pulse">
+                GRATIS
               </span>
             ) : (
-              <span className="text-[10px] font-mono text-white/55 flex items-center gap-0.5 shrink-0">
-                <Clock className="w-3.5 h-3.5" />
+              <span className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-900 border border-white/25 flex items-center justify-center text-white/60">
+                <Clock className="w-2.5 h-2.5" />
               </span>
             )}
           </button>
@@ -634,49 +635,38 @@ export function InicioView({
           )}
         </div>
 
-        {/* Amigos */}
-        <button
-          type="button"
-          onClick={() => setShowFriendsModal(true)}
-          className={`w-full flex items-center justify-between gap-1.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-cyan-950/80 via-blue-950/65 to-black/80 border-2 border-cyan-400/60 shadow-[0_4px_15px_rgba(6,182,212,0.3)] hover:scale-[1.02] active:scale-95 transition-all cursor-pointer ${
-            tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""
-          }`}
-          title="Amigos"
-          aria-label="Amigos"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-6 h-6 rounded-full bg-cyan-400/20 border border-cyan-300/40 flex items-center justify-center text-cyan-300 shrink-0">
-              <Users className="w-3.5 h-3.5" />
-            </div>
-            <span className="font-game text-xs text-cyan-200 uppercase tracking-wider truncate">
-              Amigos
-            </span>
-          </div>
-          {pendingRequestsCount > 0 ? (
-            <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-[0_0_10px_rgba(244,63,94,0.8)] animate-pulse shrink-0">
-              {pendingRequestsCount > 9 ? "9+" : pendingRequestsCount}
-            </span>
-          ) : (
-            <span className="w-5 h-5 rounded-full bg-cyan-400/15 text-cyan-300 flex items-center justify-center shrink-0">
-              <Plus className="w-3 h-3 stroke-[3]" />
-            </span>
-          )}
-        </button>
-      </div>
-
-      {/* Logo */}
-      <div className="relative mx-auto mt-1 flex w-28 items-center justify-center z-10 shrink-0">
+        {/* Logo central */}
         <img
           src={logoGarza}
           alt="Logo Lotería La Garza"
           width={1920}
           height={1920}
-          className="relative w-28 h-28 object-contain"
+          className={`relative w-32 h-32 object-contain pointer-events-none select-none transition-opacity ${
+            tutorialStep === "roulette" ? "opacity-30" : ""
+          }`}
         />
+
+        {/* Nubecita derecha: Amigos */}
+        <button
+          type="button"
+          onClick={() => setShowFriendsModal(true)}
+          className={`absolute right-0 top-1/2 -translate-y-1/2 flex flex-col items-center justify-center gap-0.5 pl-3 pr-2.5 py-2.5 rounded-l-2xl border-y-2 border-l-2 border-r-0 border-cyan-400/65 bg-gradient-to-l from-cyan-950/90 via-blue-950/80 to-slate-950/85 shadow-[-4px_6px_18px_rgba(6,182,212,0.3)] hover:pr-3.5 active:scale-95 transition-all cursor-pointer ${
+            tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""
+          }`}
+          title="Amigos"
+          aria-label="Amigos"
+        >
+          <Users className="w-5 h-5 text-cyan-300 drop-shadow-[0_0_6px_rgba(34,211,238,0.6)]" />
+          {pendingRequestsCount > 0 && (
+            <span className="absolute -top-2 -left-2 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-[0_0_10px_rgba(244,63,94,0.85)] animate-pulse">
+              {pendingRequestsCount > 9 ? "9+" : pendingRequestsCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Hero */}
-      <section className="relative px-4 z-10 shrink-0 mt-1">
+      <section className="relative px-4 z-10 shrink-0 mt-2">
         <img
           src={cardsFan}
           alt="Cartas de lotería"
