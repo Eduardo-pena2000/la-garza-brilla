@@ -77,7 +77,13 @@ export function NameModal({ open, onClose, onSave, initial = "" }: NameModalProp
 
           <button
             type="button"
-            onClick={() => onSave(finalName)}
+            onClick={() => {
+              try {
+                (document.activeElement as HTMLElement | null)?.blur?.();
+                window.scrollTo(0, 0);
+              } catch {}
+              onSave(finalName);
+            }}
             className="mt-5 flex h-12 w-full items-center justify-center rounded-2xl text-base font-semibold text-white shadow-[var(--shadow-card)] transition active:scale-[0.98]"
             style={{ background: "var(--gradient-brand)" }}
           >

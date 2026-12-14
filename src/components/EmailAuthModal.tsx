@@ -47,8 +47,16 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
 
   if (!open || typeof document === "undefined") return null;
 
+  const resetMobileZoom = () => {
+    try {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      window.scrollTo(0, 0);
+    } catch {}
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    resetMobileZoom();
     setErrorMessage(null);
     setSuccessMessage(null);
     setIsLoading(true);
@@ -58,12 +66,14 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
         const user = await loginWithEmail(email, password);
         setSuccessMessage(`¡Bienvenido de vuelta, ${user.name}!`);
         setTimeout(() => {
+          resetMobileZoom();
           onSuccess(user);
         }, 600);
       } else {
         const user = await registerWithEmail(email, password, name);
         setSuccessMessage(`¡Cuenta creada exitosamente! Bienvenido, ${user.name}`);
         setTimeout(() => {
+          resetMobileZoom();
           onSuccess(user);
         }, 600);
       }
@@ -84,7 +94,7 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-[color:var(--brand-navy-dark)] to-slate-950 border border-white/20 shadow-2xl p-6 text-white animate-pop-in overflow-hidden"
+        className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-[color:var(--brand-navy-dark)] to-slate-950 border border-white/20 shadow-2xl p-6 text-white animate-modal-in overflow-hidden"
         style={{
           boxShadow: "0 20px 50px rgba(0,0,0,0.8), 0 0 40px rgba(6,182,212,0.15)",
         }}
@@ -184,7 +194,7 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Ej. Eduardo (Jeff)"
                   maxLength={30}
-                  className="w-full h-11 pl-10 pr-3 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+                  className="w-full h-11 pl-10 pr-3 rounded-xl bg-black/40 border border-white/15 text-base text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
                 />
               </div>
             </div>
@@ -202,7 +212,7 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="tu@correo.com"
-                className="w-full h-11 pl-10 pr-3 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+                className="w-full h-11 pl-10 pr-3 rounded-xl bg-black/40 border border-white/15 text-base text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
               />
             </div>
           </div>
@@ -219,7 +229,7 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Al menos 6 caracteres"
-                className="w-full h-11 pl-10 pr-10 rounded-xl bg-black/40 border border-white/15 text-sm text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
+                className="w-full h-11 pl-10 pr-10 rounded-xl bg-black/40 border border-white/15 text-base text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
               />
               <button
                 type="button"
