@@ -10,9 +10,11 @@ import {
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
 import { FloatingMatchCountdown } from "@/components/FloatingMatchCountdown";
+import { IncomingInviteToast } from "@/components/IncomingInviteToast";
 import { initPurchases, checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthSession, cleanupStaleGuestDataIfNeeded } from "@/lib/auth";
 import { hydrateUserFromCloud } from "@/lib/economy";
+import { ensureUserSocialProfile, startPresenceTracking } from "@/lib/friends";
 
 import appCss from "../styles.css?url";
 
@@ -139,11 +141,24 @@ function RootComponent() {
     }
 
     // Inicializar RevenueCat y sincronizar perfil + estado VIP desde Firebase RTDB
+    const syncSocialAndPresence = () => {
+      try {
+        const current = getCurrentUser();
+        if (current?.email) {
+          ensureUserSocialProfile(current).catch(() => {});
+          startPresenceTracking();
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+
     try {
       const user = getCurrentUser();
       const userId = user?.email ? encodeEmailKey(user.email) : undefined;
       if (user?.email) {
         hydrateUserFromCloud().catch(() => {});
+        syncSocialAndPresence();
       }
       initPurchases(userId).then(() => {
         checkVipStatus(userId).catch(() => {});
@@ -151,6 +166,11 @@ function RootComponent() {
     } catch {
       /* ignore */
     }
+
+    window.addEventListener("garza:auth-updated", syncSocialAndPresence);
+    return () => {
+      window.removeEventListener("garza:auth-updated", syncSocialAndPresence);
+    };
   }, []);
 
   return (
@@ -158,6 +178,7 @@ function RootComponent() {
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
       <FloatingMatchCountdown />
+      <IncomingInviteToast />
     </QueryClientProvider>
   );
 }

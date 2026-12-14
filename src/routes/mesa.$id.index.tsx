@@ -37,7 +37,9 @@ import { BrandBackground } from "@/components/BrandBackground";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { FriendsModal } from "@/components/FriendsModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
+import { setPresenceActivity } from "@/lib/friends";
 import { TablaPreview } from "@/components/TablaPreview";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { soundManager } from "@/lib/soundManager";
@@ -205,6 +207,11 @@ function MesaPage() {
   const [unlockedPrivateRoom, setUnlockedPrivateRoom] = useState(false);
   const [privatePwdInput, setPrivatePwdInput] = useState("");
   const [privatePwdError, setPrivatePwdError] = useState("");
+  const [showFriendsModal, setShowFriendsModal] = useState(false);
+
+  useEffect(() => {
+    setPresenceActivity("lobby", id);
+  }, [id]);
 
   function showToast(msg: string) {
     setToastMsg(msg);
@@ -1481,7 +1488,7 @@ function MesaPage() {
 
         {/* Invite friends (VIP host only can mint single-use links) */}
         {(!mesa.isVip || isHostInLobby) && (
-          <section>
+          <section className="space-y-2.5">
             {mesa.isVip ? (
               <VipInviteShareBar
                 roomId={mesa.id}
@@ -1516,10 +1523,22 @@ function MesaPage() {
                 }}
                 className="w-full flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 active:bg-white/30 text-white font-bold py-3.5 rounded-2xl border border-white/20 shadow-lg active:scale-95 transition-all text-sm"
               >
-                <Share2 className="w-4 h-4" /> Invitar amigos
+                <Share2 className="w-4 h-4" /> Invitar por enlace
               </button>
             )}
-        </section>
+
+            <button
+              type="button"
+              onClick={() => setShowFriendsModal(true)}
+              className={`w-full flex items-center justify-center gap-2 font-bold py-3 rounded-2xl border shadow-md active:scale-95 transition-all text-sm ${
+                mesa.isVip
+                  ? "bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/50 text-amber-200"
+                  : "bg-cyan-400/15 hover:bg-cyan-400/25 border-cyan-400/40 text-cyan-200"
+              }`}
+            >
+              <Users className="w-4 h-4" /> Invitar amigos de la app
+            </button>
+          </section>
         )}
 
         {/* Players List */}
@@ -1832,6 +1851,23 @@ function MesaPage() {
           {toastMsg}
         </div>
       )}
+      <FriendsModal
+        open={showFriendsModal}
+        onClose={() => setShowFriendsModal(false)}
+        inviteRoom={
+          mesa
+            ? {
+                id: mesa.id,
+                name: mesa.name,
+                isVip: mesa.isVip,
+              }
+            : null
+        }
+        onOpenAuth={() => {
+          setShowFriendsModal(false);
+          setShowInviteAuthModal(true);
+        }}
+      />
     </BrandBackground>
   );
 }

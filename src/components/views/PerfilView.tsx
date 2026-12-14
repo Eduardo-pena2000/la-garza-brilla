@@ -25,14 +25,20 @@ import {
   AlertTriangle,
   FileText,
   Copyright,
+  Users,
+  Copy,
+  Loader2,
+  AlertCircle,
 } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { useNavigate } from "@tanstack/react-router";
 import { syncUserProfilePatch } from "@/lib/economy";
 import { getCurrentUser, logoutUser, deleteUserAccount, type UserAccount } from "@/lib/auth";
+import { claimUniqueUsername, ensureUserSocialProfile } from "@/lib/friends";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { FriendsModal } from "@/components/FriendsModal";
 import {
   WALLPAPERS,
   getEquippedWallpaper,
@@ -242,6 +248,19 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
   const [isDeleting, setIsDeleting] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authInitialTab, setAuthInitialTab] = useState<"login" | "register">("register");
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [copiedSocial, setCopiedSocial] = useState(false);
+  const [showFriendsModal, setShowFriendsModal] = useState(false);
+
+  useEffect(() => {
+    const user = getCurrentUser();
+    if (user?.email && (!user.usernameKey || !user.friendCode)) {
+      ensureUserSocialProfile(user)
+        .then(() => setCurrentUser(getCurrentUser()))
+        .catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     const loadState = () => {
@@ -338,15 +357,28 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
     });
   }
 
-  function saveName() {
+  async function saveName() {
+    const clean = settings.name.trim();
+    if (!clean || savingName) return;
+    setNameError(null);
+    setSavingName(true);
     try {
-      const clean = settings.name.trim();
-      if (!clean) return;
-      localStorage.setItem("garza:name", clean);
-      void syncUserProfilePatch({ name: clean });
-      showFeedback("Nombre de perfil guardado");
+      const res = await claimUniqueUsername(clean);
+      if (!res.ok) {
+        setNameError(res.error || "Ese nombre de usuario ya está en uso.");
+        return;
+      }
+      if (res.name) {
+        update("name", res.name);
+      }
+      setCurrentUser(getCurrentUser());
+      showFeedback("Nombre de usuario único guardado");
       playSfx("sacar");
-    } catch {}
+    } catch {
+      setNameError("No se pudo guardar el nombre. Intenta de nuevo.");
+    } finally {
+      setSavingName(false);
+    }
   }
 
   // Calculate loot progress
@@ -1074,29 +1106,42 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
               <div className="flex items-center gap-3">
                 <label className="relative flex-1">
                   <span className="absolute -top-2 left-4 bg-[color:var(--brand-navy-deep)] px-1 text-[11px] text-[color:var(--brand-cyan)] font-semibold">
-                    Nombre
+                    Nombre de usuario (único)
                   </span>
                   <input
                     type="text"
                     value={settings.name}
-                    maxLength={30}
-                    onChange={(e) => update("name", e.target.value)}
-                    placeholder="Tu nombre..."
+                    maxLength={24}
+                    onChange={(e) => {
+                      update("name", e.target.value);
+                      if (nameError) setNameError(null);
+                    }}
+                    placeholder="Tu usuario único..."
                     className="h-12 w-full rounded-2xl border border-white/20 bg-black/20 px-4 text-base text-white outline-none focus:border-[color:var(--brand-cyan)] transition-colors"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={saveName}
+                  disabled={savingName}
                   aria-label="Guardar nombre"
-                  className="grid h-12 w-12 place-items-center rounded-xl bg-[color:var(--brand-cyan)]/20 text-[color:var(--brand-cyan)] border border-[color:var(--brand-cyan)]/30 transition hover:bg-[color:var(--brand-cyan)]/30 active:scale-95 shadow-md"
+                  className="grid h-12 w-12 place-items-center rounded-xl bg-[color:var(--brand-cyan)]/20 text-[color:var(--brand-cyan)] border border-[color:var(--brand-cyan)]/30 transition hover:bg-[color:var(--brand-cyan)]/30 active:scale-95 shadow-md disabled:opacity-50"
                 >
-                  <Save className="h-6 w-6" />
+                  {savingName ? <Loader2 className="h-5 w-5 animate-spin" /> : <Save className="h-6 w-6" />}
                 </button>
               </div>
-              <div className="mt-1 pr-16 text-right text-xs text-white/40">
-                {settings.name.length}/30
+              <div className="mt-1 flex items-center justify-between text-[11px]">
+                <span className="text-white/50">
+                  Es único en toda la app · tus amigos pueden buscarte por este nombre
+                </span>
+                <span className="text-white/40 ml-2 shrink-0">{settings.name.length}/24</span>
               </div>
+              {nameError && (
+                <div className="mt-2 rounded-xl bg-rose-500/15 border border-rose-400/40 px-3 py-2 flex items-center gap-2 text-xs text-rose-200">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{nameError}</span>
+                </div>
+              )}
             </section>
 
             {/* Account Info Section */}
@@ -1120,6 +1165,61 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                   {isVip ? "⭐ Rango VIP Activo" : "Estándar"}
                 </span>
               </div>
+
+              {currentUser?.email && (
+                <div className="mt-3 pt-3 border-t border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-black/35 px-3 py-2 border border-white/10">
+                    <div className="min-w-0">
+                      <div className="text-[10px] uppercase tracking-wider text-white/50 font-bold">
+                        Usuario único y Código de amigo
+                      </div>
+                      <div className="flex items-center gap-2 text-xs truncate mt-0.5">
+                        <span className="font-bold text-cyan-300 truncate">
+                          @{currentUser.usernameKey || "..."}
+                        </span>
+                        <span className="text-white/30">•</span>
+                        <span className="font-mono font-black text-amber-300">
+                          {currentUser.friendCode || "GARZA-..."}
+                        </span>
+                      </div>
+                    </div>
+                    {currentUser.friendCode && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(currentUser.friendCode || "");
+                            setCopiedSocial(true);
+                            setTimeout(() => setCopiedSocial(false), 1800);
+                          } catch {}
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1 shrink-0 transition"
+                      >
+                        {copiedSocial ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-300" />
+                            <span className="text-emerald-300">Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Copiar</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowFriendsModal(true)}
+                    className="w-full py-2.5 px-3 rounded-xl bg-cyan-400/15 hover:bg-cyan-400/25 border border-cyan-400/35 text-cyan-200 font-bold text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Mis Amigos y Solicitudes</span>
+                  </button>
+                </div>
+              )}
 
               {!currentUser?.email && (
                 <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-white/10">
@@ -1401,6 +1501,17 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
           setSettings((prev) => ({ ...prev, name: user.name }));
           setIsVip(Boolean(user.isVip));
           setShowAuthModal(false);
+        }}
+      />
+
+      {/* Modal de Amigos */}
+      <FriendsModal
+        open={showFriendsModal}
+        onClose={() => setShowFriendsModal(false)}
+        onOpenAuth={() => {
+          setShowFriendsModal(false);
+          setAuthInitialTab("register");
+          setShowAuthModal(true);
         }}
       />
 

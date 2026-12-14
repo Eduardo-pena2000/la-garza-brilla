@@ -24,6 +24,7 @@ import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckS
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { getLocalCoins, grantCoins, spendCoins } from "@/lib/economy";
+import { setPresenceActivity } from "@/lib/friends";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
@@ -550,6 +551,10 @@ function JugarPage() {
       });
     }
   }, [hasValidIdentity, id, navigate]);
+
+  useEffect(() => {
+    setPresenceActivity("jugando", id);
+  }, [id]);
 
   const userName = (user?.name || storedName || "Jugador").trim();
   const myEmail = (user?.email || "").trim().toLowerCase();

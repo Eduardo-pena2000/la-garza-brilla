@@ -44,6 +44,46 @@
         ".write": "auth != null",
         ".indexOn": ["timestamp"]
       }
+    },
+    "usernames": {
+      "$usernameKey": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name'])"
+      }
+    },
+    "friend_codes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name'])"
+      }
+    },
+    "friends": {
+      "$userKey": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "friend_requests": {
+      "$userKey": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".indexOn": ["createdAt"]
+      }
+    },
+    "presence": {
+      "$userKey": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "room_invites": {
+      "$userKey": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        ".indexOn": ["createdAt"]
+      }
     }
   }
 }

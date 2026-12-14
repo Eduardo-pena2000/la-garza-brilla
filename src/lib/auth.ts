@@ -11,12 +11,22 @@ import {
 } from "firebase/auth";
 import { database, auth } from "@/lib/firebase";
 import { identifyPurchasesUser, logoutPurchasesUser } from "@/lib/purchases";
+import {
+  claimUniqueFriendCode,
+  ensureUserSocialProfile,
+  releaseUsernameIfOwned,
+  reserveUniqueUsernameForUser,
+  stopPresenceTracking,
+  validateUsername,
+} from "@/lib/friends";
 
 export interface UserAccount {
   id: string;
   email: string;
   password?: string;
   name: string;
+  usernameKey?: string;
+  friendCode?: string;
   isVip: boolean;
   coins: number;
   owned: string[];
@@ -356,6 +366,12 @@ export async function loginWithOAuth(provider: "google" | "apple"): Promise<User
   }
 
   applyUserSession(user);
+  const social = await ensureUserSocialProfile(user).catch(() => null);
+  if (social) {
+    user.name = social.name;
+    user.usernameKey = social.usernameKey;
+    user.friendCode = social.friendCode;
+  }
   return user;
 }
 
@@ -412,6 +428,12 @@ export async function loginWithEmail(email: string, password: string): Promise<U
   userData.lastLogin = Date.now();
   await update(userRef, { lastLogin: userData.lastLogin }).catch(() => {});
   applyUserSession(userData);
+  const social = await ensureUserSocialProfile(userData).catch(() => null);
+  if (social) {
+    userData.name = social.name;
+    userData.usernameKey = social.usernameKey;
+    userData.friendCode = social.friendCode;
+  }
   return userData;
 }
 
@@ -424,7 +446,7 @@ export async function registerWithEmail(
   name: string
 ): Promise<UserAccount> {
   const cleanEmail = email.trim().toLowerCase();
-  const cleanName = name.trim();
+  const validation = validateUsername(name);
 
   if (!cleanEmail || !cleanEmail.includes("@")) {
     throw new Error("Por favor ingresa un correo electrónico válido.");
@@ -432,9 +454,12 @@ export async function registerWithEmail(
   if (!password || password.length < 6) {
     throw new Error("La contraseña debe tener al menos 6 caracteres.");
   }
-  if (!cleanName) {
-    throw new Error("Por favor ingresa tu nombre de jugador.");
+  if (!validation.valid) {
+    throw new Error(validation.error || "Por favor ingresa un nombre de usuario válido.");
   }
+
+  const cleanName = validation.cleanName;
+  const usernameKey = validation.usernameKey;
 
   await ensureAuthReady();
   const key = encodeEmailKey(cleanEmail);
@@ -445,11 +470,17 @@ export async function registerWithEmail(
     throw new Error("Ya existe una cuenta con este correo. Inicia sesión en su lugar.");
   }
 
+  const reserved = await reserveUniqueUsernameForUser(key, cleanName);
+  if (!reserved.ok) {
+    throw new Error(reserved.error || "Ese nombre de usuario ya está en uso. Elige otro.");
+  }
+
   let firebaseUid: string;
   try {
     const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
     firebaseUid = cred.user.uid;
   } catch (authErr: any) {
+    await releaseUsernameIfOwned(usernameKey, key).catch(() => {});
     const code = authErr?.code || "";
     if (code === "auth/email-already-in-use") {
       throw new Error("Ya existe una cuenta con este correo. Inicia sesión en su lugar.");
@@ -462,6 +493,9 @@ export async function registerWithEmail(
     }
     throw new Error("No se pudo crear la cuenta en el servidor. Intenta de nuevo.");
   }
+
+  const friendCode = await claimUniqueFriendCode(key, cleanName, usernameKey);
+  await update(ref(database, `usernames/${usernameKey}`), { friendCode }).catch(() => {});
 
   let guestTablas: any[] | undefined;
   let guestCoins = 0;
@@ -485,6 +519,8 @@ export async function registerWithEmail(
     id: firebaseUid,
     email: cleanEmail,
     name: cleanName,
+    usernameKey,
+    friendCode,
     isVip: false,
     coins: guestCoins,
     owned: [...DEFAULT_OWNED],
@@ -507,6 +543,7 @@ export async function registerWithEmail(
  */
 export function logoutUser(): void {
   try {
+    stopPresenceTracking();
     logoutPurchasesUser().catch(() => {});
     fbSignOut(auth).catch(() => {});
     signInAnonymously(auth).catch(() => {});
@@ -522,6 +559,24 @@ export function logoutUser(): void {
  * Eliminar cuenta y todos los datos asociados del usuario
  */
 export async function deleteUserAccount(email?: string): Promise<void> {
+  const targetEmail = email || getCurrentUser()?.email;
+  const key = targetEmail ? encodeEmailKey(targetEmail) : null;
+  let capturedUsernameKey = getCurrentUser()?.usernameKey || "";
+  let capturedFriendCode = getCurrentUser()?.friendCode || "";
+
+  if (key) {
+    try {
+      const snap = await get(ref(database, `users/${key}`));
+      if (snap.exists()) {
+        const data = snap.val();
+        if (typeof data?.usernameKey === "string") capturedUsernameKey = data.usernameKey;
+        if (typeof data?.friendCode === "string") capturedFriendCode = data.friendCode;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   if (auth.currentUser) {
     try {
       await deleteUser(auth.currentUser);
@@ -535,16 +590,27 @@ export async function deleteUserAccount(email?: string): Promise<void> {
     }
   }
 
-  const targetEmail = email || getCurrentUser()?.email;
-  if (targetEmail) {
-    const key = encodeEmailKey(targetEmail);
-    await remove(ref(database, `users/${key}`)).catch(() => {});
+  await signInAnonymously(auth).catch(() => {});
+
+  if (key) {
+    if (capturedUsernameKey) {
+      await releaseUsernameIfOwned(capturedUsernameKey, key).catch(() => {});
+    }
+    if (capturedFriendCode) {
+      await remove(ref(database, `friend_codes/${capturedFriendCode}`)).catch(() => {});
+    }
+    await Promise.allSettled([
+      remove(ref(database, `users/${key}`)),
+      remove(ref(database, `presence/${key}`)),
+      remove(ref(database, `friend_requests/${key}`)),
+      remove(ref(database, `room_invites/${key}`)),
+      remove(ref(database, `friends/${key}`)),
+    ]);
   }
 
   try {
     localStorage.clear();
     sessionStorage.clear();
-    signInAnonymously(auth).catch(() => {});
     window.dispatchEvent(new Event("garza:auth-updated"));
     window.dispatchEvent(new Event("garza:coins-updated"));
     window.dispatchEvent(new Event("garza:vip-updated"));

@@ -22,7 +22,9 @@ import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { FriendsModal } from "@/components/FriendsModal";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
+import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
 import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
 import { recordLootClaim } from "@/lib/loot";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
@@ -141,6 +143,34 @@ export function InicioView({
   const [purchaseSuccessMessage, setPurchaseSuccessMessage] = useState<string>("");
   const [activeChest, setActiveChest] = useState<ChestConfig | null>(null);
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
+  const [showFriendsModal, setShowFriendsModal] = useState(false);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+
+  useEffect(() => {
+    setPresenceActivity("menu");
+  }, []);
+
+  useEffect(() => {
+    let unsubReqs: (() => void) | null = null;
+    const bindReqs = () => {
+      if (unsubReqs) {
+        unsubReqs();
+        unsubReqs = null;
+      }
+      const current = getCurrentUser();
+      if (!current?.email) {
+        setPendingRequestsCount(0);
+        return;
+      }
+      unsubReqs = subscribeFriendRequests((reqs) => setPendingRequestsCount(reqs.length));
+    };
+    bindReqs();
+    window.addEventListener("garza:auth-updated", bindReqs);
+    return () => {
+      window.removeEventListener("garza:auth-updated", bindReqs);
+      if (unsubReqs) unsubReqs();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -546,8 +576,23 @@ export function InicioView({
           )}
         </div>
 
-        {/* TOP RIGHT: Monedas + Perfil con Marco de Videojuego y Corona VIP */}
-        <div className={`flex items-center gap-2.5 ${tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""}`}>
+        {/* TOP RIGHT: Amigos + Monedas + Perfil con Marco de Videojuego y Corona VIP */}
+        <div className={`flex items-center gap-2 ${tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""}`}>
+          <button
+            type="button"
+            onClick={() => setShowFriendsModal(true)}
+            className="relative flex items-center justify-center w-9 h-9 rounded-full bg-black/45 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-400/20 active:scale-95 transition cursor-pointer shadow-inner"
+            title="Amigos"
+            aria-label="Amigos"
+          >
+            <Users className="w-4 h-4" />
+            {pendingRequestsCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow">
+                {pendingRequestsCount > 9 ? "9+" : pendingRequestsCount}
+              </span>
+            )}
+          </button>
+
           {/* Coins indicator */}
           <div className="surface-card flex items-center gap-1.5 rounded-full py-1 pr-1 pl-2.5 border border-amber-400/30 bg-black/40 shadow-inner">
             <CoinAnimation className="w-5 h-5 drop-shadow" />
@@ -1493,6 +1538,16 @@ export function InicioView({
         onClose={() => setShowAuthModal(false)}
         onSuccess={() => {
           setShowAuthModal(false);
+        }}
+      />
+
+      {/* Friends Modal */}
+      <FriendsModal
+        open={showFriendsModal}
+        onClose={() => setShowFriendsModal(false)}
+        onOpenAuth={() => {
+          setShowFriendsModal(false);
+          onOpenSidebar();
         }}
       />
     </div>

@@ -183,7 +183,7 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
           {tab === "register" && (
             <div>
               <label className="block text-[11px] font-semibold text-white/80 mb-1">
-                Nombre de jugador
+                Nombre de usuario único
               </label>
               <div className="relative">
                 <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/40" />
@@ -192,11 +192,14 @@ export function EmailAuthModal({ open, onClose, onSuccess, initialTab = "login" 
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ej. Eduardo (Jeff)"
-                  maxLength={30}
+                  placeholder="Ej. EduardoGarza"
+                  maxLength={24}
                   className="w-full h-11 pl-10 pr-3 rounded-xl bg-black/40 border border-white/15 text-base text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 transition"
                 />
               </div>
+              <p className="mt-1 text-[10px] text-white/55">
+                Mínimo 3 caracteres · único en toda la app para que te agreguen amigos.
+              </p>
             </div>
           )}
 
