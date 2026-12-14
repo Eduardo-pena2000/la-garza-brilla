@@ -6,10 +6,12 @@ export function BrandBackground({
   children,
   className = "",
   forceDefault = false,
+  vipRoom = false,
 }: {
   children: ReactNode;
   className?: string;
   forceDefault?: boolean;
+  vipRoom?: boolean;
 }) {
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => {
     if (forceDefault) return WALLPAPERS[0];
@@ -33,8 +35,18 @@ export function BrandBackground({
     return () => window.removeEventListener("garza:wallpaper-updated", handleUpdate);
   }, [forceDefault]);
 
-  // Visual styling based on equipped wallpaper
+  // Visual styling based on VIP room override or equipped wallpaper
   const getWallpaperStyles = () => {
+    if (vipRoom) {
+      return {
+        background: "linear-gradient(180deg, #2b040a 0%, #5c0a17 48%, #1c0206 100%)",
+        orb1: "#fbbf24", // Royal Gold
+        orb2: "#dc2626", // Crimson Red
+        texture: "radial-gradient(rgba(251, 191, 36, 0.2) 1px, transparent 1px)",
+        textureSize: "26px 26px",
+        overlayGlow: "radial-gradient(ellipse at 50% 0%, rgba(251,191,36,0.22) 0%, transparent 70%)",
+      };
+    }
     switch (wallpaper.id) {
       case "wp_feria":
         return {
@@ -104,6 +116,7 @@ export function BrandBackground({
   };
 
   const currentTheme = getWallpaperStyles();
+  const activeBgImage = vipRoom ? "/wallpapers/wp_vip_rojo.jpg" : wallpaper.backgroundImage;
 
   return (
     <div
@@ -111,17 +124,21 @@ export function BrandBackground({
       style={{ background: currentTheme.background }}
     >
       {/* High-Resolution Illustrated Table Mat Wallpaper Backdrop */}
-      {wallpaper.backgroundImage && (
+      {activeBgImage && (
         <>
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-700 opacity-75"
-            style={{ backgroundImage: `url(${wallpaper.backgroundImage})` }}
+            className={`pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat transition-opacity duration-700 ${
+              vipRoom ? "opacity-85" : "opacity-75"
+            }`}
+            style={{ backgroundImage: `url(${activeBgImage})` }}
           />
           {/* Subtle dark gradient overlay to guarantee perfect card and tabla readability */}
           <div
             aria-hidden
-            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/40 via-black/25 to-black/55 backdrop-blur-[0.5px]"
+            className={`pointer-events-none absolute inset-0 bg-gradient-to-b ${
+              vipRoom ? "from-black/35 via-black/20 to-black/50" : "from-black/40 via-black/25 to-black/55"
+            } backdrop-blur-[0.5px]`}
           />
         </>
       )}

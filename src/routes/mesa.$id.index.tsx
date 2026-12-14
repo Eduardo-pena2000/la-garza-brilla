@@ -693,7 +693,7 @@ function MesaPage() {
   }
 
   async function updateMode(newMode: Mode) {
-    if (!mesa) return;
+    if (!mesa || mesa.isVip) return;
     try {
       await update(ref(database, `mesas/${id}`), { mode: newMode });
       setIsChangingMode(false);
@@ -908,7 +908,7 @@ function MesaPage() {
   // VIP CHECKING / LOCKED / CAPACITY GATES
   if (mesa.isVip && inviteState === "checking") {
     return (
-      <BrandBackground>
+      <BrandBackground vipRoom>
         <div className="grid min-h-screen place-items-center text-amber-200/80">
           <div className="flex flex-col items-center gap-3">
             <Loader2 className="h-7 w-7 animate-spin text-amber-400" />
@@ -1004,7 +1004,7 @@ function MesaPage() {
   if (mesa.isVip && (inviteState === "link_expired" || inviteState === "unauthorized")) {
     const isExpired = inviteState === "link_expired";
     return (
-      <BrandBackground>
+      <BrandBackground vipRoom>
         <VipGoldenSparkles />
         <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-5 py-10 text-white">
           <div className="rounded-3xl bg-gradient-to-b from-[#291b4a] via-[#170f2e] to-[#1e1307] border-2 border-amber-400/60 p-6 shadow-2xl text-center space-y-4 animate-modal-in">
@@ -1036,7 +1036,7 @@ function MesaPage() {
   if (mesa.isVip && (inviteState === "prompt" || inviteState === "accepted_scheduled")) {
     const isFutureScheduled = Boolean(mesa.isScheduled && vipTargetTs && vipDiffMs > 0);
     return (
-      <BrandBackground>
+      <BrandBackground vipRoom>
         <VipGoldenSparkles />
         <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col justify-center px-5 py-10 text-white">
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-b from-[#291b4a] via-[#170f2e] to-[#1e1307] border-2 border-amber-400/70 p-6 shadow-[0_15px_60px_rgba(245,158,11,0.35)] space-y-5 animate-modal-in">
@@ -1239,7 +1239,7 @@ function MesaPage() {
   }
 
   return (
-    <BrandBackground>
+    <BrandBackground vipRoom={Boolean(mesa.isVip)}>
       {mesa.isVip ? <VipGoldenSparkles /> : <PapelPicado count={7} />}
       <header className="relative z-30 flex items-center justify-between gap-3 px-4 pt-16">
         <button
@@ -1318,8 +1318,8 @@ function MesaPage() {
             </div>
           )}
 
-          <div className={`mt-5 grid ${isHostInLobby ? "grid-cols-2" : "grid-cols-1"} gap-2 text-center`}>
-            {isHostInLobby && (
+          <div className={`mt-5 grid ${isHostInLobby && !mesa.isVip ? "grid-cols-2" : "grid-cols-1"} gap-2 text-center`}>
+            {isHostInLobby && !mesa.isVip && (
               <button
                 onClick={() => setIsChangingMode(true)}
                 className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 px-2 py-3 ring-1 ring-white/15 backdrop-blur hover:bg-white/20 active:scale-95 transition-all text-sm font-bold text-white shadow-sm"

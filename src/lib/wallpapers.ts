@@ -148,10 +148,13 @@ export function getEquippedWallpaper(): WallpaperConfig {
   }
 }
 
+import { syncUserProfilePatch } from "@/lib/economy";
+
 export function setEquippedWallpaper(id: string): void {
   try {
     if (hasLoggedInCloudAccount()) {
       localStorage.setItem(EQUIPPED_KEY, id);
+      void syncUserProfilePatch({ equippedWallpaper: id });
     } else {
       sessionStorage.setItem(EQUIPPED_KEY, id);
       localStorage.removeItem(EQUIPPED_KEY);

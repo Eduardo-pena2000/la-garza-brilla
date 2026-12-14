@@ -1538,7 +1538,7 @@ function JugarPage() {
   }
 
   async function handleChangeMode(newMode: Mode) {
-    if (!isHost || isGameStarted) return;
+    if (!isHost || isGameStarted || mesa?.isVip) return;
     const mesaRef = ref(database, `mesas/${id}`);
     await update(mesaRef, { mode: newMode });
     setActiveModal(null);
@@ -1762,12 +1762,45 @@ function JugarPage() {
     }
   }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.isVip, id]);
 
-  // Bot automático: juega por los jugadores desconectados (tanto en modo automático como manual; excluye espectadores)
+  const hostAutoResumedRoundRef = useRef<string>("");
+
+  // Si el anfitrión se sale o desconecta en medio de la ronda estando en pausa/modo manual,
+  // reanudar automáticamente el voceo a la velocidad que tenía seleccionada.
+  useEffect(() => {
+    if (
+      !isCaller ||
+      !hostOfflineOrLeft ||
+      !mesa ||
+      mesa.status !== "en-juego" ||
+      drawnIdx < 0 ||
+      Boolean(mesa.winner) ||
+      !mesa.serverPaused
+    ) {
+      return;
+    }
+    if (hostAutoResumedRoundRef.current === currentRoundId) return;
+    hostAutoResumedRoundRef.current = currentRoundId;
+    setPaused(false);
+    update(ref(database, `mesas/${id}`), { serverPaused: false }).catch(() => {});
+  }, [isCaller, hostOfflineOrLeft, mesa?.status, mesa?.serverPaused, mesa?.winner, drawnIdx, currentRoundId, id]);
+
+  const disconnectedBotSig = useMemo(() => {
+    if (!mesa?.players) return "";
+    return Object.entries(mesa.players)
+      .filter(([, p]) => p && p.role !== "spectator" && p.status !== "spectator" && (p.status === "disconnected" || p.botActive))
+      .map(([k]) => k)
+      .sort()
+      .join(",");
+  }, [mesa?.players]);
+
+  // Bot automático: juega por los jugadores desconectados (incluye todas las cartas ya cantadas)
   useEffect(() => {
     const latest = mesaLatestRef.current;
     if (!isCaller || !latest || latest.status !== "en-juego" || !latest.deck || drawnIdx < 0 || latest.winner) return;
-    const card = latest.deck[drawnIdx];
-    if (!card || !latest.players) return;
+    if (!latest.players) return;
+
+    const drawnSlice = latest.deck.slice(0, drawnIdx + 1);
+    if (drawnSlice.length === 0) return;
 
     let cancelled = false;
     (async () => {
@@ -1798,15 +1831,19 @@ function JugarPage() {
 
         if (!cached.tablas || cached.tablas.length === 0) continue;
 
+        const drawnSetBot = new Set(drawnSlice);
         let changed = false;
         cached.tablas.forEach((t) => {
-          if (t.cards && t.cards.includes(card)) {
-            const markKey = `${t.id}-${card}`;
-            if (!cached!.marked.has(markKey)) {
-              cached!.marked.add(markKey);
-              changed = true;
+          if (!t.cards) return;
+          t.cards.forEach((c) => {
+            if (drawnSetBot.has(c)) {
+              const markKey = `${t.id}-${c}`;
+              if (!cached!.marked.has(markKey)) {
+                cached!.marked.add(markKey);
+                changed = true;
+              }
             }
-          }
+          });
         });
 
         if (changed) {
@@ -1817,7 +1854,6 @@ function JugarPage() {
             updatedAt: Date.now(),
           }).catch(() => {});
 
-          const drawnSetBot = new Set((latest.deck || []).slice(0, drawnIdx + 1));
           const winningTabla = cached.tablas.find((t) =>
             checkWin(latest.mode, t.size, t.cards, (c) => cached!.marked.has(`${t.id}-${c}`) && drawnSetBot.has(c))
           );
@@ -1855,7 +1891,7 @@ function JugarPage() {
     return () => {
       cancelled = true;
     };
-  }, [drawnIdx, isCaller, id]);
+  }, [drawnIdx, isCaller, id, disconnectedBotSig]);
 
   // Notificaciones de desconexión y reconexión en vivo
   const prevStatusesRef = useRef<Record<string, string>>({});
@@ -1959,7 +1995,7 @@ function JugarPage() {
 
   if (mesa && !isVipAuthorized) {
     return (
-      <BrandBackground>
+      <BrandBackground vipRoom={Boolean(mesa.isVip)}>
         <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
           <Lock className="w-14 h-14 text-amber-400 mb-4" />
           <h2 className="text-2xl font-black text-white mb-2">Acceso Exclusivo VIP</h2>
@@ -1979,7 +2015,7 @@ function JugarPage() {
   
   if (!mesa || tablasActivas.length === 0) {
     return (
-      <BrandBackground>
+      <BrandBackground vipRoom={Boolean(mesa?.isVip)}>
         <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
           <LayoutGrid className="w-16 h-16 text-white/50 mb-4" />
           <h2 className="text-2xl font-black text-white mb-2">Tablas no disponibles</h2>
@@ -2003,7 +2039,25 @@ function JugarPage() {
 
   const leaveMesaToMenu = () => {
     const remainingKeys = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
-    if (isHost) {
+    const roundInProgress = Boolean(
+      mesa && mesa.status === "en-juego" && drawnIdx >= 0 && !mesa.winner && !isSpectator
+    );
+
+    if (roundInProgress && remainingKeys.length > 0) {
+      // Si sale en media ronda, activar bot automático para que termine de jugar sus tablas
+      update(ref(database, `mesas/${id}/players/${playerKey}`), {
+        status: "disconnected",
+        botActive: true,
+        disconnectedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      if (isHost) {
+        update(ref(database, `mesas/${id}`), {
+          hostLeft: true,
+          ...(mesa?.serverPaused ? { serverPaused: false } : {}),
+        }).catch(() => {});
+      }
+    } else if (isHost) {
       if (remainingKeys.length === 0 && !mesa?.isVip) {
         removeMesaResources(id).catch(() => {});
       } else {
@@ -2018,7 +2072,7 @@ function JugarPage() {
       patchMesaIndex(id, { playersCount: remainingKeys.length });
     }
     try {
-      if (!mesa?.isVip) {
+      if (!mesa?.isVip && !roundInProgress) {
         localStorage.removeItem(`garza:host:${id}`);
         sessionStorage.removeItem(`garza:host:${id}`);
         localStorage.removeItem(`garza:registered:${id}`);
@@ -2031,7 +2085,7 @@ function JugarPage() {
   };
 
   return (
-    <BrandBackground>
+    <BrandBackground vipRoom={Boolean(mesa.isVip)}>
       <div className="flex flex-col min-h-[100dvh] font-sans relative overflow-hidden bg-white/5">
         
         {/* Modals & Overlays */}
@@ -2756,7 +2810,7 @@ function JugarPage() {
                         )
                       )}
 
-                      {activeModal === "modos" && (
+                      {activeModal === "modos" && !mesa?.isVip && (
                         <div className="flex flex-col gap-3">
                           {!isHost ? (
                             <p className="text-white/70 text-center font-bold">Solo el anfitrión decide.</p>
@@ -3494,7 +3548,7 @@ function JugarPage() {
                 )}
                 <span>Cambiar Tablas ({tablasActivas.length})</span>
               </button>
-              {isHost && drawnIdx < 0 && (
+              {isHost && !mesa?.isVip && drawnIdx < 0 && (
                 <button
                   type="button"
                   onClick={() => setActiveModal("modos")}
