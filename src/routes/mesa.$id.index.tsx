@@ -678,6 +678,8 @@ function MesaPage() {
         deck: initialDeck,
         drawnIdx: -1,
         winner: null,
+        vipTieBreak: null,
+        vipClaims: null,
         prizePool: 0,
         roundPaidPlayers: null,
         introStartedAt: null,

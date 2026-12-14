@@ -34,6 +34,12 @@ import {
   type Size,
   type Tabla,
 } from "@/lib/tablas";
+import {
+  findBestWinningTabla,
+  resolveVipTieBreak,
+  type VipTieBreakSummary,
+  type VipWinClaim,
+} from "@/lib/winLogic";
 
 export const Route = createFileRoute("/mesa/$id/jugar")({
   component: JugarPage,
@@ -52,6 +58,7 @@ export interface VictoryPayload {
   marker: string;
   deckSkinId: string;
   timestamp: number;
+  tieBreak?: VipTieBreakSummary;
 }
 export interface MesaWinner {
   name: string;
@@ -93,6 +100,13 @@ interface Mesa {
   hostLeft?: boolean;
   roundPaidPlayers?: Record<string, number>;
   introStartedAt?: number;
+  vipTieBreak?: {
+    drawnIdx: number;
+    openedAt: number;
+    closesAt: number;
+    roundKey: string;
+  } | null;
+  vipClaims?: Record<string, VipWinClaim> | null;
 }
 interface ChatMsg {
   id: string;
@@ -154,58 +168,6 @@ const MODE_META: Record<Mode, { label: string; hint: string; icon: React.Compone
   sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
   modoX: { label: "Modo X", hint: "Forma una X", icon: X },
 };
-
-function checkWin(mode: Mode, size: Size, cards: number[], isMarked: (c: number) => boolean): boolean {
-  const n = size === "4x4" ? 4 : 5;
-  if (!Array.isArray(cards) || cards.length < n * n) return false;
-  const grid = Array.from({ length: n }, (_, r) => cards.slice(r * n, (r + 1) * n));
-
-  if (mode === "normal") {
-    // 1. Tabla llena (todas las cartas)
-    if (cards.every(isMarked)) return true;
-
-    // 2. Líneas horizontales (cualquier fila)
-    for (let r = 0; r < n; r++) if (grid[r].every(isMarked)) return true;
-
-    // 3. Líneas verticales (cualquier columna / chorro)
-    for (let c = 0; c < n; c++) if (grid.every((row) => isMarked(row[c]))) return true;
-
-    // 4. Diagonales (ambas esquinas cruzadas)
-    if (grid.every((row, i) => isMarked(row[i]))) return true;
-    if (grid.every((row, i) => isMarked(row[n - 1 - i]))) return true;
-
-    // 5. Cuatro esquinas tradicionales
-    if ([grid[0][0], grid[0][n - 1], grid[n - 1][0], grid[n - 1][n - 1]].every(isMarked)) return true;
-
-    // 6. Cuadro chico (cualquier bloque contiguo 2x2 en la tabla, ej. centro o esquinas)
-    for (let r = 0; r < n - 1; r++) {
-      for (let c = 0; c < n - 1; c++) {
-        if ([grid[r][c], grid[r][c + 1], grid[r + 1][c], grid[r + 1][c + 1]].every(isMarked)) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-  if (mode === "pozo") {
-    if (n === 4) return [grid[1][1], grid[1][2], grid[2][1], grid[2][2]].every(isMarked);
-    return [grid[1][1], grid[1][2], grid[1][3], grid[2][1], grid[2][2], grid[2][3], grid[3][1], grid[3][2], grid[3][3]].every(isMarked);
-  }
-  if (mode === "esquinas") {
-    return [grid[0][0], grid[0][n - 1], grid[n - 1][0], grid[n - 1][n - 1]].every(isMarked);
-  }
-  if (mode === "sieteLoco") {
-    // Implementación temporal, puedes definir una forma específica si lo prefieres
-    return cards.filter(isMarked).length >= 7; 
-  }
-  if (mode === "modoX") {
-    const diag1 = grid.every((row, i) => isMarked(row[i]));
-    const diag2 = grid.every((row, i) => isMarked(row[n - 1 - i]));
-    return diag1 && diag2;
-  }
-  return false;
-}
 
 function VictorySunburst() {
   return (
@@ -319,51 +281,107 @@ const WinningBoardSnapshot = memo(function WinningBoardSnapshot({
   }
 
   const markedSet = new Set(victory.markedCards || []);
+  const winningLineSet = new Set(victory.tieBreak?.winningCards || []);
   const marker = victory.marker || "/markers/ifrijol.png";
   const skinId = victory.deckSkinId || fallbackDeckSkinId || "classic";
   const cols = victory.size === "4x4" ? 4 : 5;
+  const tb = victory.tieBreak;
 
   return (
-    <div
-      className="grid gap-0 rounded-none overflow-hidden border-2 border-amber-400/80 shadow-[0_0_25px_rgba(245,158,11,0.35)] bg-black/40 w-full"
-      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
-    >
-      {victory.cards.map((c, idx) => {
-        const card = getThemedCard(c, skinId);
-        const isMarked = markedSet.has(c);
-        return (
-          <div key={`${c}-${idx}`} className="relative aspect-[3/4] w-full overflow-hidden bg-black/20 rounded-none">
-            <img
-              src={card?.image}
-              alt={card?.name ?? `Carta ${c}`}
-              decoding="async"
-              onError={(e) => {
-                if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
-                  e.currentTarget.src = card.fallbackImage;
-                }
-              }}
-              className="block w-full h-full object-fill rounded-none"
-              draggable={false}
-            />
-            {isMarked && (
-              <span className="absolute inset-0 z-10 flex items-center justify-center bg-amber-500/20 ring-1 ring-inset ring-amber-300/60 pointer-events-none">
-                {marker.startsWith("/") || marker.startsWith("http") ? (
-                  <img
-                    src={marker}
-                    alt="Ficha"
-                    className="w-7 h-7 sm:w-9 sm:h-9 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]"
-                    draggable={false}
-                  />
-                ) : (
-                  <span className="text-xl sm:text-2xl drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)] select-none">
-                    {marker}
-                  </span>
-                )}
+    <div className="space-y-2.5 w-full">
+      <div
+        className="grid gap-0 rounded-none overflow-hidden border-2 border-amber-400/80 shadow-[0_0_25px_rgba(245,158,11,0.35)] bg-black/40 w-full"
+        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+      >
+        {victory.cards.map((c, idx) => {
+          const card = getThemedCard(c, skinId);
+          const isMarked = markedSet.has(c);
+          const isTieLineCard = winningLineSet.has(c);
+          return (
+            <div key={`${c}-${idx}`} className="relative aspect-[3/4] w-full overflow-hidden bg-black/20 rounded-none">
+              <img
+                src={card?.image}
+                alt={card?.name ?? `Carta ${c}`}
+                decoding="async"
+                onError={(e) => {
+                  if (card?.fallbackImage && e.currentTarget.src !== card.fallbackImage) {
+                    e.currentTarget.src = card.fallbackImage;
+                  }
+                }}
+                className="block w-full h-full object-fill rounded-none"
+                draggable={false}
+              />
+              {isMarked && (
+                <span
+                  className={`absolute inset-0 z-10 flex items-center justify-center pointer-events-none ${
+                    isTieLineCard
+                      ? "bg-amber-500/30 ring-2 ring-inset ring-yellow-300 shadow-[inset_0_0_12px_rgba(253,224,71,0.5)]"
+                      : "bg-amber-500/20 ring-1 ring-inset ring-amber-300/60"
+                  }`}
+                >
+                  {marker.startsWith("/") || marker.startsWith("http") ? (
+                    <img
+                      src={marker}
+                      alt="Ficha"
+                      className="w-7 h-7 sm:w-9 sm:h-9 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]"
+                      draggable={false}
+                    />
+                  ) : (
+                    <span className="text-xl sm:text-2xl drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)] select-none">
+                      {marker}
+                    </span>
+                  )}
+                </span>
+              )}
+              {isTieLineCard && (
+                <span className="absolute top-0.5 left-0.5 z-20 px-1 py-0 rounded bg-amber-400 text-slate-950 font-black text-[9px] leading-tight shadow">
+                  #{c}
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {tb && tb.winningCards.length > 0 && (
+        <div className="rounded-2xl bg-amber-500/15 border border-amber-400/40 px-3 py-2 text-[11px] text-amber-100 space-y-1.5">
+          {tb.hadTie ? (
+            <>
+              <div className="font-black text-amber-300 uppercase tracking-wider text-[10px] flex items-center justify-between">
+                <span>⚖️ Desempate VIP por Suma</span>
+                <span className="text-white">{tb.winningSum} pts</span>
+              </div>
+              <div className="space-y-1">
+                {tb.contenders.map((ct, idx) => (
+                  <div
+                    key={ct.playerKey}
+                    className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
+                      idx === 0
+                        ? "bg-amber-400/25 border border-amber-300/50 text-white font-bold"
+                        : "bg-black/30 text-white/70"
+                    }`}
+                  >
+                    <span className="truncate">
+                      {idx === 0 ? "👑 " : ""}
+                      {ct.winnerName} ({ct.patternLabel})
+                    </span>
+                    <span className="font-mono shrink-0 text-amber-200">
+                      {ct.winningCards.join("+")} = <strong>{ct.winningSum}</strong>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="font-bold text-amber-200 truncate">
+                {tb.patternLabel}: {tb.winningCards.join(" + ")}
               </span>
-            )}
-          </div>
-        );
-      })}
+              <span className="font-black text-amber-300 shrink-0">{tb.winningSum} pts</span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });
@@ -940,6 +958,9 @@ function JugarPage() {
   const botBoardsCacheRef = useRef<Record<string, { tablas: Tabla[]; marked: Set<string> }>>({});
   const isClaimingWinRef = useRef<boolean>(false);
   const randomFinishInFlightRef = useRef<boolean>(false);
+  const vipClaimSubmittedRoundRef = useRef<string>("");
+  const vipResolveInFlightRef = useRef<boolean>(false);
+  const vipTieToastShownRef = useRef<number>(0);
   const markedSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [insufficientCoinsBanner, setInsufficientCoinsBanner] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -996,7 +1017,7 @@ function JugarPage() {
   const handleNextCard = () => {
     soundManager.unlock();
     if (!isHost && !isCaller) return;
-    if (!mesa || !mesa.deck || mesa.deck.length === 0 || mesa.winner) return;
+    if (!mesa || !mesa.deck || mesa.deck.length === 0 || mesa.winner || mesa.vipTieBreak) return;
 
     if (drawnIdx < 0) {
       handleStartGame();
@@ -1122,6 +1143,8 @@ function JugarPage() {
       paidRoundKeyRef.current = "";
       isClaimingWinRef.current = false;
       randomFinishInFlightRef.current = false;
+      vipClaimSubmittedRoundRef.current = "";
+      vipResolveInFlightRef.current = false;
       botBoardsCacheRef.current = {};
       if (markedSyncTimerRef.current) {
         clearTimeout(markedSyncTimerRef.current);
@@ -1238,6 +1261,7 @@ function JugarPage() {
       marker: victoryData.marker || "/markers/ifrijol.png",
       deckSkinId: victoryData.deckSkinId || "classic",
       timestamp: victoryData.timestamp,
+      ...(victoryData.tieBreak ? { tieBreak: victoryData.tieBreak } : {}),
     };
     set(chatRef, {
       id: chatRef.key,
@@ -1291,6 +1315,8 @@ function JugarPage() {
         prizePool: 0,
         serverPaused: true,
         status: nextStatus,
+        vipTieBreak: null,
+        vipClaims: null,
       }).catch(() => {});
       patchMesaIndex(id, { status: nextStatus });
 
@@ -1301,13 +1327,34 @@ function JugarPage() {
     }
   }
 
+  async function submitVipWinClaim(claim: VipWinClaim): Promise<void> {
+    await set(ref(database, `mesas/${id}/vipClaims/${claim.playerKey}`), claim);
+    const roundSnap = currentRoundIdRef.current;
+    await runTransaction(ref(database, `mesas/${id}/vipTieBreak`), (existing) => {
+      if (existing && existing.roundKey === roundSnap) return existing;
+      const now = Date.now();
+      return {
+        drawnIdx: claim.drawnIdx,
+        openedAt: now,
+        closesAt: now + 2500,
+        roundKey: roundSnap,
+      };
+    }).catch(() => {});
+    await update(ref(database, `mesas/${id}`), { serverPaused: true }).catch(() => {});
+  }
+
   useEffect(() => {
     if (!mesa || tablasActivas.length === 0 || winDismissed || won || mesa.winner || isSpectator || isClaimingWinRef.current || drawnIdx < 0) return;
+    if (mesa.isVip && vipClaimSubmittedRoundRef.current === currentRoundId) return;
+
     const drawnSet = new Set(deck.slice(0, drawnIdx + 1));
-    const winningTabla = tablasActivas.find((t) =>
-      checkWin(mesa.mode, t.size, t.cards, (c) => marked.has(`${t.id}-${c}`) && drawnSet.has(c))
+    const bestWin = findBestWinningTabla(
+      mesa.mode,
+      tablasActivas,
+      (tid, c) => marked.has(`${tid}-${c}`) && drawnSet.has(c)
     );
-    if (winningTabla) {
+    if (bestWin) {
+      const { tabla: winningTabla, pattern } = bestWin;
       isClaimingWinRef.current = true;
       if (markedSyncTimerRef.current) {
         clearTimeout(markedSyncTimerRef.current);
@@ -1315,41 +1362,72 @@ function JugarPage() {
       }
       update(ref(database, `mesa_boards/${id}/${playerKey}`), {
         marked: Array.from(marked),
+        roundKey: currentRoundId,
         updatedAt: Date.now(),
       }).catch(() => {});
 
-      const prize = computeFinalPrize(mesa);
       const nowTs = Date.now();
       const round = mesa.currentRound || 1;
       const markedCards = winningTabla.cards.filter(
         (c) => marked.has(`${winningTabla.id}-${c}`) && drawnSet.has(c)
       );
-      const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
-      const victoryData: VictoryPayload = {
-        round,
-        winnerName: userName,
-        isBot: false,
-        mode: mesa.mode,
-        prize,
-        ...(prizeLabel ? { prizeLabel } : {}),
-        reason: "loteria",
-        size: winningTabla.size,
-        cards: winningTabla.cards,
-        markedCards,
-        marker: settings.marker || "/markers/ifrijol.png",
-        deckSkinId: deckSkin.id || "classic",
-        timestamp: nowTs,
-      };
 
-      claimVictoryAtomic(victoryData, playerKey)
-        .then((committed) => {
-          if (committed && isHost) setPaused(true);
-        })
-        .finally(() => {
-          isClaimingWinRef.current = false;
-        });
+      if (mesa.isVip) {
+        vipClaimSubmittedRoundRef.current = currentRoundId;
+        const vipClaim: VipWinClaim = {
+          playerKey,
+          winnerName: userName,
+          ...(myEmail ? { winnerEmailKey: encodeEmailKey(myEmail) } : {}),
+          isBot: false,
+          drawnIdx,
+          round,
+          mode: mesa.mode,
+          size: winningTabla.size,
+          cards: winningTabla.cards,
+          markedCards,
+          winningCards: pattern.cards,
+          winningSum: pattern.sum,
+          patternLabel: pattern.label,
+          marker: settings.marker || "/markers/ifrijol.png",
+          deckSkinId: deckSkin.id || "classic",
+          timestamp: nowTs,
+        };
+        submitVipWinClaim(vipClaim)
+          .then(() => {
+            if (isHost) setPaused(true);
+          })
+          .finally(() => {
+            isClaimingWinRef.current = false;
+          });
+      } else {
+        const prize = computeFinalPrize(mesa);
+        const prizeLabel = resolveRoundPrizeLabel(mesa, round, prize);
+        const victoryData: VictoryPayload = {
+          round,
+          winnerName: userName,
+          isBot: false,
+          mode: mesa.mode,
+          prize,
+          ...(prizeLabel ? { prizeLabel } : {}),
+          reason: "loteria",
+          size: winningTabla.size,
+          cards: winningTabla.cards,
+          markedCards,
+          marker: settings.marker || "/markers/ifrijol.png",
+          deckSkinId: deckSkin.id || "classic",
+          timestamp: nowTs,
+        };
+
+        claimVictoryAtomic(victoryData, playerKey)
+          .then((committed) => {
+            if (committed && isHost) setPaused(true);
+          })
+          .finally(() => {
+            isClaimingWinRef.current = false;
+          });
+      }
     }
-  }, [marked, mesa, tablasActivas, settings.marker, deckSkin.id, winDismissed, won, isHost, userName, playerKey, id, isSpectator]);
+  }, [marked, mesa, tablasActivas, settings.marker, deckSkin.id, winDismissed, won, isHost, userName, myEmail, playerKey, id, isSpectator, drawnIdx, deck, currentRoundId]);
 
   function toggleMark(tablaId: string, card: number) {
     if (won || mesa?.winner || isSpectator) return;
@@ -1496,6 +1574,8 @@ function JugarPage() {
       status: "en-juego",
       serverPaused: true,
       winner: null,
+      vipTieBreak: null,
+      vipClaims: null,
       nextRoundAt: null,
       prizePool: 0,
       roundPaidPlayers: null,
@@ -1705,7 +1785,7 @@ function JugarPage() {
 
   // Motor de cartas desacoplado: las marcas de los jugadores JAMÁS reinician el temporizador
   useEffect(() => {
-    if (!isCaller || !mesa || mesa.status !== "en-juego" || paused || won || mesa.serverPaused || mesa.winner) return;
+    if (!isCaller || !mesa || mesa.status !== "en-juego" || paused || won || mesa.serverPaused || mesa.winner || mesa.vipTieBreak) return;
     if (!mesa.deck || mesa.deck.length === 0) return;
 
     const intervalMs = speedFor(mesa);
@@ -1713,7 +1793,7 @@ function JugarPage() {
     const interval = setInterval(() => {
       const latest = mesaLatestRef.current;
       const curIdx = drawnIdxRef.current;
-      if (!latest || latest.status !== "en-juego" || latest.serverPaused || latest.winner || curIdx < 0) return;
+      if (!latest || latest.status !== "en-juego" || latest.serverPaused || latest.winner || latest.vipTieBreak || curIdx < 0) return;
 
       const deckLen = latest.deck?.length || 0;
       if (deckLen === 0) return;
@@ -1730,7 +1810,7 @@ function JugarPage() {
     }, intervalMs);
 
     return () => clearInterval(interval);
-  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, Boolean(mesa?.deck?.length), paused, won, Boolean(mesa?.winner), id, triggerRandomFinish]);
+  }, [isCaller, mesa?.status, mesa?.serverPaused, mesa?.speed, Boolean(mesa?.deck?.length), Boolean(mesa?.vipTieBreak), paused, won, Boolean(mesa?.winner), id, triggerRandomFinish]);
 
   // Si en modo manual se llega a la última carta (54/54) y nadie canta Lotería en 4s, sortear ganador automáticamente
   useEffect(() => {
@@ -1854,35 +1934,61 @@ function JugarPage() {
             updatedAt: Date.now(),
           }).catch(() => {});
 
-          const winningTabla = cached.tablas.find((t) =>
-            checkWin(latest.mode, t.size, t.cards, (c) => cached!.marked.has(`${t.id}-${c}`) && drawnSetBot.has(c))
+          const bestBotWin = findBestWinningTabla(
+            latest.mode,
+            cached.tablas,
+            (tid, c) => cached!.marked.has(`${tid}-${c}`) && drawnSetBot.has(c)
           );
 
-          if (winningTabla && !mesaLatestRef.current?.winner) {
-            const prize = computeFinalPrize(latest);
+          if (bestBotWin && !mesaLatestRef.current?.winner) {
+            const { tabla: winningTabla, pattern } = bestBotWin;
             const nowTs = Date.now();
             const round = latest.currentRound || 1;
             const markedCards = winningTabla.cards.filter(
               (c) => cached!.marked.has(`${winningTabla.id}-${c}`) && drawnSetBot.has(c)
             );
-            const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
-            const victoryData: VictoryPayload = {
-              round,
-              winnerName: player.name,
-              isBot: true,
-              mode: latest.mode,
-              prize,
-              ...(prizeLabel ? { prizeLabel } : {}),
-              reason: "loteria",
-              size: winningTabla.size,
-              cards: winningTabla.cards,
-              markedCards,
-              marker: player.marker || "/markers/ifrijol.png",
-              deckSkinId: player.deckSkinId || "classic",
-              timestamp: nowTs,
-            };
-            const wonTx = await claimVictoryAtomic(victoryData, pKey);
-            if (wonTx) break;
+            if (latest.isVip) {
+              if (!latest.vipClaims?.[pKey]) {
+                await submitVipWinClaim({
+                  playerKey: pKey,
+                  winnerName: player.name,
+                  ...(player.emailKey ? { winnerEmailKey: player.emailKey } : {}),
+                  isBot: true,
+                  drawnIdx,
+                  round,
+                  mode: latest.mode,
+                  size: winningTabla.size,
+                  cards: winningTabla.cards,
+                  markedCards,
+                  winningCards: pattern.cards,
+                  winningSum: pattern.sum,
+                  patternLabel: pattern.label,
+                  marker: player.marker || "/markers/ifrijol.png",
+                  deckSkinId: player.deckSkinId || "classic",
+                  timestamp: nowTs,
+                });
+              }
+            } else {
+              const prize = computeFinalPrize(latest);
+              const prizeLabel = resolveRoundPrizeLabel(latest, round, prize);
+              const victoryData: VictoryPayload = {
+                round,
+                winnerName: player.name,
+                isBot: true,
+                mode: latest.mode,
+                prize,
+                ...(prizeLabel ? { prizeLabel } : {}),
+                reason: "loteria",
+                size: winningTabla.size,
+                cards: winningTabla.cards,
+                markedCards,
+                marker: player.marker || "/markers/ifrijol.png",
+                deckSkinId: player.deckSkinId || "classic",
+                timestamp: nowTs,
+              };
+              const wonTx = await claimVictoryAtomic(victoryData, pKey);
+              if (wonTx) break;
+            }
           }
         }
       }
@@ -1892,6 +1998,69 @@ function JugarPage() {
       cancelled = true;
     };
   }, [drawnIdx, isCaller, id, disconnectedBotSig]);
+
+  // Resolver desempate VIP por suma numérica de cartas ganadoras (ventana de 2.5s)
+  useEffect(() => {
+    const tieBreak = mesa?.vipTieBreak;
+    if (!isCaller || !mesa?.isVip || !tieBreak || mesa.winner) return;
+    if (tieBreak.roundKey !== currentRoundId) return;
+
+    const delayMs = Math.min(3000, Math.max(250, tieBreak.closesAt - Date.now()));
+    const timer = setTimeout(async () => {
+      if (vipResolveInFlightRef.current) return;
+      const latest = mesaLatestRef.current;
+      if (!latest || !latest.isVip || latest.winner || !latest.vipTieBreak) return;
+      if (latest.vipTieBreak.roundKey !== currentRoundIdRef.current) return;
+
+      vipResolveInFlightRef.current = true;
+      try {
+        const claimsSnap = await get(ref(database, `mesas/${id}/vipClaims`));
+        const rawClaims = claimsSnap.val();
+        const allClaims: VipWinClaim[] = rawClaims ? Object.values(rawClaims) : [];
+        const sameDrawClaims = allClaims.filter((c) => c.drawnIdx === tieBreak.drawnIdx);
+        const resolved = resolveVipTieBreak(sameDrawClaims.length > 0 ? sameDrawClaims : allClaims);
+        if (!resolved) return;
+
+        const { winner: best, summary } = resolved;
+        const prize = computeFinalPrize(latest);
+        const prizeLabel = resolveRoundPrizeLabel(latest, best.round, prize);
+        const victoryData: VictoryPayload = {
+          round: best.round,
+          winnerName: best.winnerName,
+          isBot: best.isBot,
+          mode: best.mode,
+          prize,
+          ...(prizeLabel ? { prizeLabel } : {}),
+          reason: "loteria",
+          size: best.size,
+          cards: best.cards,
+          markedCards: best.markedCards,
+          marker: best.marker,
+          deckSkinId: best.deckSkinId,
+          timestamp: best.timestamp,
+          tieBreak: summary,
+        };
+        await claimVictoryAtomic(victoryData, best.playerKey);
+      } finally {
+        vipResolveInFlightRef.current = false;
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [mesa?.vipTieBreak, mesa?.isVip, mesa?.winner, isCaller, currentRoundId, id]);
+
+  // Notificar si un empate VIP se resolvió a favor de otro jugador por mayor suma
+  useEffect(() => {
+    const currentWinner = mesa?.winner;
+    const tb = currentWinner?.victory?.tieBreak;
+    if (!mesa?.isVip || !currentWinner || !tb?.hadTie) return;
+    if (vipTieToastShownRef.current === currentWinner.timestamp) return;
+    const wasContender = tb.contenders.some((c) => c.playerKey === playerKey);
+    if (wasContender && currentWinner.winnerKey !== playerKey) {
+      vipTieToastShownRef.current = currentWinner.timestamp;
+      showToast(`⚖️ Desempate VIP por suma: ganó ${currentWinner.name} (${tb.winningSum} pts)`);
+    }
+  }, [mesa?.winner, mesa?.isVip, playerKey, showToast]);
 
   // Notificaciones de desconexión y reconexión en vivo
   const prevStatusesRef = useRef<Record<string, string>>({});
@@ -3039,6 +3208,12 @@ function JugarPage() {
         {insufficientCoinsBanner && (
           <div className="w-full bg-amber-500/90 text-slate-950 px-3.5 py-2 text-xs font-black text-center z-20 shadow">
             {insufficientCoinsBanner}
+          </div>
+        )}
+
+        {mesa?.isVip && mesa?.vipTieBreak && !mesa?.winner && (
+          <div className="w-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-slate-950 px-3.5 py-2 text-xs font-black text-center z-20 shadow animate-pulse">
+            👑 ¡Lotería cantada! Verificando posibles empates VIP por suma de cartas...
           </div>
         )}
 
