@@ -525,7 +525,7 @@ export function InicioView({
   }
 
   return (
-    <div className="flex flex-col mx-auto h-full w-full max-w-md pb-36 pt-5 overflow-x-hidden relative scroll-touch-y">
+    <div className="flex flex-col mx-auto h-full w-full max-w-md pb-36 pt-4 overflow-x-hidden relative scroll-touch-y">
       {/* Overlay para el tutorial */}
       {isTutorial && (
         <div 
@@ -538,30 +538,88 @@ export function InicioView({
         />
       )}
 
-      {/* Top bar */}
-      <header className={`flex items-center justify-between px-4 relative shrink-0 gap-2 ${tutorialStep === "roulette" ? "z-50" : "z-10"}`}>
-        {/* TOP LEFT: Ruleta Diaria de la Suerte */}
+      {/* Row 1: Cuenta y Monedas */}
+      <header className={`flex items-center justify-between px-4 relative shrink-0 gap-2 ${tutorialStep === "roulette" ? "z-10 opacity-30 pointer-events-none" : "z-20"}`}>
+        {/* TOP LEFT: Perfil con Marco de Videojuego, Corona VIP y Nombre */}
+        <button
+          type="button"
+          onClick={onOpenSidebar}
+          className="flex items-center gap-2.5 pr-3 pl-1 py-1 rounded-full bg-black/40 border border-white/15 hover:bg-black/55 active:scale-95 transition cursor-pointer min-w-0 shadow-inner"
+          title="Ver Perfil"
+        >
+          <div className="relative shrink-0">
+            {isVIP && (
+              <div className="absolute -top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none animate-bounce-gentle">
+                <Crown className="w-4 h-4 text-amber-300 fill-amber-400 drop-shadow-[0_2px_5px_rgba(0,0,0,0.9)]" />
+              </div>
+            )}
+            <div
+              className={`w-9 h-9 rounded-full p-[2px] shadow-[0_4px_12px_rgba(0,0,0,0.8)] flex items-center justify-center relative overflow-hidden ${
+                isVIP
+                  ? "bg-gradient-to-b from-amber-200 via-amber-400 to-amber-700 ring-2 ring-amber-400/50"
+                  : "bg-gradient-to-b from-slate-300 via-slate-500 to-slate-800 ring-1 ring-black/60"
+              }`}
+            >
+              <div className="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-white border border-white/20">
+                <span className="font-game text-xs uppercase text-amber-300 drop-shadow">
+                  {(name || "G")[0].toUpperCase()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="min-w-0 text-left leading-tight">
+            <div className="text-xs font-bold text-white truncate max-w-[120px]">
+              {name}
+            </div>
+            <div className={`text-[10px] font-black uppercase tracking-wider ${isVIP ? "text-amber-300" : "text-cyan-300/85"}`}>
+              {isVIP ? "VIP" : "Mi perfil"}
+            </div>
+          </div>
+        </button>
+
+        {/* TOP RIGHT: Monedas */}
+        <div className="surface-card flex items-center gap-1.5 rounded-full py-1 pr-1 pl-2.5 border border-amber-400/30 bg-black/40 shadow-inner shrink-0">
+          <CoinAnimation className="w-5 h-5 drop-shadow" />
+          <span className="font-game text-sm text-[color:var(--brand-gold)] font-bold tracking-wide">
+            {coins.toLocaleString()}
+          </span>
+          <button
+            onClick={onNavigateTienda}
+            className="btn-gold flex size-6 items-center justify-center rounded-full cursor-pointer hover:scale-110 active:scale-95 transition shadow-sm"
+            title="Comprar monedas"
+          >
+            <Plus className="size-3.5 stroke-[3]" />
+          </button>
+        </div>
+      </header>
+
+      {/* Row 2: Acciones rápidas (Ruleta + Amigos) */}
+      <div className={`mt-3 px-4 grid grid-cols-2 gap-2.5 relative shrink-0 ${tutorialStep === "roulette" ? "z-50" : "z-20"}`}>
+        {/* Ruleta Diaria */}
         <div className="relative">
           <button
             type="button"
             onClick={() => setShowRouletteModal(true)}
-            className={`relative flex items-center gap-2 px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-900/70 via-amber-900/50 to-black/80 border-2 border-amber-400/70 shadow-[0_4px_15px_rgba(245,158,11,0.35)] hover:scale-105 active:scale-95 transition-all group cursor-pointer ${
-              tutorialStep === "roulette" ? "ring-4 ring-[color:var(--brand-cyan)] scale-105 shadow-[0_0_25px_rgba(0,255,255,0.6)]" : ""
+            className={`w-full flex items-center justify-between gap-1.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-purple-900/75 via-amber-900/55 to-black/80 border-2 border-amber-400/70 shadow-[0_4px_15px_rgba(245,158,11,0.35)] hover:scale-[1.02] active:scale-95 transition-all group cursor-pointer ${
+              tutorialStep === "roulette" ? "ring-4 ring-[color:var(--brand-cyan)] scale-[1.02] shadow-[0_0_25px_rgba(0,255,255,0.6)]" : ""
             }`}
           >
-            <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
-              <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-6 h-6 shrink-0 relative flex items-center justify-center animate-spin-slow">
+                <MiniCoinWheelIcon className="w-full h-full drop-shadow" />
+              </div>
+              <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200 truncate">
+                Ruleta
+              </span>
             </div>
-            <span className="font-game text-xs text-amber-300 uppercase tracking-wider group-hover:text-yellow-200">
-              Ruleta
-            </span>
             {rouletteCooldown.canSpinFree ? (
-              <span className="px-2 py-0.5 rounded-full text-[9px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse">
+              <span className="px-2 py-0.5 rounded-full text-[9px] font-game uppercase tracking-wider bg-gradient-to-r from-emerald-500 to-green-600 text-white shadow-[0_0_10px_rgba(34,197,94,0.8)] animate-pulse shrink-0">
                 ¡GRATIS!
               </span>
             ) : (
-              <span className="text-[10px] font-mono text-white/50 flex items-center gap-0.5">
-                <Clock className="w-2.5 h-2.5" />
+              <span className="text-[10px] font-mono text-white/55 flex items-center gap-0.5 shrink-0">
+                <Clock className="w-3.5 h-3.5" />
               </span>
             )}
           </button>
@@ -576,89 +634,56 @@ export function InicioView({
           )}
         </div>
 
-        {/* TOP RIGHT: Amigos + Monedas + Perfil con Marco de Videojuego y Corona VIP */}
-        <div className={`flex items-center gap-2 ${tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""}`}>
-          <button
-            type="button"
-            onClick={() => setShowFriendsModal(true)}
-            className="relative flex items-center justify-center w-9 h-9 rounded-full bg-black/45 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-400/20 active:scale-95 transition cursor-pointer shadow-inner"
-            title="Amigos"
-            aria-label="Amigos"
-          >
-            <Users className="w-4 h-4" />
-            {pendingRequestsCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow">
-                {pendingRequestsCount > 9 ? "9+" : pendingRequestsCount}
-              </span>
-            )}
-          </button>
-
-          {/* Coins indicator */}
-          <div className="surface-card flex items-center gap-1.5 rounded-full py-1 pr-1 pl-2.5 border border-amber-400/30 bg-black/40 shadow-inner">
-            <CoinAnimation className="w-5 h-5 drop-shadow" />
-            <span className="font-game text-sm text-[color:var(--brand-gold)] font-bold tracking-wide">
-              {coins.toLocaleString()}
-            </span>
-            <button
-              onClick={onNavigateTienda}
-              className="btn-gold flex size-6 items-center justify-center rounded-full cursor-pointer hover:scale-110 active:scale-95 transition shadow-sm"
-              title="Comprar monedas"
-            >
-              <Plus className="size-3.5 stroke-[3]" />
-            </button>
-          </div>
-
-          {/* Perfil con Marco de Videojuego y Corona VIP */}
-          <button
-            onClick={onOpenSidebar}
-            className="relative flex items-center justify-center group active:scale-95 transition cursor-pointer"
-            title="Ver Perfil"
-          >
-            {/* Corona VIP flotante en la parte superior del marco si es VIP */}
-            {isVIP && (
-              <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none animate-bounce-gentle">
-                <Crown className="w-5 h-5 text-amber-300 fill-amber-400 drop-shadow-[0_2px_5px_rgba(0,0,0,0.9)]" />
-              </div>
-            )}
-
-            {/* Marco de Videojuego 3D para el Avatar */}
-            <div
-              className={`w-10 h-10 rounded-full p-[2.5px] shadow-[0_4px_12px_rgba(0,0,0,0.8)] flex items-center justify-center relative overflow-hidden transition-all ${
-                isVIP
-                  ? "bg-gradient-to-b from-amber-200 via-amber-400 to-amber-700 shadow-[0_0_15px_rgba(251,191,36,0.5)] ring-2 ring-amber-400/50"
-                  : "bg-gradient-to-b from-slate-300 via-slate-500 to-slate-800 ring-2 ring-black/60"
-              }`}
-            >
-              <div className="w-full h-full rounded-full bg-slate-900 flex items-center justify-center text-white border border-white/20">
-                <span className="font-game text-sm uppercase text-amber-300 drop-shadow">
-                  {(name || "G")[0].toUpperCase()}
-                </span>
-              </div>
+        {/* Amigos */}
+        <button
+          type="button"
+          onClick={() => setShowFriendsModal(true)}
+          className={`w-full flex items-center justify-between gap-1.5 px-3 py-2 rounded-2xl bg-gradient-to-r from-cyan-950/80 via-blue-950/65 to-black/80 border-2 border-cyan-400/60 shadow-[0_4px_15px_rgba(6,182,212,0.3)] hover:scale-[1.02] active:scale-95 transition-all cursor-pointer ${
+            tutorialStep === "roulette" ? "opacity-30 pointer-events-none" : ""
+          }`}
+          title="Amigos"
+          aria-label="Amigos"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-6 h-6 rounded-full bg-cyan-400/20 border border-cyan-300/40 flex items-center justify-center text-cyan-300 shrink-0">
+              <Users className="w-3.5 h-3.5" />
             </div>
-          </button>
-        </div>
-      </header>
+            <span className="font-game text-xs text-cyan-200 uppercase tracking-wider truncate">
+              Amigos
+            </span>
+          </div>
+          {pendingRequestsCount > 0 ? (
+            <span className="px-2 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-[0_0_10px_rgba(244,63,94,0.8)] animate-pulse shrink-0">
+              {pendingRequestsCount > 9 ? "9+" : pendingRequestsCount}
+            </span>
+          ) : (
+            <span className="w-5 h-5 rounded-full bg-cyan-400/15 text-cyan-300 flex items-center justify-center shrink-0">
+              <Plus className="w-3 h-3 stroke-[3]" />
+            </span>
+          )}
+        </button>
+      </div>
 
       {/* Logo */}
-      <div className="relative mx-auto -mt-6 flex w-36 items-center justify-center z-10 shrink-0">
+      <div className="relative mx-auto mt-1 flex w-28 items-center justify-center z-10 shrink-0">
         <img
           src={logoGarza}
           alt="Logo Lotería La Garza"
           width={1920}
           height={1920}
-          className="relative w-36 h-36 object-contain"
+          className="relative w-28 h-28 object-contain"
         />
       </div>
 
       {/* Hero */}
-      <section className="relative px-4 z-10 shrink-0 mt-4">
+      <section className="relative px-4 z-10 shrink-0 mt-1">
         <img
           src={cardsFan}
           alt="Cartas de lotería"
           width={912}
           height={800}
           loading="lazy"
-          className="pointer-events-none absolute -top-12 -right-2 w-56 drop-shadow-[0_12px_28px_rgba(0,0,0,0.5)]"
+          className="pointer-events-none absolute -top-10 -right-2 w-52 drop-shadow-[0_12px_28px_rgba(0,0,0,0.5)]"
         />
         <h1 className="relative text-3xl font-extrabold tracking-tight flex items-center gap-2">
           <span className="truncate max-w-[220px]">¡Hola, {name}!</span> <span aria-hidden className="shrink-0">👋</span>
