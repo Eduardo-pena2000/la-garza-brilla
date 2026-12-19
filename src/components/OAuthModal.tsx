@@ -34,11 +34,11 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
       <div
-        className="relative w-full max-w-sm rounded-[28px] bg-gradient-to-b from-[#1a1038] via-[color:var(--brand-navy-dark)] to-slate-950 border border-amber-300/25 shadow-2xl p-6 text-white animate-auth-enter overflow-hidden"
+        className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-slate-900 via-[color:var(--brand-navy-dark)] to-slate-950 border border-white/20 shadow-2xl p-6 text-white animate-pop-in overflow-hidden"
         style={{
           boxShadow: isGoogle
-            ? "0 24px 60px rgba(0,0,0,0.85), 0 0 40px rgba(66,133,244,0.2)"
-            : "0 24px 60px rgba(0,0,0,0.85), 0 0 40px rgba(255,255,255,0.14)",
+            ? "0 20px 50px rgba(0,0,0,0.8), 0 0 40px rgba(66,133,244,0.2)"
+            : "0 20px 50px rgba(0,0,0,0.8), 0 0 40px rgba(255,255,255,0.15)",
         }}
       >
         <div
@@ -51,24 +51,17 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
           type="button"
           onClick={onClose}
           disabled={loading}
-          aria-label="Cerrar"
-          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white/80 flex items-center justify-center transition-colors duration-150 active:brightness-90 disabled:opacity-50 cursor-pointer"
+          className="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white/80 flex items-center justify-center transition active:scale-95 disabled:opacity-50"
         >
           <X className="w-4 h-4" />
         </button>
 
         <div className="flex flex-col items-center text-center mb-5">
-          <div className="relative flex items-center justify-center mb-3">
-            <img
-              src="/cards/19.jpeg"
-              alt=""
-              className="w-9 h-14 object-cover rounded-lg border border-amber-200/70 shadow-md -rotate-12 -mr-2 opacity-80"
-            />
-            <div
-              className={`w-14 h-14 rounded-2xl relative z-10 ${
-                isGoogle ? "bg-white shadow-lg shadow-blue-500/20" : "bg-black border border-white/25 shadow-lg"
-              } flex items-center justify-center`}
-            >
+          <div
+            className={`w-14 h-14 rounded-2xl ${
+              isGoogle ? "bg-white shadow-lg shadow-blue-500/20" : "bg-black border border-white/20 shadow-lg"
+            } flex items-center justify-center mb-3`}
+          >
             {isGoogle ? (
               <svg className="w-7 h-7" viewBox="0 0 24 24">
                 <path
@@ -93,12 +86,6 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
                 <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.86c.62-.75 1.04-1.8 0.92-2.86-.9.04-1.98.6-2.62 1.35-.57.65-.97 1.72-.83 2.76 1 .08 2.02-.5 2.53-1.25z" />
               </svg>
             )}
-            </div>
-            <img
-              src="/cards/47.jpeg"
-              alt=""
-              className="w-9 h-14 object-cover rounded-lg border border-amber-200/70 shadow-md rotate-12 -ml-2 opacity-80"
-            />
           </div>
           <span className="text-[10px] uppercase font-bold tracking-widest text-cyan-400">
             {isGoogle ? "Cuenta Google" : "Apple ID"}
@@ -129,7 +116,7 @@ export function OAuthModal({ open, provider, onClose, onSuccess }: OAuthModalPro
             type="button"
             onClick={handleOAuthConnect}
             disabled={loading}
-            className="w-full py-3.5 rounded-2xl bg-white text-slate-950 hover:bg-white/95 font-bold text-sm flex items-center justify-center gap-2 transition-all duration-150 active:brightness-95 shadow-lg disabled:opacity-60 cursor-pointer"
+            className="w-full py-3.5 rounded-2xl bg-white text-slate-950 hover:bg-white/90 font-bold text-sm flex items-center justify-center gap-2 transition active:scale-95 shadow-lg disabled:opacity-60 cursor-pointer"
           >
             {loading ? (
               <Loader2 className="w-5 h-5 animate-spin text-slate-950" />
