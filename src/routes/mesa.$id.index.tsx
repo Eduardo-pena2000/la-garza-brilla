@@ -1,5 +1,5 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { database } from "@/lib/firebase";
 import { onValue, ref, update, remove, onDisconnect, set, runTransaction, get } from "firebase/database";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
@@ -45,6 +45,7 @@ import { TablaPreview } from "@/components/TablaPreview";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { soundManager } from "@/lib/soundManager";
 import {
+  ensureTablasForCount,
   loadTablas,
   MAX_TABLAS,
   randomCards,
@@ -56,8 +57,10 @@ import {
   type Tabla,
 } from "@/lib/tablas";
 import {
+  clampVipTablesCount,
   normalizeRegisteredPlayers,
   parseScheduledTimestamp,
+  resolveVipAssignedTablesCount,
   type VipRegisteredPlayer,
   type VipInviteToken,
 } from "@/lib/vipInvites";
@@ -83,6 +86,7 @@ interface Player {
   name: string;
   role: "host" | "guest" | "spectator";
   tablesCount?: number;
+  assignedTablesCount?: number;
   ready?: boolean;
   status?: "active" | "disconnected" | "spectator";
   isVip?: boolean;
@@ -122,6 +126,8 @@ interface Mesa {
   scheduledTime?: string;
   maxPlayers?: number;
   whitelistOnly?: boolean;
+  sameTablesForAll?: boolean;
+  uniformTablesCount?: number;
   registeredPlayers?: RegisteredPlayer[];
   inviteTokens?: Record<string, VipInviteToken>;
   rounds?: VipRound[];
@@ -211,6 +217,8 @@ function MesaPage() {
   const [privatePwdInput, setPrivatePwdInput] = useState("");
   const [privatePwdError, setPrivatePwdError] = useState("");
   const [showFriendsModal, setShowFriendsModal] = useState(false);
+  const [selectedTablasVersion, setSelectedTablasVersion] = useState(0);
+  const prevLockedVipCountRef = useRef<number | null>(null);
 
   useEffect(() => {
     setPresenceActivity("lobby", id);
@@ -254,6 +262,31 @@ function MesaPage() {
   const isRegisteredVipMember = roomIdentity.isVipMember;
   const playersList = Object.values(mesa?.players || {});
   const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
+  const lockedVipTablasCount = useMemo(() => {
+    if (!mesa?.isVip) return null;
+    const resolved = resolveVipAssignedTablesCount({
+      mesa,
+      playerKey: myPlayerKey,
+      email: myEmail,
+      isHost: isHostInLobby,
+    });
+    if (resolved !== null) return resolved;
+    if (!isHostInLobby && typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(`garza:vip_chosen_count:${id}`);
+        if (raw) {
+          const parsed = parseInt(raw, 10);
+          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_TABLAS) {
+            return parsed;
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }, [mesa, myPlayerKey, myEmail, isHostInLobby, id]);
+  const effectiveMaxTablas = mesa?.isVip
+    ? Math.max(MAX_TABLAS, lockedVipTablasCount || 0)
+    : roomMaxTablas;
   const vipRoundsList = useMemo<VipRound[]>(() => {
     if (!mesa?.rounds) return [];
     const raw = Array.isArray(mesa.rounds) ? mesa.rounds : Object.values(mesa.rounds);
@@ -504,7 +537,173 @@ function MesaPage() {
     }
 
     return [];
-  }, [mesa, tablas, id]);
+  }, [mesa, tablas, id, selectedTablasVersion]);
+
+  useEffect(() => {
+    if (!mesa?.isVip || inviteState !== "in_lobby" || lockedVipTablasCount === null) return;
+    if (typeof window === "undefined") return;
+
+    const matching = tablas.filter((t) => t.size === mesa.size);
+    let savedIds: string[] = [];
+    try {
+      const raw = localStorage.getItem(`garza:selectedTablas:${id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          savedIds = parsed.filter((tid) => matching.some((t) => t.id === tid));
+        }
+      }
+    } catch {}
+
+    const prevCount = prevLockedVipCountRef.current;
+    prevLockedVipCountRef.current = lockedVipTablasCount;
+
+    if (savedIds.length === lockedVipTablasCount) return;
+
+    const { allTablas, selected, createdAny } = ensureTablasForCount(
+      mesa.size,
+      lockedVipTablasCount,
+      savedIds
+    );
+    if (createdAny) {
+      setTablas(allTablas);
+    }
+    try {
+      localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(selected.map((t) => t.id)));
+      localStorage.setItem(`garza:vip_chosen_count:${id}`, String(lockedVipTablasCount));
+    } catch {}
+    setSelectedTablasVersion((v) => v + 1);
+
+    update(ref(database, `mesas/${id}/players/${myPlayerKey}`), {
+      tablesCount: selected.length,
+    }).catch(() => {});
+    set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+      tablas: selected,
+      updatedAt: Date.now(),
+    }).catch(() => {});
+
+    if (!isHostInLobby && prevCount !== null && prevCount !== lockedVipTablasCount) {
+      showToast(
+        `El anfitrión asignó ${lockedVipTablasCount} ${lockedVipTablasCount === 1 ? "tabla" : "tablas"} para ti.`
+      );
+    }
+  }, [mesa?.isVip, mesa?.size, inviteState, lockedVipTablasCount, id, myPlayerKey, isHostInLobby, tablas]);
+
+  async function applyUniformVipTables(count: number) {
+    if (!mesa?.isVip || !isHostInLobby) return;
+    const cleanCount = clampVipTablesCount(count);
+    try {
+      await ensureAuthReady();
+      await runTransaction(ref(database, `mesas/${id}`), (current) => {
+        if (!current) return current;
+        const nextPlayers = current.players ? { ...current.players } : {};
+        Object.keys(nextPlayers).forEach((k) => {
+          const entry = nextPlayers[k];
+          if (entry && typeof entry === "object") {
+            nextPlayers[k] = {
+              ...entry,
+              assignedTablesCount: cleanCount,
+              ...(k === myPlayerKey ? { tablesCount: cleanCount } : {}),
+            };
+          }
+        });
+        const regList = normalizeRegisteredPlayers(current.registeredPlayers).map((p) => ({
+          ...p,
+          assignedTablesCount: cleanCount,
+        }));
+        return {
+          ...current,
+          sameTablesForAll: true,
+          uniformTablesCount: cleanCount,
+          perPlayer: Math.max(Number(current.perPlayer) || 1, cleanCount),
+          players: nextPlayers,
+          registeredPlayers: regList,
+        };
+      });
+
+      const { allTablas, selected, createdAny } = ensureTablasForCount(mesa.size, cleanCount);
+      if (createdAny) setTablas(allTablas);
+      try {
+        localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(selected.map((t) => t.id)));
+      } catch {}
+      setSelectedTablasVersion((v) => v + 1);
+      await set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+        tablas: selected,
+        updatedAt: Date.now(),
+      }).catch(() => {});
+    } catch {
+      showToast("No se pudo actualizar el número de tablas.");
+    }
+  }
+
+  async function handleToggleVipSameTablesForAll(enabled: boolean) {
+    if (!mesa?.isVip || !isHostInLobby) return;
+    if (enabled) {
+      const target = clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4);
+      await applyUniformVipTables(target);
+      showToast(`Todos jugarán con ${target} ${target === 1 ? "tabla" : "tablas"}.`);
+    } else {
+      try {
+        await ensureAuthReady();
+        await update(ref(database, `mesas/${id}`), { sameTablesForAll: false });
+      } catch {
+        showToast("No se pudo cambiar la configuración.");
+      }
+    }
+  }
+
+  async function handleAssignPlayerTablesCount(
+    targetKey: string,
+    count: number,
+    targetEmail?: string
+  ) {
+    if (!mesa?.isVip || !isHostInLobby) return;
+    const cleanCount = clampVipTablesCount(count);
+    const lowerTargetEmail = (targetEmail || "").trim().toLowerCase();
+    try {
+      await ensureAuthReady();
+      await runTransaction(ref(database, `mesas/${id}`), (current) => {
+        if (!current) return current;
+        const nextPlayers = current.players ? { ...current.players } : {};
+        if (nextPlayers[targetKey]) {
+          nextPlayers[targetKey] = {
+            ...nextPlayers[targetKey],
+            assignedTablesCount: cleanCount,
+          };
+        }
+        const regList = normalizeRegisteredPlayers(current.registeredPlayers).map((p) => {
+          const matchesKey = p.id === targetKey;
+          const matchesEmail = Boolean(lowerTargetEmail && p.email?.toLowerCase() === lowerTargetEmail);
+          if (matchesKey || matchesEmail) {
+            return { ...p, assignedTablesCount: cleanCount };
+          }
+          return p;
+        });
+        return {
+          ...current,
+          perPlayer: Math.max(Number(current.perPlayer) || 1, cleanCount),
+          players: nextPlayers,
+          registeredPlayers: regList,
+        };
+      });
+
+      if (targetKey === myPlayerKey) {
+        const { allTablas, selected, createdAny } = ensureTablasForCount(mesa.size, cleanCount);
+        if (createdAny) setTablas(allTablas);
+        try {
+          localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(selected.map((t) => t.id)));
+        } catch {}
+        setSelectedTablasVersion((v) => v + 1);
+        await set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+          tablas: selected,
+          updatedAt: Date.now(),
+        }).catch(() => {});
+      }
+      showToast(`Asignadas ${cleanCount} ${cleanCount === 1 ? "tabla" : "tablas"}.`);
+    } catch {
+      showToast("No se pudo actualizar las tablas del jugador.");
+    }
+  }
 
   async function handleAcceptVipInvite() {
     if (!mesa || !myEmail || acceptingInvite) return;
@@ -525,7 +724,7 @@ function MesaPage() {
     setAcceptingInvite(true);
     try {
       await ensureAuthReady();
-      const chosenCount = Math.max(1, Math.min(roomMaxTablas, inviteTablasCount));
+      let resolvedAcceptCount = clampVipTablesCount(inviteTablasCount, roomMaxTablas);
 
       // Transacción atómica en mesas/${id}: valida token único, verifica capacidad (incluyendo anfitrión),
       // quema el token y registra al invitado en una sola operación atómica.
@@ -548,10 +747,27 @@ function MesaPage() {
           return;
         }
 
+        const authoritativeCount =
+          current.sameTablesForAll === true && typeof current.uniformTablesCount === "number"
+            ? clampVipTablesCount(current.uniformTablesCount)
+            : typeof tokenObj.assignedTablesCount === "number"
+              ? clampVipTablesCount(tokenObj.assignedTablesCount)
+              : clampVipTablesCount(inviteTablasCount);
+        resolvedAcceptCount = authoritativeCount;
+
         const nextReg =
           alreadyIdx >= 0
             ? currentReg.map((p, idx) =>
-                idx === alreadyIdx ? { ...p, id: myPlayerKey, name: myName, email: myEmail, status: "confirmado" } : p
+                idx === alreadyIdx
+                  ? {
+                      ...p,
+                      id: myPlayerKey,
+                      name: myName,
+                      email: myEmail,
+                      status: "confirmado",
+                      assignedTablesCount: authoritativeCount,
+                    }
+                  : p
               )
             : [
                 ...currentReg,
@@ -561,11 +777,13 @@ function MesaPage() {
                   email: myEmail,
                   status: "confirmado",
                   addedAt: Date.now(),
+                  assignedTablesCount: authoritativeCount,
                 },
               ];
 
         return {
           ...current,
+          perPlayer: Math.max(Number(current.perPlayer) || 1, authoritativeCount),
           inviteTokens: {
             ...(current.inviteTokens || {}),
             [inviteToken]: {
@@ -590,28 +808,13 @@ function MesaPage() {
         return;
       }
 
-      // Preparar exactamente `chosenCount` tablas del tamaño de la sala (autogenerar si faltan)
-      const allUserTablas = loadTablas();
-      const matching = allUserTablas.filter((t) => t.size === mesa.size);
-      const updatedAll = [...allUserTablas];
-      while (matching.length < chosenCount) {
-        const created: Tabla = {
-          id:
-            typeof crypto !== "undefined" && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-          size: mesa.size,
-          cards: randomCards(mesa.size),
-          createdAt: Date.now(),
-        };
-        matching.push(created);
-        updatedAll.unshift(created);
+      const { allTablas, selected: picked, createdAny } = ensureTablasForCount(
+        mesa.size,
+        resolvedAcceptCount
+      );
+      if (createdAny) {
+        setTablas(allTablas);
       }
-      if (updatedAll.length !== allUserTablas.length) {
-        saveTablas(updatedAll);
-        setTablas(updatedAll);
-      }
-      const picked = matching.slice(0, chosenCount);
       const isMidRound = Boolean(
         mesa.status === "en-juego" &&
           !mesa.winner &&
@@ -627,9 +830,10 @@ function MesaPage() {
           localStorage.setItem(`garza:registered:${id}`, "true");
           sessionStorage.setItem(`garza:registered:${id}`, "true");
         }
-        localStorage.setItem(`garza:vip_chosen_count:${id}`, String(chosenCount));
+        localStorage.setItem(`garza:vip_chosen_count:${id}`, String(resolvedAcceptCount));
         localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map((t) => t.id)));
       } catch {}
+      setSelectedTablasVersion((v) => v + 1);
 
       await update(ref(database, `mesas/${id}/players/${myPlayerKey}`), {
         id: myPlayerKey,
@@ -637,6 +841,7 @@ function MesaPage() {
         role: isMidRound ? "spectator" : "guest",
         status: isMidRound ? "spectator" : "active",
         tablesCount: picked.length,
+        assignedTablesCount: resolvedAcceptCount,
         ready: true,
         ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
       }).catch(() => {});
@@ -742,7 +947,7 @@ function MesaPage() {
     if (
       tempSelectedTablas.length !== desiredTablasCount ||
       tempSelectedTablas.length < 1 ||
-      tempSelectedTablas.length > roomMaxTablas
+      tempSelectedTablas.length > effectiveMaxTablas
     ) {
       showToast(`Debes seleccionar exactamente ${desiredTablasCount} ${desiredTablasCount === 1 ? "tabla" : "tablas"}.`);
       return;
@@ -751,6 +956,7 @@ function MesaPage() {
       try {
         localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(tempSelectedTablas));
       } catch {}
+      setSelectedTablasVersion((v) => v + 1);
       const chosenTablas = tempSelectedTablas
         .map((tid) => tablas.find((t) => t.id === tid))
         .filter((t): t is Tabla => Boolean(t));
@@ -775,9 +981,9 @@ function MesaPage() {
 
   function handleLobbyCountChange(qty: number) {
     if (!mesa) return;
-    if (mesa.isVip && !isHostInLobby) return;
+    if (lockedVipTablasCount !== null) return;
     const matching = tablas.filter((t) => t.size === mesa.size);
-    const maxSelectable = Math.min(roomMaxTablas, matching.length);
+    const maxSelectable = Math.min(effectiveMaxTablas, matching.length);
     if (qty < 1 || qty > maxSelectable) return;
     setDesiredTablasCount(qty);
     setTempSelectedTablas((prev) => {
@@ -803,11 +1009,9 @@ function MesaPage() {
   function openTablasModal() {
     if (!mesa) return;
     const matching = tablas.filter((t) => t.size === mesa.size);
-    const savedChosenRaw =
-      typeof window !== "undefined" ? localStorage.getItem(`garza:vip_chosen_count:${id}`) : null;
-    const lockedGuestCount =
-      mesa.isVip && !isHostInLobby && savedChosenRaw
-        ? Math.max(1, Math.min(roomMaxTablas, matching.length || 1, parseInt(savedChosenRaw, 10) || 1))
+    const lockedCount =
+      lockedVipTablasCount !== null
+        ? Math.max(1, Math.min(effectiveMaxTablas, matching.length || 1, lockedVipTablasCount))
         : null;
 
     let initialIds: string[] = [];
@@ -815,20 +1019,20 @@ function MesaPage() {
       const saved = localStorage.getItem(`garza:selectedTablas:${id}`);
       if (saved) {
         const parsed = JSON.parse(saved) as string[];
-        initialIds = parsed.filter((tid) => matching.some((t) => t.id === tid)).slice(0, roomMaxTablas);
+        initialIds = parsed.filter((tid) => matching.some((t) => t.id === tid)).slice(0, effectiveMaxTablas);
       }
     } catch {}
 
     if (initialIds.length === 0) {
-      initialIds = mesaTablas.map((t) => t.id).filter((tid) => matching.some((t) => t.id === tid)).slice(0, roomMaxTablas);
+      initialIds = mesaTablas.map((t) => t.id).filter((tid) => matching.some((t) => t.id === tid)).slice(0, effectiveMaxTablas);
     }
-    if (lockedGuestCount !== null) {
-      if (initialIds.length > lockedGuestCount) {
-        initialIds = initialIds.slice(0, lockedGuestCount);
-      } else if (initialIds.length < lockedGuestCount) {
+    if (lockedCount !== null) {
+      if (initialIds.length > lockedCount) {
+        initialIds = initialIds.slice(0, lockedCount);
+      } else if (initialIds.length < lockedCount) {
         const extra = matching
           .filter((t) => !initialIds.includes(t.id))
-          .slice(0, lockedGuestCount - initialIds.length)
+          .slice(0, lockedCount - initialIds.length)
           .map((t) => t.id);
         initialIds = [...initialIds, ...extra];
       }
@@ -838,9 +1042,9 @@ function MesaPage() {
 
     setTempSelectedTablas(initialIds);
     setDesiredTablasCount(
-      lockedGuestCount !== null
-        ? lockedGuestCount
-        : Math.max(1, Math.min(roomMaxTablas, initialIds.length || 1))
+      lockedCount !== null
+        ? lockedCount
+        : Math.max(1, Math.min(effectiveMaxTablas, initialIds.length || 1))
     );
     setIsChangingTablas(true);
   }
@@ -1132,49 +1336,72 @@ function MesaPage() {
               </div>
             )}
 
-            {inviteState === "prompt" && myEmail && (
-              <div className="rounded-2xl bg-black/45 border border-amber-400/35 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-black text-amber-300 uppercase tracking-wider">
-                    ¿Con cuántas tablas vas a jugar?
-                  </span>
-                  <span className="text-[10px] font-bold text-white/65">
-                    Límite: máx. {roomMaxTablas}
-                  </span>
+            {inviteState === "prompt" && myEmail && (() => {
+              const tokenRec = inviteToken ? mesa.inviteTokens?.[inviteToken] : null;
+              const promptAssignedCount = resolveVipAssignedTablesCount({
+                mesa,
+                tokenRec,
+                playerKey: myPlayerKey,
+                email: myEmail,
+                isHost: false,
+              });
+              const matchingCount = tablas.filter((t) => t.size === mesa.size).length;
+              if (promptAssignedCount !== null) {
+                return (
+                  <div className="rounded-2xl bg-black/45 border border-amber-400/35 p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-black text-amber-300 uppercase tracking-wider">
+                        Tablas asignadas por el anfitrión
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-400 text-slate-950 font-black text-xs">
+                        {promptAssignedCount} {promptAssignedCount === 1 ? "tabla" : "tablas"}
+                      </span>
+                    </div>
+                    {promptAssignedCount > matchingCount && (
+                      <p className="text-[10px] text-amber-200/80">
+                        Si te faltan tablas {mesa.size}, se generarán automáticamente al aceptar.
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <div className="rounded-2xl bg-black/45 border border-amber-400/35 p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-black text-amber-300 uppercase tracking-wider">
+                      ¿Con cuántas tablas vas a jugar?
+                    </span>
+                    <span className="text-[10px] font-bold text-white/65">
+                      Límite: máx. {roomMaxTablas}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
+                      const active = inviteTablasCount === qty;
+                      return (
+                        <button
+                          key={qty}
+                          type="button"
+                          onClick={() => setInviteTablasCount(qty)}
+                          className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                            active
+                              ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                              : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                          }`}
+                        >
+                          {qty}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {inviteTablasCount > matchingCount && (
+                    <p className="text-[10px] text-amber-200/80">
+                      Si te faltan tablas {mesa.size}, se generarán automáticamente al aceptar.
+                    </p>
+                  )}
                 </div>
-                {(() => {
-                  const matchingCount = tablas.filter((t) => t.size === mesa.size).length;
-                  return (
-                    <>
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
-                          const active = inviteTablasCount === qty;
-                          return (
-                            <button
-                              key={qty}
-                              type="button"
-                              onClick={() => setInviteTablasCount(qty)}
-                              className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
-                                active
-                                  ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                                  : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
-                              }`}
-                            >
-                              {qty}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {inviteTablasCount > matchingCount && (
-                        <p className="text-[10px] text-amber-200/80">
-                          Si te faltan tablas {mesa.size}, se generarán automáticamente al aceptar.
-                        </p>
-                      )}
-                    </>
-                  );
-                })()}
-              </div>
-            )}
+              );
+            })()}
 
             {inviteError && (
               <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3 py-2 text-xs font-bold text-red-200 text-center">
@@ -1473,8 +1700,12 @@ function MesaPage() {
               </div>
               <div className="text-[11px] text-white/75">
                 {isHostInLobby
-                  ? `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} confirmado${normalizedRegistered.length === 1 ? "" : "s"} · Límite ${roomMaxTablas} tablas`
-                  : `Límite ${roomMaxTablas} tablas · Solo puedes cambiar tus barajas`}
+                  ? mesa.sameTablesForAll
+                    ? `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} · Todos con ${clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4)} tablas`
+                    : `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} confirmado${normalizedRegistered.length === 1 ? "" : "s"} · Tablas personalizadas`
+                  : lockedVipTablasCount !== null
+                    ? `Jugarás con ${lockedVipTablasCount} ${lockedVipTablasCount === 1 ? "tabla" : "tablas"} · Solo puedes cambiar tus barajas`
+                    : `Límite ${roomMaxTablas} tablas · Solo puedes cambiar tus barajas`}
               </div>
             </div>
           </section>
@@ -1511,6 +1742,75 @@ function MesaPage() {
         {/* Invite friends (VIP host only can mint single-use links) */}
         {(!mesa.isVip || isHostInLobby) && (
           <section className="space-y-2.5">
+            {mesa.isVip && isHostInLobby && (
+              <div className="rounded-2xl bg-gradient-to-br from-amber-500/15 via-yellow-500/10 to-black/45 border border-amber-400/40 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <LayoutGrid className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    Cartas / Tablas por Jugador (VIP)
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleVipSameTablesForAll(!mesa.sameTablesForAll)}
+                  className="w-full flex items-center justify-between gap-2 rounded-xl bg-black/35 border border-white/10 px-3 py-2.5 text-left cursor-pointer hover:border-amber-400/40 transition"
+                >
+                  <span className="text-xs font-black text-white leading-snug">
+                    Todos juegan con el mismo número de cartas
+                  </span>
+                  <span
+                    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-black uppercase border transition ${
+                      mesa.sameTablesForAll
+                        ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                        : "bg-white/10 text-white/70 border-white/15"
+                    }`}
+                  >
+                    {mesa.sameTablesForAll ? "Sí" : "No"}
+                  </span>
+                </button>
+
+                {mesa.sameTablesForAll ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => {
+                        const currentUniform = clampVipTablesCount(
+                          mesa.uniformTablesCount ?? mesa.perPlayer ?? 4
+                        );
+                        const active = currentUniform === qty;
+                        return (
+                          <button
+                            key={qty}
+                            type="button"
+                            onClick={() => void applyUniformVipTables(qty)}
+                            className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
+                              active
+                                ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                            }`}
+                          >
+                            {qty}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-amber-200/85">
+                      Todos los jugadores de esta sala VIP jugarán con{" "}
+                      <strong>{clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4)}</strong>{" "}
+                      {clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4) === 1
+                        ? "tabla"
+                        : "tablas"}
+                      .
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-white/70 leading-snug">
+                    Personalizado por jugador: al invitar a cada amigo o enviar enlace elegirás cuántas tablas juega (p. ej. unos con 2 y otros con 6). También puedes ajustarlo en la lista de jugadores.
+                  </p>
+                )}
+              </div>
+            )}
+
             {mesa.isVip ? (
               <VipInviteShareBar
                 roomId={mesa.id}
@@ -1519,6 +1819,9 @@ function MesaPage() {
                 scheduledDate={mesa.scheduledDate}
                 scheduledTime={mesa.scheduledTime}
                 createdBy={myEmail || myName}
+                sameTablesForAll={Boolean(mesa.sameTablesForAll)}
+                uniformTablesCount={mesa.uniformTablesCount}
+                defaultTablesCount={mesa.perPlayer || 4}
               />
             ) : (
               <button
@@ -1577,37 +1880,82 @@ function MesaPage() {
             </span>
           </div>
           <div className="space-y-2">
-            {playersList.map((p, i) => (
-              <div
-                key={`${p.name}-${i}`}
-                className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${
-                  mesa.isVip
-                    ? "bg-gradient-to-r from-amber-500/10 via-white/5 to-transparent ring-1 ring-amber-400/35"
-                    : "bg-white/5 ring-1 ring-white/10"
-                }`}
-              >
+            {Object.entries(mesa.players || {}).map(([pKey, p], i) => {
+              const displayTables = p.assignedTablesCount || p.tablesCount || 1;
+              const canEditPlayerTables = Boolean(
+                mesa.isVip && isHostInLobby && !mesa.sameTablesForAll && p.role !== "host"
+              );
+              const matchedReg = normalizedRegistered.find((g) => g.id === pKey);
+              return (
                 <div
-                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-lg font-bold ${
+                  key={`${pKey}-${i}`}
+                  className={`flex items-center gap-3 rounded-2xl px-4 py-3 ${
                     mesa.isVip
-                      ? "bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 shadow"
-                      : "bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]"
+                      ? "bg-gradient-to-r from-amber-500/10 via-white/5 to-transparent ring-1 ring-amber-400/35"
+                      : "bg-white/5 ring-1 ring-white/10"
                   }`}
                 >
-                  {p.name.charAt(0).toUpperCase()}
+                  <div
+                    className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-lg font-bold ${
+                      mesa.isVip
+                        ? "bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 shadow"
+                        : "bg-[color:var(--brand-cyan)] text-[color:var(--brand-navy-deep)]"
+                    }`}
+                  >
+                    {p.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="flex flex-1 flex-col truncate">
+                    <span className="font-bold text-white truncate">{p.name}</span>
+                    <span className="text-[11px] text-white/50">
+                      {p.role === "host" ? "Anfitrión" : "Invitado"}{" "}
+                      {`• ${displayTables} ${displayTables === 1 ? "tabla" : "tablas"}`}
+                    </span>
+                  </div>
+                  {p.role === "host" && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[color:var(--brand-gold)/.2] px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[color:var(--brand-gold)] ring-1 ring-[color:var(--brand-gold)/.4]">
+                      <Crown className="h-3 w-3" /> Anfitrión
+                    </span>
+                  )}
+                  {canEditPlayerTables && (
+                    <div className="flex items-center gap-1 shrink-0 rounded-xl bg-black/40 border border-amber-400/35 px-1.5 py-1">
+                      <button
+                        type="button"
+                        disabled={displayTables <= 1}
+                        onClick={() =>
+                          void handleAssignPlayerTablesCount(
+                            pKey,
+                            Math.max(1, displayTables - 1),
+                            matchedReg?.email
+                          )
+                        }
+                        className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 text-xs font-black text-white flex items-center justify-center cursor-pointer"
+                        aria-label={`Reducir tablas de ${p.name}`}
+                      >
+                        -
+                      </button>
+                      <span className="min-w-[20px] text-center text-xs font-black text-amber-300">
+                        {displayTables}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={displayTables >= MAX_TABLAS}
+                        onClick={() =>
+                          void handleAssignPlayerTablesCount(
+                            pKey,
+                            Math.min(MAX_TABLAS, displayTables + 1),
+                            matchedReg?.email
+                          )
+                        }
+                        className="w-6 h-6 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-35 text-xs font-black text-white flex items-center justify-center cursor-pointer"
+                        aria-label={`Aumentar tablas de ${p.name}`}
+                      >
+                        +
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <div className="flex flex-1 flex-col truncate">
-                  <span className="font-bold text-white truncate">{p.name}</span>
-                  <span className="text-[11px] text-white/50">
-                    {p.role === "host" ? "Anfitrión" : "Invitado"} {p.tablesCount ? `• ${p.tablesCount} tablas` : ""}
-                  </span>
-                </div>
-                {p.role === "host" && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[color:var(--brand-gold)/.2] px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[color:var(--brand-gold)] ring-1 ring-[color:var(--brand-gold)/.4]">
-                    <Crown className="h-3 w-3" /> Anfitrión
-                  </span>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
@@ -1623,19 +1971,63 @@ function MesaPage() {
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {normalizedRegistered.map((g) => (
-                <span
-                  key={g.id}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                    g.status === "confirmado"
-                      ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
-                      : "bg-white/10 text-white/80 border-white/15"
-                  }`}
-                >
-                  {g.status === "confirmado" && <Check className="w-3 h-3 text-emerald-300" />}
-                  <span>{g.name}</span>
-                </span>
-              ))}
+              {normalizedRegistered.map((g) => {
+                const guestTables = mesa.sameTablesForAll
+                  ? clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4)
+                  : g.assignedTablesCount;
+                const canAdjustGuest = Boolean(isHostInLobby && !mesa.sameTablesForAll);
+                const baseCount = guestTables || mesa.perPlayer || 1;
+                return (
+                  <span
+                    key={g.id}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                      g.status === "confirmado"
+                        ? "bg-emerald-500/20 text-emerald-200 border-emerald-400/40"
+                        : "bg-white/10 text-white/80 border-white/15"
+                    }`}
+                  >
+                    {g.status === "confirmado" && <Check className="w-3 h-3 text-emerald-300" />}
+                    <span>{g.name}</span>
+                    {typeof guestTables === "number" && (
+                      <span className="text-amber-300 font-black">· {guestTables}t</span>
+                    )}
+                    {canAdjustGuest && (
+                      <span className="inline-flex items-center gap-0.5 ml-0.5">
+                        <button
+                          type="button"
+                          disabled={baseCount <= 1}
+                          onClick={() =>
+                            void handleAssignPlayerTablesCount(
+                              g.id,
+                              Math.max(1, baseCount - 1),
+                              g.email
+                            )
+                          }
+                          className="w-4 h-4 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-35 text-[10px] font-black flex items-center justify-center cursor-pointer"
+                          aria-label={`Menos tablas para ${g.name}`}
+                        >
+                          -
+                        </button>
+                        <button
+                          type="button"
+                          disabled={baseCount >= MAX_TABLAS}
+                          onClick={() =>
+                            void handleAssignPlayerTablesCount(
+                              g.id,
+                              Math.min(MAX_TABLAS, baseCount + 1),
+                              g.email
+                            )
+                          }
+                          className="w-4 h-4 rounded-full bg-white/15 hover:bg-white/25 disabled:opacity-35 text-[10px] font-black flex items-center justify-center cursor-pointer"
+                          aria-label={`Más tablas para ${g.name}`}
+                        >
+                          +
+                        </button>
+                      </span>
+                    )}
+                  </span>
+                );
+              })}
             </div>
           </section>
         )}
@@ -1651,7 +2043,8 @@ function MesaPage() {
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs text-amber-300 font-bold">
-                {mesaTablas.length} {mesaTablas.length === 1 ? "tabla" : "tablas"} (Máx. {roomMaxTablas})
+                {mesaTablas.length} {mesaTablas.length === 1 ? "tabla" : "tablas"}{" "}
+                {lockedVipTablasCount !== null ? "(Asignadas)" : `(Máx. ${effectiveMaxTablas})`}
               </span>
               <button
                 type="button"
@@ -1776,26 +2169,26 @@ function MesaPage() {
               <>
                 <div className="mb-3">
                   <h3 className="text-base font-black text-white leading-tight">
-                    {mesa.isVip && !isHostInLobby
+                    {lockedVipTablasCount !== null
                       ? `Cambiar tus ${desiredTablasCount} ${desiredTablasCount === 1 ? "tabla" : "tablas"}`
                       : "¿Con cuántas tablas quieres jugar?"}
                   </h3>
                   <p className="text-xs text-white/60 mt-0.5">
-                    {mesa.isVip && !isHostInLobby
+                    {lockedVipTablasCount !== null
                       ? `Elige cuáles ${desiredTablasCount} barajas usarás (${tempSelectedTablas.length}/${desiredTablasCount})`
                       : `Elige cuántas tablas usarás (${tempSelectedTablas.length}/${desiredTablasCount})`}
                   </p>
                 </div>
 
-                {/* Quick Count Selector (Hidden for VIP guests who already chose their count) */}
+                {/* Quick Count Selector (Hidden when VIP table count is locked) */}
                 {(() => {
                   const matching = tablas.filter((t) => t.size === mesa.size);
-                  const hideCountPicker = Boolean(mesa.isVip && !isHostInLobby);
+                  const hideCountPicker = lockedVipTablasCount !== null;
                   return (
                     <>
                       {!hideCountPicker && (
                         <div className="grid grid-cols-4 gap-1.5 mb-3">
-                          {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
+                          {Array.from({ length: effectiveMaxTablas }, (_, i) => i + 1).map((qty) => {
                             const isDisabled = qty > matching.length;
                             const isActive = desiredTablasCount === qty;
                             return (
@@ -1882,6 +2275,15 @@ function MesaPage() {
                 id: mesa.id,
                 name: mesa.name,
                 isVip: mesa.isVip,
+                ...(mesa.isVip
+                  ? {
+                      sameTablesForAll: Boolean(mesa.sameTablesForAll),
+                      uniformTablesCount: mesa.uniformTablesCount,
+                      defaultTablesCount: mesa.perPlayer || 4,
+                      onToggleSameTablesForAll: handleToggleVipSameTablesForAll,
+                      onChangeUniformTablesCount: applyUniformVipTables,
+                    }
+                  : {}),
               }
             : null
         }

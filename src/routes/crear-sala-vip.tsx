@@ -382,6 +382,8 @@ function CrearSalaVipPage() {
         mode: rounds[0]?.mode || "normal",
         size,
         perPlayer,
+        sameTablesForAll: false,
+        uniformTablesCount: perPlayer,
         cost: 0,
         locked: false,
         password: "",
@@ -1033,7 +1035,7 @@ function CrearSalaVipPage() {
                         </span>
                       </div>
                       <p className="text-[11px] text-white/60">
-                        Los invitados elegirán con cuántas tablas jugar (hasta {perPlayer}) al aceptar tu enlace.
+                        Valor inicial por defecto. En el Pre-Lobby VIP podrás definir un mismo número de tablas para todos o elegir cuántas jugará cada invitado.
                       </p>
                       <div className="grid grid-cols-4 gap-1.5">
                         {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => (
@@ -1289,6 +1291,7 @@ function CrearSalaVipPage() {
                           isScheduled={room.isScheduled}
                           scheduledDate={room.scheduledDate}
                           scheduledTime={room.scheduledTime}
+                          defaultTablesCount={room.perPlayer || 4}
                           compact
                         />
                         <button

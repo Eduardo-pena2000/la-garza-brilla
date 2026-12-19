@@ -16,7 +16,11 @@ import {
   getCurrentUser,
   type UserAccount,
 } from "@/lib/auth";
-import { createVipInviteToken, saveVipInviteTokenToRoom } from "@/lib/vipInvites";
+import {
+  clampVipTablesCount,
+  createVipInviteToken,
+  saveVipInviteTokenToRoom,
+} from "@/lib/vipInvites";
 
 export interface FriendRecord {
   userKey: string;
@@ -48,6 +52,7 @@ export interface RoomInviteRecord {
   mesaName: string;
   isVip?: boolean;
   token?: string;
+  assignedTablesCount?: number;
   fromKey: string;
   fromName: string;
   createdAt: number;
@@ -872,7 +877,8 @@ export function subscribeFriendsPresence(
 
 export async function sendRoomInviteToFriend(
   friendKey: string,
-  room: { id: string; name: string; isVip?: boolean }
+  room: { id: string; name: string; isVip?: boolean },
+  options?: { assignedTablesCount?: number; friendName?: string }
 ): Promise<{ ok: boolean; error?: string }> {
   const me = getCurrentUser();
   if (!me?.email) {
@@ -885,9 +891,18 @@ export async function sendRoomInviteToFriend(
   await ensureAuthReady();
   const myKey = encodeEmailKey(me.email);
   let tokenId: string | undefined;
+  let assignedCount: number | undefined;
 
   if (room.isVip) {
-    const token = createVipInviteToken(me.email || me.name);
+    assignedCount =
+      typeof options?.assignedTablesCount === "number"
+        ? clampVipTablesCount(options.assignedTablesCount)
+        : undefined;
+    const token = createVipInviteToken(me.email || me.name, {
+      ...(typeof assignedCount === "number" ? { assignedTablesCount: assignedCount } : {}),
+      targetUserKey: friendKey,
+      ...(options?.friendName ? { targetName: options.friendName } : {}),
+    });
     await saveVipInviteTokenToRoom(room.id, token);
     tokenId = token.id;
   }
@@ -899,6 +914,7 @@ export async function sendRoomInviteToFriend(
     mesaName: room.name,
     isVip: Boolean(room.isVip),
     ...(tokenId ? { token: tokenId } : {}),
+    ...(typeof assignedCount === "number" ? { assignedTablesCount: assignedCount } : {}),
     fromKey: myKey,
     fromName: me.name,
     createdAt: Date.now(),

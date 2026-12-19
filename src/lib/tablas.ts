@@ -58,3 +58,65 @@ export function randomCards(size: Size): number[] {
   const pool = Array.from({ length: 54 }, (_, i) => i + 1);
   return shuffleArray(pool).slice(0, total);
 }
+
+/**
+ * Ensures the user has at least `requiredCount` boards matching `size`,
+ * preferring `preferredIds`, auto-generating and persisting any missing boards.
+ */
+export function ensureTablasForCount(
+  size: Size,
+  requiredCount: number,
+  preferredIds?: string[]
+): { allTablas: Tabla[]; selected: Tabla[]; createdAny: boolean } {
+  const count = Math.max(1, Math.min(MAX_TABLAS, Math.round(requiredCount) || 1));
+  const allTablas = loadTablas();
+  const matching = allTablas.filter((t) => t.size === size);
+  const selected: Tabla[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(preferredIds)) {
+    for (const id of preferredIds) {
+      if (selected.length >= count) break;
+      const found = matching.find((t) => t.id === id);
+      if (found && !seen.has(found.id)) {
+        seen.add(found.id);
+        selected.push(found);
+      }
+    }
+  }
+
+  for (const t of matching) {
+    if (selected.length >= count) break;
+    if (!seen.has(t.id)) {
+      seen.add(t.id);
+      selected.push(t);
+    }
+  }
+
+  let createdAny = false;
+  const updatedAll = [...allTablas];
+  while (selected.length < count) {
+    createdAny = true;
+    const created: Tabla = {
+      id:
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      size,
+      cards: randomCards(size),
+      createdAt: Date.now(),
+    };
+    selected.push(created);
+    updatedAll.unshift(created);
+  }
+
+  if (createdAny) {
+    saveTablas(updatedAll);
+  }
+
+  return {
+    allTablas: updatedAll,
+    selected: selected.slice(0, count),
+    createdAny,
+  };
+}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck, RefreshCw, AlertTriangle } from "lucide-react";
-import { get, ref } from "firebase/database";
+import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck, RefreshCw, AlertTriangle, LayoutGrid } from "lucide-react";
+import { get, ref, update } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { ensureAuthReady } from "@/lib/auth";
 import {
   buildVipInviteSharePayload,
+  clampVipTablesCount,
   createVipInviteToken,
   saveVipInviteTokenToRoom,
   type VipInviteToken,
@@ -19,6 +20,9 @@ interface VipInviteShareBarProps {
   isDraft?: boolean;
   compact?: boolean;
   createdBy?: string;
+  sameTablesForAll?: boolean;
+  uniformTablesCount?: number;
+  defaultTablesCount?: number;
   onTokenGenerated?: (token: VipInviteToken) => void;
 }
 
@@ -59,12 +63,24 @@ export function VipInviteShareBar({
   isDraft = false,
   compact = false,
   createdBy,
+  sameTablesForAll = false,
+  uniformTablesCount,
+  defaultTablesCount,
   onTokenGenerated,
 }: VipInviteShareBarProps) {
   const [copied, setCopied] = useState(false);
   const [issuedCount, setIssuedCount] = useState(0);
+  const [linkTablesCount, setLinkTablesCount] = useState<number>(() =>
+    clampVipTablesCount(uniformTablesCount ?? defaultTablesCount ?? 4)
+  );
+  const effectiveTablesCount = sameTablesForAll
+    ? clampVipTablesCount(uniformTablesCount ?? defaultTablesCount ?? 4)
+    : linkTablesCount;
+  const effectiveTablesCountRef = useRef(effectiveTablesCount);
+  effectiveTablesCountRef.current = effectiveTablesCount;
+
   const [currentToken, setCurrentToken] = useState<VipInviteToken>(() =>
-    createVipInviteToken(createdBy)
+    createVipInviteToken(createdBy, { assignedTablesCount: effectiveTablesCount })
   );
   const [tokenReady, setTokenReady] = useState<boolean>(isDraft);
   const [tokenError, setTokenError] = useState<string | null>(null);
@@ -120,7 +136,9 @@ export function VipInviteShareBar({
     setTokenError(null);
 
     if (isDraft || !roomId) {
-      const fresh = createVipInviteToken(createdBy);
+      const fresh = createVipInviteToken(createdBy, {
+        assignedTablesCount: effectiveTablesCountRef.current,
+      });
       setCurrentToken(fresh);
       setTokenReady(isDraft);
       if (isDraft) onTokenGenerated?.(fresh);
@@ -141,20 +159,34 @@ export function VipInviteShareBar({
           : [];
 
         if (unused.length > 0) {
-          setCurrentToken(unused[0]);
+          const existing = unused[0];
+          const desiredCount = effectiveTablesCountRef.current;
+          if (existing.assignedTablesCount !== desiredCount) {
+            const patched = { ...existing, assignedTablesCount: desiredCount };
+            setCurrentToken(patched);
+            void update(ref(database, `mesas/${roomId}/inviteTokens/${existing.id}`), {
+              assignedTablesCount: desiredCount,
+            }).catch(() => {});
+          } else {
+            setCurrentToken(existing);
+          }
           setTokenReady(true);
           setTokenError(null);
           setSaving(false);
           return;
         }
 
-        const fresh = createVipInviteToken(createdBy);
+        const fresh = createVipInviteToken(createdBy, {
+          assignedTablesCount: effectiveTablesCountRef.current,
+        });
         setCurrentToken(fresh);
         void persistToken(fresh);
       })
       .catch(() => {
         if (cancelled) return;
-        const fresh = createVipInviteToken(createdBy);
+        const fresh = createVipInviteToken(createdBy, {
+          assignedTablesCount: effectiveTablesCountRef.current,
+        });
         setCurrentToken(fresh);
         void persistToken(fresh);
       });
@@ -164,6 +196,19 @@ export function VipInviteShareBar({
     };
   }, [roomId, createdBy, isDraft, onTokenGenerated, persistToken]);
 
+  useEffect(() => {
+    setCurrentToken((prev) =>
+      prev.assignedTablesCount === effectiveTablesCount
+        ? prev
+        : { ...prev, assignedTablesCount: effectiveTablesCount }
+    );
+    if (!isDraft && roomId && tokenReady && currentToken.id) {
+      void update(ref(database, `mesas/${roomId}/inviteTokens/${currentToken.id}`), {
+        assignedTablesCount: effectiveTablesCount,
+      }).catch(() => {});
+    }
+  }, [effectiveTablesCount, isDraft, roomId, tokenReady, currentToken.id]);
+
   const previewPayload = buildVipInviteSharePayload({
     roomId,
     roomName: roomName || "Sala VIP La Garza",
@@ -171,10 +216,13 @@ export function VipInviteShareBar({
     isScheduled,
     scheduledDate,
     scheduledTime,
+    assignedTablesCount: effectiveTablesCount,
   });
 
   const rotateNextToken = useCallback(() => {
-    const nextToken = createVipInviteToken(createdBy);
+    const nextToken = createVipInviteToken(createdBy, {
+      assignedTablesCount: effectiveTablesCountRef.current,
+    });
     setCurrentToken(nextToken);
     setIssuedCount((c) => c + 1);
     setTokenReady(isDraft);
@@ -256,6 +304,46 @@ export function VipInviteShareBar({
           ? "Cada enlace funciona para 1 sola persona (1 clic). Al enviarlo o copiarlo se genera uno nuevo para el siguiente invitado."
           : "Cada enlace funciona para 1 sola persona (1 clic). Al compartirlo se genera automáticamente otro distinto."}
       </p>
+
+      {sameTablesForAll ? (
+        <div className="rounded-xl bg-amber-400/15 border border-amber-400/35 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-bold text-amber-100/85 flex items-center gap-1.5">
+            <LayoutGrid className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            Todas las invitaciones:
+          </span>
+          <span className="font-black text-amber-300">
+            {effectiveTablesCount} {effectiveTablesCount === 1 ? "tabla" : "tablas"}
+          </span>
+        </div>
+      ) : (
+        <div className="rounded-xl bg-black/35 border border-amber-400/25 p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="font-black uppercase tracking-wider text-amber-200 flex items-center gap-1">
+              <LayoutGrid className="w-3 h-3 text-amber-300" />
+              Tablas para este invitado:
+            </span>
+            <span className="font-black text-amber-300">
+              {linkTablesCount} {linkTablesCount === 1 ? "tabla" : "tablas"}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
+            {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => (
+              <button
+                key={qty}
+                type="button"
+                onClick={() => setLinkTablesCount(qty)}
+                className={`py-1 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                  linkTablesCount === qty
+                    ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                    : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                }`}
+              >
+                {qty}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {tokenError && (
         <div className="rounded-xl bg-red-500/15 border border-red-400/40 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-red-200">

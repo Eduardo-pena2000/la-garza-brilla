@@ -28,6 +28,7 @@ import { setPresenceActivity } from "@/lib/friends";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
+  ensureTablasForCount,
   loadTablas,
   MAX_TABLAS,
   shuffleArray as shuffle,
@@ -35,6 +36,7 @@ import {
   type Size,
   type Tabla,
 } from "@/lib/tablas";
+import { resolveVipAssignedTablesCount } from "@/lib/vipInvites";
 import {
   findBestWinningTabla,
   resolveVipTieBreak,
@@ -82,6 +84,7 @@ export interface PlayerGameSession {
   botActive?: boolean;
   disconnectedAt?: number;
   tablesCount?: number;
+  assignedTablesCount?: number;
   tablas?: Tabla[];
   marked?: string[];
   marker?: string;
@@ -99,6 +102,7 @@ interface Mesa {
   isVip?: boolean; hostVip?: boolean; hostEmail?: string; isScheduled?: boolean; scheduledDate?: string; scheduledTime?: string;
   rounds?: any[]; currentRound?: number; roundNonce?: number;
   whitelistOnly?: boolean; registeredPlayers?: { id?: string; name: string; email?: string; status?: string }[];
+  sameTablesForAll?: boolean; uniformTablesCount?: number;
   hostLeft?: boolean;
   roundPaidPlayers?: Record<string, number>;
   introStartedAt?: number;
@@ -656,8 +660,23 @@ function JugarPage() {
             // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
             setTablasActivas((prev) => {
               if (prev.length > 0) return prev;
+              const curKey = playerKeyRef.current;
+              const curName = userNameRef.current;
+              const resolvedIdentity = resolveRoomIdentity(id, data);
+              const assignedCount = data.isVip
+                ? resolveVipAssignedTablesCount({
+                    mesa: data,
+                    playerKey: curKey,
+                    email: resolvedIdentity.email,
+                    isHost: resolvedIdentity.isHost,
+                  })
+                : null;
               const roomLimit = Math.max(1, Math.min(MAX_TABLAS, Number(data.perPlayer) || MAX_TABLAS));
+              const effectiveLimit = data.isVip
+                ? Math.max(roomLimit, assignedCount || 0)
+                : roomLimit;
               const allTablas = loadTablas().filter((t) => t.size === data.size);
+              let initialSelected: Tabla[] = [];
               try {
                 const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
                 if (savedSelected) {
@@ -665,17 +684,35 @@ function JugarPage() {
                   const selected = ids
                     .map((tid) => allTablas.find((t) => t.id === tid))
                     .filter((t): t is Tabla => Boolean(t && t.size === data.size));
-                  if (selected.length >= 1) return selected.slice(0, roomLimit);
+                  if (selected.length >= 1) initialSelected = selected.slice(0, effectiveLimit);
                 }
               } catch {}
-              const curKey = playerKeyRef.current;
-              const curName = userNameRef.current;
-              const remoteTablas = data.players?.[curKey]?.tablas || data.players?.[curName]?.tablas;
-              if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
-                const sizeMatched = remoteTablas.filter((t: Tabla) => t && t.size === data.size);
-                if (sizeMatched.length > 0) return sizeMatched.slice(0, roomLimit);
+              if (initialSelected.length === 0) {
+                const remoteTablas = data.players?.[curKey]?.tablas || data.players?.[curName]?.tablas;
+                if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
+                  const sizeMatched = remoteTablas.filter((t: Tabla) => t && t.size === data.size);
+                  if (sizeMatched.length > 0) initialSelected = sizeMatched.slice(0, effectiveLimit);
+                }
               }
-              return allTablas.slice(0, Math.min(allTablas.length, 1));
+              if (initialSelected.length === 0) {
+                initialSelected = allTablas.slice(0, Math.min(allTablas.length, 1));
+              }
+              if (assignedCount !== null && initialSelected.length !== assignedCount) {
+                const ensured = ensureTablasForCount(
+                  data.size,
+                  assignedCount,
+                  initialSelected.map((t) => t.id)
+                );
+                try {
+                  localStorage.setItem(
+                    `garza:selectedTablas:${id}`,
+                    JSON.stringify(ensured.selected.map((t) => t.id))
+                  );
+                  localStorage.setItem(`garza:vip_chosen_count:${id}`, String(assignedCount));
+                } catch {}
+                return ensured.selected;
+              }
+              return initialSelected;
             });
           } else {
             setMesa(null);
@@ -732,6 +769,31 @@ function JugarPage() {
 
   const isVipAuthorized = roomIdentity.isVipMember;
   const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
+  const lockedVipTablasCount = useMemo(() => {
+    if (!mesa?.isVip) return null;
+    const resolved = resolveVipAssignedTablesCount({
+      mesa,
+      playerKey,
+      email: myEmail,
+      isHost,
+    });
+    if (resolved !== null) return resolved;
+    if (!isHost && typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem(`garza:vip_chosen_count:${id}`);
+        if (raw) {
+          const parsed = parseInt(raw, 10);
+          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_TABLAS) {
+            return parsed;
+          }
+        }
+      } catch {}
+    }
+    return null;
+  }, [mesa, playerKey, myEmail, isHost, id]);
+  const effectiveMaxTablas = mesa?.isVip
+    ? Math.max(roomMaxTablas, lockedVipTablasCount || 0, MAX_TABLAS)
+    : roomMaxTablas;
   const isNotWhitelisted = useMemo(() => {
     if (!mesa || isHost || !mesa.whitelistOnly || !mesa.registeredPlayers) return false;
     const regList = Array.isArray(mesa.registeredPlayers)
@@ -1678,16 +1740,14 @@ function JugarPage() {
   function openChangeTablasModal() {
     if (isGameActive || !mesa) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
-    const savedVipRaw =
-      typeof window !== "undefined" ? localStorage.getItem(`garza:vip_chosen_count:${id}`) : null;
     const lockedCount =
-      mesa.isVip && !isHost && savedVipRaw
-        ? Math.max(1, Math.min(roomMaxTablas, matching.length || 1, parseInt(savedVipRaw, 10) || 1))
+      lockedVipTablasCount !== null
+        ? Math.max(1, Math.min(effectiveMaxTablas, matching.length || 1, lockedVipTablasCount))
         : null;
     let currentIds = tablasActivas
       .filter((t) => t.size === mesa.size)
       .map((t) => t.id)
-      .slice(0, roomMaxTablas);
+      .slice(0, effectiveMaxTablas);
     if (lockedCount !== null) {
       if (currentIds.length > lockedCount) {
         currentIds = currentIds.slice(0, lockedCount);
@@ -1701,16 +1761,16 @@ function JugarPage() {
     }
     setDraftSelectedTablaIds(currentIds);
     setDraftTablasCount(
-      lockedCount !== null ? lockedCount : Math.max(1, Math.min(roomMaxTablas, currentIds.length || 1))
+      lockedCount !== null ? lockedCount : Math.max(1, Math.min(effectiveMaxTablas, currentIds.length || 1))
     );
     setActiveModal("tablas");
   }
 
   function handleDraftCountChange(qty: number) {
     if (!mesa) return;
-    if (mesa.isVip && !isHost) return;
+    if (lockedVipTablasCount !== null) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
-    const maxSelectable = Math.min(roomMaxTablas, matching.length);
+    const maxSelectable = Math.min(effectiveMaxTablas, matching.length);
     if (qty < 1 || qty > maxSelectable) return;
     setDraftTablasCount(qty);
     setDraftSelectedTablaIds((prev) => {
@@ -1739,7 +1799,7 @@ function JugarPage() {
     const picked = draftSelectedTablaIds
       .map((tid) => matching.find((t) => t.id === tid))
       .filter((t): t is Tabla => Boolean(t && t.size === mesa.size));
-    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > roomMaxTablas) return;
+    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > effectiveMaxTablas) return;
 
     setTablasActivas(picked);
     setMarked(new Set());
@@ -2948,7 +3008,7 @@ function JugarPage() {
                         ) : (
                           (() => {
                             const matching = loadTablas().filter((t) => t.size === mesa.size);
-                            const hideVipCountPicker = Boolean(mesa.isVip && !isHost);
+                            const hideVipCountPicker = lockedVipTablasCount !== null;
                             return (
                               <div className="flex flex-col gap-4">
                                 {!hideVipCountPicker && (
@@ -2958,11 +3018,11 @@ function JugarPage() {
                                         1. ¿Con cuántas tablas quieres jugar?
                                       </span>
                                       <span className="text-[11px] font-bold text-amber-300">
-                                        Máx. {roomMaxTablas} (tienes {matching.length})
+                                        Máx. {effectiveMaxTablas} (tienes {matching.length})
                                       </span>
                                     </div>
                                     <div className="grid grid-cols-4 gap-1.5">
-                                      {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
+                                      {Array.from({ length: effectiveMaxTablas }, (_, i) => i + 1).map((qty) => {
                                         const isDisabled = qty > matching.length;
                                         const isSelected = draftTablasCount === qty;
                                         return (

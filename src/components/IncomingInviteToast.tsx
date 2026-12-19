@@ -89,7 +89,7 @@ export function IncomingInviteToast() {
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span
                 className={`text-[10px] font-black uppercase tracking-wider ${
                   activeInvite.isVip ? "text-amber-300" : "text-cyan-300"
@@ -97,6 +97,12 @@ export function IncomingInviteToast() {
               >
                 {activeInvite.isVip ? "Invitación Sala VIP" : "Invitación a Mesa"}
               </span>
+              {activeInvite.isVip && typeof activeInvite.assignedTablesCount === "number" && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-200 text-[10px] font-black">
+                  {activeInvite.assignedTablesCount}{" "}
+                  {activeInvite.assignedTablesCount === 1 ? "tabla" : "tablas"}
+                </span>
+              )}
             </div>
             <p className="text-sm font-bold text-white leading-snug truncate mt-0.5">
               {activeInvite.fromName} te invita a{" "}
