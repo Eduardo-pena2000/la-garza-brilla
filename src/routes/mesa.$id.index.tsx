@@ -3,7 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { database } from "@/lib/firebase";
 import { onValue, ref, update, remove, onDisconnect, set, runTransaction, get } from "firebase/database";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
-import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { extractRegisteredIds, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { verifyRoomPassword } from "@/lib/security";
 import {
   ArrowLeft,
   Users,
@@ -47,6 +48,7 @@ import {
   loadTablas,
   MAX_TABLAS,
   randomCards,
+  saveTablas,
   shuffleArray as shuffleCards,
   TABLAS_KEY,
   type Mode,
@@ -61,9 +63,10 @@ import {
 } from "@/lib/vipInvites";
 
 export const Route = createFileRoute("/mesa/$id/")({
-  validateSearch: (search: Record<string, unknown>): { invite?: string; token?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { invite?: string; token?: string; friendInvite?: string } => ({
     invite: typeof search.invite === "string" ? search.invite : undefined,
     token: typeof search.token === "string" ? search.token : undefined,
+    friendInvite: typeof search.friendInvite === "string" ? search.friendInvite : undefined,
   }),
   head: () => ({
     meta: [
@@ -257,8 +260,9 @@ function MesaPage() {
     return raw.filter((r): r is VipRound => Boolean(r && typeof r === "object"));
   }, [mesa?.rounds]);
   const alreadyInPlayers = Boolean(mesa?.players?.[myPlayerKey]);
+  const isFriendInviteBypass = search.friendInvite === "1";
   const needsPrivatePassword = Boolean(
-    mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom
+    mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom && !isFriendInviteBypass
   );
   const isRoomFull = Boolean(
     mesa && !mesa.isVip && !isHostInLobby && !alreadyInPlayers && playersList.length >= (mesa.maxPlayers || 16)
@@ -367,16 +371,16 @@ function MesaPage() {
     }
   }, [mesa?.status, mesa?.winner, mesa?.id, mesa?.isVip, isRegisteredVipMember, needsPrivatePassword, isRoomFull, navigate]);
 
+  const isGameAlreadyActiveInLobby = Boolean(
+    mesa?.status === "en-juego" && (mesa?.drawnIdx ?? -1) >= 0 && !mesa?.winner
+  );
+
   // Register player in room (only when inside the lobby and authorized)
   useEffect(() => {
     if (inviteState !== "in_lobby") return;
     if (mesa?.isVip && !isRegisteredVipMember) return;
     if (needsPrivatePassword || isRoomFull) return;
     if (mesa && myName && id) {
-      const isGameAlreadyActive = Boolean(
-        mesa.status === "en-juego" && (mesa.drawnIdx ?? -1) >= 0 && !mesa.winner
-      );
-
       let savedIds: string[] = [];
       try {
         const raw = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -395,40 +399,49 @@ function MesaPage() {
           : matching.slice(0, 1);
 
       const playerRef = ref(database, `mesas/${id}/players/${myPlayerKey}`);
+      const boardRef = ref(database, `mesa_boards/${id}/${myPlayerKey}`);
       update(playerRef, {
         id: myPlayerKey,
         name: myName,
-        role: isGameAlreadyActive ? "spectator" : (isHostInLobby ? "host" : "guest"),
-        status: isGameAlreadyActive ? "spectator" : "active",
+        role: isGameAlreadyActiveInLobby ? "spectator" : (isHostInLobby ? "host" : "guest"),
+        status: isGameAlreadyActiveInLobby ? "spectator" : "active",
         ready: true,
         ...(picked.length > 0 ? { tablesCount: picked.length } : {}),
         ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
       }).catch(() => {});
 
-      if (!isGameAlreadyActive && picked.length > 0) {
-        set(ref(database, `mesa_boards/${id}/${myPlayerKey}`), {
+      const nextPlayersCount = mesa.players?.[myPlayerKey]
+        ? Object.keys(mesa.players).length
+        : Object.keys(mesa.players || {}).length + 1;
+      patchMesaIndex(id, { playersCount: nextPlayersCount });
+
+      if (!isGameAlreadyActiveInLobby && picked.length > 0) {
+        set(boardRef, {
           tablas: picked,
           updatedAt: Date.now(),
         }).catch(() => {});
       }
 
-      if (!isGameAlreadyActive) {
+      if (!isGameAlreadyActiveInLobby) {
         try {
           localStorage.setItem(`garza:registered:${id}`, "true");
           sessionStorage.setItem(`garza:registered:${id}`, "true");
         } catch {}
       }
 
-      // En el lobby de salas normales, si el jugador cierra la ventana antes de iniciar, se limpia su lugar
-      // (nunca eliminamos la sala entera en onDisconnect para evitar cortes al refrescar o cambiar a WhatsApp).
+      // En el lobby de salas normales, si el jugador cierra la ventana antes de iniciar, se limpia su lugar y tabla
       let discRef: any = null;
+      let discBoardRef: any = null;
       if (!mesa.isVip && mesa.status === "abierta") {
         discRef = onDisconnect(playerRef);
         discRef.remove();
+        discBoardRef = onDisconnect(boardRef);
+        discBoardRef.remove();
       }
 
       return () => {
         if (discRef) discRef.cancel();
+        if (discBoardRef) discBoardRef.cancel();
       };
     }
   }, [
@@ -438,8 +451,7 @@ function MesaPage() {
     id,
     mesa?.host,
     mesa?.status,
-    mesa?.drawnIdx,
-    mesa?.winner,
+    isGameAlreadyActiveInLobby,
     mesa?.isVip,
     mesa?.size,
     myPlayerKey,
@@ -596,19 +608,25 @@ function MesaPage() {
         updatedAll.unshift(created);
       }
       if (updatedAll.length !== allUserTablas.length) {
-        try {
-          localStorage.setItem(TABLAS_KEY, JSON.stringify(updatedAll));
-          setTablas(updatedAll);
-        } catch {}
+        saveTablas(updatedAll);
+        setTablas(updatedAll);
       }
       const picked = matching.slice(0, chosenCount);
+      const isMidRound = Boolean(
+        mesa.status === "en-juego" &&
+          !mesa.winner &&
+          typeof mesa.drawnIdx === "number" &&
+          mesa.drawnIdx >= 0
+      );
 
       try {
         if (roomIdentity.isInviteSelfTest) {
           sessionStorage.setItem(`garza:vip_accepted:${id}`, "true");
         }
-        localStorage.setItem(`garza:registered:${id}`, "true");
-        sessionStorage.setItem(`garza:registered:${id}`, "true");
+        if (!isMidRound) {
+          localStorage.setItem(`garza:registered:${id}`, "true");
+          sessionStorage.setItem(`garza:registered:${id}`, "true");
+        }
         localStorage.setItem(`garza:vip_chosen_count:${id}`, String(chosenCount));
         localStorage.setItem(`garza:selectedTablas:${id}`, JSON.stringify(picked.map((t) => t.id)));
       } catch {}
@@ -616,8 +634,8 @@ function MesaPage() {
       await update(ref(database, `mesas/${id}/players/${myPlayerKey}`), {
         id: myPlayerKey,
         name: myName,
-        role: "guest",
-        status: "active",
+        role: isMidRound ? "spectator" : "guest",
+        status: isMidRound ? "spectator" : "active",
         tablesCount: picked.length,
         ready: true,
         ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
@@ -627,6 +645,12 @@ function MesaPage() {
         tablas: picked,
         updatedAt: Date.now(),
       }).catch(() => {});
+
+      const latestReg = normalizeRegisteredPlayers(txResult.snapshot.val()?.registeredPlayers);
+      patchMesaIndex(id, {
+        registeredCount: latestReg.length,
+        registeredIds: extractRegisteredIds(latestReg),
+      });
 
       const targetTs = mesa.isScheduled
         ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
@@ -705,6 +729,7 @@ function MesaPage() {
     if (!mesa || mesa.isVip) return;
     try {
       await update(ref(database, `mesas/${id}`), { mode: newMode });
+      patchMesaIndex(id, { mode: newMode });
       setIsChangingMode(false);
     } catch (e) {
       console.error(e);
@@ -943,9 +968,10 @@ function MesaPage() {
               </p>
             </div>
             <form
-              onSubmit={(e) => {
+              onSubmit={async (e) => {
                 e.preventDefault();
-                if (privatePwdInput === mesa.password) {
+                const ok = await verifyRoomPassword(mesa.id, privatePwdInput, mesa.password);
+                if (ok) {
                   setPrivatePwdError("");
                   setUnlockedPrivateRoom(true);
                 } else {
@@ -1122,20 +1148,16 @@ function MesaPage() {
                     <>
                       <div className="grid grid-cols-4 gap-1.5">
                         {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
-                          const disabled = matchingCount > 0 && qty > matchingCount;
                           const active = inviteTablasCount === qty;
                           return (
                             <button
                               key={qty}
                               type="button"
-                              disabled={disabled}
                               onClick={() => setInviteTablasCount(qty)}
                               className={`py-2 rounded-xl text-xs font-black border transition cursor-pointer ${
-                                disabled
-                                  ? "bg-white/5 border-white/5 text-white/25 opacity-40 cursor-not-allowed"
-                                  : active
-                                    ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                                    : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                                active
+                                  ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                  : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
                               }`}
                             >
                               {qty}
@@ -1143,9 +1165,9 @@ function MesaPage() {
                           );
                         })}
                       </div>
-                      {matchingCount === 0 && (
+                      {inviteTablasCount > matchingCount && (
                         <p className="text-[10px] text-amber-200/80">
-                          Al aceptar podrás crear tus tablas {mesa.size} en el menú.
+                          Si te faltan tablas {mesa.size}, se generarán automáticamente al aceptar.
                         </p>
                       )}
                     </>
@@ -1866,6 +1888,15 @@ function MesaPage() {
         onOpenAuth={() => {
           setShowFriendsModal(false);
           setShowInviteAuthModal(true);
+        }}
+      />
+      <EmailAuthModal
+        open={showInviteAuthModal}
+        initialTab="register"
+        onClose={() => setShowInviteAuthModal(false)}
+        onSuccess={() => {
+          setShowInviteAuthModal(false);
+          setAuthVersion((v) => v + 1);
         }}
       />
     </BrandBackground>

@@ -29,13 +29,20 @@ import {
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
-import { ref, push, set, onValue, query, limitToLast } from "firebase/database";
+import { ref, push, set, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { loadTablas, randomCards, TABLAS_KEY } from "@/lib/tablas";
+import { loadTablas, randomCards, saveTablas } from "@/lib/tablas";
+
+function formatLocalDateISO(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 export const Route = createFileRoute("/crear-sala-vip")({
   head: () => ({
@@ -149,7 +156,7 @@ function CrearSalaVipPage() {
   const [scheduledDate, setScheduledDate] = useState(() => {
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split("T")[0];
+    return formatLocalDateISO(tomorrow);
   });
   const [scheduledTime, setScheduledTime] = useState("20:00");
   const [maxPlayers, setMaxPlayers] = useState(16);
@@ -219,19 +226,21 @@ function CrearSalaVipPage() {
 
     ensureAuthReady().then(() => {
       if (!active) return;
-      const mesasRef = query(ref(database, "mesas"), limitToLast(80));
+      const mesasRef = query(ref(database, "mesas_index"), orderByChild("isVip"), equalTo(true));
       unsubscribe = onValue(
         mesasRef,
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
             const myKey = getPlayerSessionKey();
+            const hostEmailKey = hostEmail ? encodeEmailKey(hostEmail) : "";
             const list = Object.values(data)
               .filter(
                 (m: any) =>
                   m &&
                   m.isVip &&
                   ((hostEmail && m.hostEmail && String(m.hostEmail).trim().toLowerCase() === hostEmail) ||
+                    (hostEmailKey && m.hostEmailKey === hostEmailKey) ||
                     (myKey && m.hostKey === myKey))
               )
               .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -414,9 +423,7 @@ function CrearSalaVipPage() {
       }
       const hostSelected = matchingHostTablas.slice(0, perPlayer);
       if (updatedTablas.length !== existingTablas.length) {
-        try {
-          localStorage.setItem(TABLAS_KEY, JSON.stringify(updatedTablas));
-        } catch {}
+        saveTablas(updatedTablas);
       }
       await set(ref(database, `mesa_boards/${mesaId}/${hostKey}`), {
         tablas: hostSelected,
@@ -723,7 +730,7 @@ function CrearSalaVipPage() {
                                 type="date"
                                 value={scheduledDate}
                                 onChange={(e) => setScheduledDate(e.target.value)}
-                                min={new Date().toISOString().split("T")[0]}
+                                min={formatLocalDateISO(new Date())}
                                 className="w-full rounded-xl bg-white/10 px-3 py-2.5 text-xs font-bold text-white border border-white/15 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
                               />
                             </div>
@@ -1238,31 +1245,41 @@ function CrearSalaVipPage() {
                         <div className="rounded-xl bg-white/5 p-2 border border-white/5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Invitados</div>
                           <div className="text-sm font-black text-amber-300">
-                            {room.registeredPlayers?.length || 0}
+                            {room.registeredCount ?? room.registeredPlayers?.length ?? 0}
                           </div>
                         </div>
                         <div className="rounded-xl bg-white/5 p-2 border border-white/5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Rondas</div>
-                          <div className="text-sm font-black text-white">{room.rounds?.length || 1}</div>
+                          <div className="text-sm font-black text-white">
+                            {room.roundsCount ?? room.rounds?.length ?? 1}
+                          </div>
                         </div>
                       </div>
 
                       {/* Compact Horizontal Round Summary Chips */}
-                      {Array.isArray(room.rounds) && room.rounds.length > 0 && (
-                        <div className="flex gap-1.5 overflow-x-auto pb-1 mb-3 scrollbar-hide">
-                          {room.rounds.map((r: VipRound, idx: number) => {
-                            const meta = getModeMeta(r.mode);
-                            return (
-                              <span
-                                key={r.id || idx}
-                                className="shrink-0 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[10px] font-bold text-white/85"
-                              >
-                                <strong className="text-amber-300">R{r.roundNum || idx + 1}:</strong> {meta.label} · {r.prize || "—"}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
+                      {(() => {
+                        const summaryList = Array.isArray(room.roundsSummary)
+                          ? room.roundsSummary
+                          : Array.isArray(room.rounds)
+                          ? room.rounds
+                          : [];
+                        if (summaryList.length === 0) return null;
+                        return (
+                          <div className="flex gap-1.5 overflow-x-auto pb-1 mb-3 scrollbar-hide">
+                            {summaryList.map((r: any, idx: number) => {
+                              const meta = getModeMeta(r.mode);
+                              return (
+                                <span
+                                  key={r.id || idx}
+                                  className="shrink-0 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[10px] font-bold text-white/85"
+                                >
+                                  <strong className="text-amber-300">R{r.roundNum || idx + 1}:</strong> {meta.label} · {r.prize || "—"}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
 
                       {/* Action buttons */}
                       <div className="space-y-2.5">

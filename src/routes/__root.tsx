@@ -12,8 +12,8 @@ import { useEffect, type ReactNode } from "react";
 import { FloatingMatchCountdown } from "@/components/FloatingMatchCountdown";
 import { IncomingInviteToast } from "@/components/IncomingInviteToast";
 import { initPurchases, checkVipStatus } from "@/lib/purchases";
-import { getCurrentUser, encodeEmailKey, ensureAuthSession, cleanupStaleGuestDataIfNeeded } from "@/lib/auth";
-import { hydrateUserFromCloud } from "@/lib/economy";
+import { getCurrentUser, encodeEmailKey, ensureAuthSession, cleanupStaleGuestDataIfNeeded, logoutUser } from "@/lib/auth";
+import { claimPendingPayouts, hydrateUserFromCloud } from "@/lib/economy";
 import { ensureUserSocialProfile, startPresenceTracking } from "@/lib/friends";
 
 import appCss from "../styles.css?url";
@@ -134,7 +134,7 @@ function RootComponent() {
     // Only clear storage if explicitly requested via query param ?reset=1
     try {
       if (typeof window !== "undefined" && window.location.search.includes("reset=1")) {
-        localStorage.clear();
+        logoutUser();
       }
     } catch {
       /* ignore */
@@ -146,6 +146,7 @@ function RootComponent() {
         const current = getCurrentUser();
         if (current?.email) {
           ensureUserSocialProfile(current).catch(() => {});
+          claimPendingPayouts().catch(() => {});
           startPresenceTracking();
         }
       } catch {

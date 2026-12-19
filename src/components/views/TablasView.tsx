@@ -1,25 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
-import { DECK, getCard } from "@/lib/deck";
-import { getThemedCard, getEquippedDeckSkin } from "@/lib/deckSkins";
-import { Plus, Trash2, CheckCircle, RefreshCcw, LayoutGrid, X, Pencil, ArrowLeft, Sparkles, Pointer, ChevronRight } from "lucide-react";
+import { DECK } from "@/lib/deck";
+import { getThemedCard } from "@/lib/deckSkins";
+import { Plus, Trash2, CheckCircle, LayoutGrid, X, Pencil, ArrowLeft, Sparkles, Pointer, ChevronRight } from "lucide-react";
 import { createPortal } from "react-dom";
 import { CardTile, TablaPreview } from "@/components/TablaPreview";
-import { loadTablas, saveTablas, randomCards, type Size, type Tabla } from "@/lib/tablas";
+import { loadTablas, saveTablas, randomCards, type Tabla } from "@/lib/tablas";
 
 export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, navigateToMenu?: () => void }) {
   const [tablas, setTablas] = useState<Tabla[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [creationMode, setCreationMode] = useState<"none" | "choose" | "custom">("none");
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [deckSkin, setDeckSkin] = useState(() => getEquippedDeckSkin());
 
   const isTutorial = tablas.length === 0;
 
   useEffect(() => {
     setTablas(loadTablas());
-    const handleDeckUpdate = () => setDeckSkin(getEquippedDeckSkin());
-    window.addEventListener("garza:deck-updated", handleDeckUpdate);
-    return () => window.removeEventListener("garza:deck-updated", handleDeckUpdate);
   }, []);
 
   const filtered = useMemo(
@@ -56,14 +52,6 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
     setTablas(updated);
     saveTablas(updated);
     setSelected(null);
-  }
-
-  function shuffleTabla(id: string) {
-    const updated = tablas.map((t) =>
-      t.id === id ? { ...t, cards: randomCards(t.size) } : t,
-    );
-    setTablas(updated);
-    saveTablas(updated);
   }
 
   const selectedTabla = tablas.find((t) => t.id === selected) ?? null;

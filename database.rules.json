@@ -2,9 +2,9 @@
   "rules": {
     "users": {
       "$userId": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'email', 'name']) && !newData.hasChild('password') && (!newData.hasChild('coins') || (newData.child('coins').isNumber() && newData.child('coins').val() >= 0)))"
+        ".read": "auth != null && (!data.exists() || data.child('id').val() == auth.uid)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((!data.exists() && newData.child('id').val() == auth.uid) || (data.exists() && data.child('id').val() == auth.uid && (!newData.exists() || newData.child('id').val() == auth.uid)))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'email', 'name']) && !newData.hasChild('password') && newData.child('name').isString() && newData.child('name').val().length <= 32 && (!newData.hasChild('coins') || (newData.child('coins').isNumber() && newData.child('coins').val() >= 0)))"
       }
     },
     "mesas": {
@@ -12,7 +12,7 @@
       ".indexOn": ["status", "createdAt", "isVip"],
       "$mesaId": {
         ".write": "auth != null",
-        ".validate": "!newData.exists() || newData.hasChildren(['id', 'name', 'host', 'createdAt'])",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'host', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 80 && (!newData.hasChild('maxPlayers') || (newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 1 && newData.child('maxPlayers').val() <= 64)) && (!newData.hasChild('cost') || (newData.child('cost').isNumber() && newData.child('cost').val() >= 0 && newData.child('cost').val() <= 100000)))",
         "drawnIdx": {
           ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 54"
         },
@@ -42,47 +42,69 @@
       "$mesaId": {
         ".read": "auth != null",
         ".write": "auth != null",
-        ".indexOn": ["timestamp"]
+        ".indexOn": ["timestamp"],
+        "$msgId": {
+          ".validate": "!newData.exists() || (newData.hasChildren(['sender', 'timestamp']) && newData.child('sender').isString() && newData.child('sender').val().length <= 40 && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 500)))"
+        }
       }
     },
     "usernames": {
       "$usernameKey": {
         ".read": "auth != null",
-        ".write": "auth != null",
-        ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name'])"
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
+        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('name').isString() && newData.child('name').val().length >= 3 && newData.child('name').val().length <= 24)"
       }
     },
     "friend_codes": {
       "$code": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name'])"
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
+        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('name').isString() && newData.child('name').val().length <= 32)"
       }
     },
     "friends": {
       "$userKey": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        "$friendKey": {
+          ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name', 'addedAt'])"
+        }
       }
     },
     "friend_requests": {
       "$userKey": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".indexOn": ["createdAt"]
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".indexOn": ["createdAt"],
+        "$senderKey": {
+          ".validate": "!newData.exists() || newData.hasChildren(['fromKey', 'fromName', 'createdAt'])"
+        }
       }
     },
     "presence": {
       "$userKey": {
-        ".read": "auth != null",
-        ".write": "auth != null"
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
+        ".validate": "!newData.exists() || (newData.hasChild('state') && (newData.child('state').val() == 'offline' || newData.child('state').val() == 'menu' || newData.child('state').val() == 'lobby' || newData.child('state').val() == 'jugando'))"
       }
     },
     "room_invites": {
       "$userKey": {
-        ".read": "auth != null",
-        ".write": "auth != null",
-        ".indexOn": ["createdAt"]
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".indexOn": ["createdAt"],
+        "$inviteId": {
+          ".validate": "!newData.exists() || newData.hasChildren(['id', 'mesaId', 'mesaName', 'fromKey', 'fromName', 'createdAt'])"
+        }
+      }
+    },
+    "pending_payouts": {
+      "$userKey": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        "$payoutId": {
+          ".validate": "!newData.exists() || (newData.hasChildren(['id', 'mesaId', 'amount', 'timestamp']) && newData.child('amount').isNumber() && newData.child('amount').val() > 0 && newData.child('amount').val() <= 50000)"
+        }
       }
     }
   }

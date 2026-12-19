@@ -73,52 +73,27 @@ export function parseScheduledTimestamp(
   return Number.isNaN(target) ? null : target;
 }
 
-export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
-}
-
-export async function lookupRegisteredAccountByEmail(
-  email: string
-): Promise<{ name: string; email: string } | null> {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!isValidEmail(cleanEmail)) return null;
-
-  try {
-    await ensureAuthReady();
-    const snapshot = await get(ref(database, `users/${encodeEmailKey(cleanEmail)}`));
-    if (snapshot.exists()) {
-      const data = snapshot.val();
-      if (data && typeof data === "object") {
-        return {
-          name: (typeof data.name === "string" && data.name.trim()) || cleanEmail.split("@")[0],
-          email: cleanEmail,
-        };
-      }
-    }
-  } catch {
-    // ignore
-  }
-
-  return null;
-}
-
 export function isUserPartOfVipMesa(
   mesa: any,
   userEmail: string,
   _userName?: string
 ): { matched: boolean; isHost: boolean; playerRecord?: VipRegisteredPlayer } {
   const lowerEmail = userEmail.trim().toLowerCase();
+  const lowerEmailKey = lowerEmail ? encodeEmailKey(lowerEmail) : "";
   const myKey = getPlayerSessionKey(mesa?.id);
 
   const isLocalHost =
     typeof window !== "undefined" &&
     Boolean(mesa?.id) &&
     localStorage.getItem(`garza:host:${mesa.id}`) === "true" &&
-    (!mesa?.hostEmail || (lowerEmail && String(mesa.hostEmail).trim().toLowerCase() === lowerEmail));
+    ((!mesa?.hostEmail && !mesa?.hostEmailKey) ||
+      (lowerEmail && String(mesa.hostEmail || "").trim().toLowerCase() === lowerEmail) ||
+      (lowerEmailKey && mesa?.hostEmailKey === lowerEmailKey));
 
   const isHost = Boolean(
     isLocalHost ||
       (lowerEmail && mesa?.hostEmail && String(mesa.hostEmail).trim().toLowerCase() === lowerEmail) ||
+      (lowerEmailKey && mesa?.hostEmailKey && mesa.hostEmailKey === lowerEmailKey) ||
       (mesa?.hostKey && mesa.hostKey === myKey)
   );
 
@@ -133,8 +108,16 @@ export function isUserPartOfVipMesa(
     return false;
   });
 
+  const matchedInIds =
+    Array.isArray(mesa?.registeredIds) &&
+    mesa.registeredIds.some(
+      (entry: unknown) =>
+        typeof entry === "string" &&
+        (entry === myKey || (lowerEmailKey && entry === lowerEmailKey))
+    );
+
   return {
-    matched: Boolean(isHost || playerRecord),
+    matched: Boolean(isHost || playerRecord || matchedInIds),
     isHost,
     playerRecord,
   };

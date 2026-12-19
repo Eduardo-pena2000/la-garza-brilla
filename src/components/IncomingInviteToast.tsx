@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useRouter } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { Crown, Gamepad2, X } from "lucide-react";
 import { getCurrentUser } from "@/lib/auth";
 import {
@@ -36,8 +36,9 @@ export function IncomingInviteToast() {
     };
   }, []);
 
-  const currentPath =
-    typeof window !== "undefined" ? window.location.pathname : "";
+  const currentPath = useRouterState({
+    select: (s) => s.location.pathname,
+  });
 
   const activeInvite = invites.find(
     (inv) => !currentPath.startsWith(`/mesa/${inv.mesaId}`)
@@ -46,14 +47,15 @@ export function IncomingInviteToast() {
   if (!activeInvite) return null;
 
   const handleJoin = async () => {
-    await dismissRoomInvite(activeInvite.id);
     const targetUrl =
       activeInvite.isVip && activeInvite.token
         ? `/mesa/${activeInvite.mesaId}?invite=1&token=${encodeURIComponent(activeInvite.token)}`
-        : `/mesa/${activeInvite.mesaId}`;
+        : `/mesa/${activeInvite.mesaId}?friendInvite=1`;
     try {
       await router.navigate({ to: targetUrl as any });
+      await dismissRoomInvite(activeInvite.id);
     } catch {
+      await dismissRoomInvite(activeInvite.id);
       window.location.assign(targetUrl);
     }
   };

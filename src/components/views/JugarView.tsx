@@ -1,12 +1,10 @@
-import { PlusCircle, Users, Layers, Crown, Sparkles, ChevronRight } from "lucide-react";
+import { PlusCircle, Users, Layers, Sparkles, ChevronRight } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
-import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 
 export function JugarView() {
   const navigate = useNavigate();
   const [isVip, setIsVip] = useState(false);
-  const [showVipModal, setShowVipModal] = useState(false);
 
   useEffect(() => {
     const checkVip = () => {
@@ -20,7 +18,6 @@ export function JugarView() {
   }, []);
 
   const blueGradient = "linear-gradient(135deg, #00B4DB 0%, #0083B0 100%)";
-  const goldGradient = "linear-gradient(135deg, #D97706 0%, #F59E0B 50%, #B45309 100%)";
 
   const handleVipClick = () => {
     navigate({ to: "/crear-sala-vip" });
@@ -116,17 +113,6 @@ export function JugarView() {
           </button>
         </div>
       </main>
-
-      {/* VIP Subscription Modal */}
-      <VipSubscriptionModal
-        open={showVipModal}
-        onClose={() => setShowVipModal(false)}
-        onSuccess={() => {
-          setIsVip(true);
-          setShowVipModal(false);
-          navigate({ to: "/crear-sala-vip" });
-        }}
-      />
     </div>
   );
 }

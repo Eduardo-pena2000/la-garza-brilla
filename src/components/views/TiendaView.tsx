@@ -29,12 +29,9 @@ import {
   purchaseCoins,
   getCoinsOffering,
   PRODUCT_IDS,
-  COINS_BY_PRODUCT,
   restorePurchases,
 } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
-import { ref, update } from "firebase/database";
-import { database } from "@/lib/firebase";
 import { recordLootClaim } from "@/lib/loot";
 import type { PurchasesPackage } from "@revenuecat/purchases-capacitor";
 import {
@@ -46,7 +43,7 @@ import {
   type RewardItem,
   type ChestInventory,
 } from "@/lib/chests";
-import { DECK_SKINS, equipDeckSkin, getEquippedDeckSkin } from "@/lib/deckSkins";
+import { getEquippedDeckSkin, setEquippedDeckSkin } from "@/lib/deckSkins";
 import { useNavigate } from "@tanstack/react-router";
 
 export function TiendaView({ onBack }: { onBack?: () => void }) {
@@ -115,28 +112,6 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
       window.removeEventListener("garza:chest-inventory-updated", loadData);
       window.removeEventListener("garza:auth-updated", loadData);
     };
-  }, []);
-
-  const syncCoins = (nextCoins: number) => {
-    setCoins(nextCoins);
-    try {
-      localStorage.setItem("garza:coins", nextCoins.toString());
-      window.dispatchEvent(new Event("garza:coins-updated"));
-      const user = getCurrentUser();
-      if (user && user.email) {
-        const key = encodeEmailKey(user.email);
-        update(ref(database, `users/${key}`), { coins: nextCoins }).catch(() => {});
-      }
-    } catch {}
-  };
-
-  // Cargar paquetes de monedas reales desde la tienda
-  useEffect(() => {
-    if (Capacitor.isNativePlatform()) {
-      getCoinsOffering().then((pkgs) => {
-        if (pkgs.length > 0) setCoinsPackages(pkgs);
-      });
-    }
   }, []);
 
   const getUserId = () => {
@@ -274,12 +249,12 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
 
     const merged = await addOwnedItems([deckId]);
     setOwnedItems(merged);
-    equipDeckSkin(deckId);
+    setEquippedDeckSkin(deckId);
     setEquippedDeckId(deckId);
   };
 
   const handleEquipDeck = (deckId: string) => {
-    equipDeckSkin(deckId);
+    setEquippedDeckSkin(deckId);
     setEquippedDeckId(deckId);
     window.dispatchEvent(new Event("garza:deck-updated"));
   };

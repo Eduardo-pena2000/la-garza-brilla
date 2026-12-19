@@ -27,7 +27,8 @@ import { database } from "@/lib/firebase";
 import { getCurrentUser } from "@/lib/auth";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex } from "@/lib/mesaIndex";
-import { loadTablas, MAX_TABLAS, randomCards, TABLAS_KEY, type Mode, type Size, type Tabla } from "@/lib/tablas";
+import { hashRoomPassword } from "@/lib/security";
+import { loadTablas, MAX_TABLAS, randomCards, saveTablas, type Mode, type Size, type Tabla } from "@/lib/tablas";
 
 export const Route = createFileRoute("/abrir-mesa")({
   head: () => ({
@@ -80,7 +81,7 @@ function AbrirMesaPage() {
   useEffect(() => {
     setTablas(loadTablas());
     try {
-      setHostName(localStorage.getItem(NAME_KEY) ?? "");
+      setHostName((getCurrentUser()?.name || localStorage.getItem(NAME_KEY) || "").trim());
     } catch {
       /* ignore */
     }
@@ -104,11 +105,7 @@ function AbrirMesaPage() {
     };
     const updated = [next, ...tablas];
     setTablas(updated);
-    try {
-      localStorage.setItem(TABLAS_KEY, JSON.stringify(updated));
-    } catch {
-      /* ignore */
-    }
+    saveTablas(updated);
   }
 
   function handlePerPlayerChange(n: number) {
@@ -150,6 +147,7 @@ function AbrirMesaPage() {
       const currentUser = getCurrentUser();
       const hostEmail = currentUser?.email ? currentUser.email.trim().toLowerCase() : null;
       const hostKey = getPlayerSessionKey();
+      const hashedPassword = locked && password.trim() ? await hashRoomPassword(mesaId, password) : "";
       const mesa = {
         id: mesaId,
         name: name.trim(),
@@ -159,7 +157,7 @@ function AbrirMesaPage() {
         maxPlayers,
         cost,
         locked,
-        password: locked ? password : "",
+        password: hashedPassword,
         tablaIds: selected,
         host: hostName || "Anfitrión",
         hostKey,

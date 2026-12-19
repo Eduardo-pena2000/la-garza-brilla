@@ -1,3 +1,7 @@
+import { getCurrentUser } from "@/lib/auth";
+import { syncUserProfilePatch } from "@/lib/economy";
+import { getOwnedItemIds } from "@/lib/loot";
+
 export interface WallpaperConfig {
   id: string;
   name: string;
@@ -35,7 +39,7 @@ export const WALLPAPERS: WallpaperConfig[] = [
     subtitle: "Día de Muertos",
     description: "Místicos tonos amatista iluminados por cirios, calaveras de azúcar y lluvia de flores doradas.",
     rarity: "epica",
-    sourceHint: "Cofre Mágico o Cofre de Temporada",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     badge: "DÍA DE MUERTOS 💀",
     previewGradient: "from-[#1d0933] via-[#340f4d] to-[#120421]",
     accentColor: "#d946ef",
@@ -90,7 +94,7 @@ export const WALLPAPERS: WallpaperConfig[] = [
     subtitle: "Madera Rústica",
     description: "Mesa tradicional de madera de roble pulido con ambiente bohemio de cantina.",
     rarity: "especial",
-    sourceHint: "Cofre de Oro o Cofre Mágico",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     badge: "RÚSTICO",
     previewGradient: "from-[#291408] via-[#3d1d0c] to-[#140a04]",
     accentColor: "#f59e0b",
@@ -103,7 +107,7 @@ export const WALLPAPERS: WallpaperConfig[] = [
     subtitle: "Mesa Real de Alta Alcurnia",
     description: "Terciopelo verde esmeralda con filigrana en oro macizo para grandes mesas.",
     rarity: "legendaria",
-    sourceHint: "Gran Cofre Legendario o Ruleta Mayor",
+    sourceHint: "Cofre de Oro o Ruleta",
     badge: "LEGENDARIO",
     previewGradient: "from-[#042416] via-[#073822] to-[#02140c]",
     accentColor: "#10b981",
@@ -114,20 +118,9 @@ export const WALLPAPERS: WallpaperConfig[] = [
 
 const EQUIPPED_KEY = "garza:equipped_wallpaper";
 
-function hasLoggedInCloudAccount(): boolean {
-  try {
-    const raw = localStorage.getItem("garza:user");
-    if (!raw) return false;
-    const parsed = JSON.parse(raw);
-    return Boolean(parsed && typeof parsed.email === "string" && parsed.email.trim().length > 0);
-  } catch {
-    return false;
-  }
-}
-
 export function getEquippedWallpaper(): WallpaperConfig {
   try {
-    if (hasLoggedInCloudAccount()) {
+    if (Boolean(getCurrentUser()?.email)) {
       const raw = localStorage.getItem(EQUIPPED_KEY);
       const found = WALLPAPERS.find((w) => w.id === raw);
       return found || WALLPAPERS[0];
@@ -148,11 +141,9 @@ export function getEquippedWallpaper(): WallpaperConfig {
   }
 }
 
-import { syncUserProfilePatch } from "@/lib/economy";
-
 export function setEquippedWallpaper(id: string): void {
   try {
-    if (hasLoggedInCloudAccount()) {
+    if (Boolean(getCurrentUser()?.email)) {
       localStorage.setItem(EQUIPPED_KEY, id);
       void syncUserProfilePatch({ equippedWallpaper: id });
     } else {
@@ -162,8 +153,6 @@ export function setEquippedWallpaper(id: string): void {
     window.dispatchEvent(new Event("garza:wallpaper-updated"));
   } catch {}
 }
-
-import { getOwnedItemIds } from "@/lib/loot";
 
 export function isWallpaperUnlocked(id: string): boolean {
   if (id === "wp_clasico") return true;

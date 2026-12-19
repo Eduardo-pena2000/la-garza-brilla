@@ -12,6 +12,7 @@ import { Capacitor } from "@capacitor/core";
 import { Purchases, LOG_LEVEL, type PurchasesPackage } from "@revenuecat/purchases-capacitor";
 import { ref, update, increment, get } from "firebase/database";
 import { database as db } from "@/lib/firebase";
+import { ensureAuthReady } from "@/lib/auth";
 
 // ─────────────────────────────────────────────────────────────
 //  API Keys de RevenueCat
@@ -128,6 +129,7 @@ export async function checkVipStatus(userId?: string): Promise<boolean> {
   // 2. Verificar en Firebase RTDB (fuente de verdad en nube)
   if (userId && userId !== "guest") {
     try {
+      await ensureAuthReady();
       const userRef = ref(db, `users/${userId}`);
       const snap = await get(userRef);
       if (snap.exists()) {
@@ -194,16 +196,27 @@ export async function purchaseVip(
     if (import.meta.env.DEV) {
       console.log("[Purchases] Simulación DEV de compra VIP");
       localStorage.setItem("garza:vip", "true");
-      const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-      const newCoins = currentCoins + 2000;
-      localStorage.setItem("garza:coins", newCoins.toString());
-      _updateLocalUserCache({ isVip: true, coinsToAdd: 2000 });
+      const bonusKey = `garza:vip_bonus_granted:${userId || "guest"}`;
+      const alreadyBonus = localStorage.getItem(bonusKey) === "true";
+      const bonus = alreadyBonus ? 0 : 2000;
+      if (bonus > 0) {
+        const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+        localStorage.setItem("garza:coins", (currentCoins + bonus).toString());
+        localStorage.setItem(bonusKey, "true");
+      }
+      _updateLocalUserCache({ isVip: true, ...(bonus > 0 ? { coinsToAdd: bonus } : {}) });
       window.dispatchEvent(new Event("garza:vip-updated"));
-      window.dispatchEvent(new Event("garza:coins-updated"));
+      if (bonus > 0) window.dispatchEvent(new Event("garza:coins-updated"));
 
-      if (userId && userId !== "guest") {
+      if (
+        import.meta.env.VITE_ALLOW_DEV_CLOUD_IAP === "true" &&
+        userId &&
+        userId !== "guest"
+      ) {
         await _syncVipToFirebase(userId, true);
-        await _addCoinsToFirebase(userId, 2000);
+        if (bonus > 0) {
+          await _grantVipWelcomeBonusOnce(userId);
+        }
       }
       return { success: true };
     }
@@ -223,20 +236,25 @@ export async function purchaseVip(
     );
 
     if (isVip) {
-      // Sincronizar con Firebase RTDB
+      let grantedBonus = 0;
       if (userId && userId !== "guest") {
         await _syncVipToFirebase(userId, true);
-        await _addCoinsToFirebase(userId, 2000);
+        grantedBonus = await _grantVipWelcomeBonusOnce(userId);
       }
 
       // Actualizar almacenamiento local
       localStorage.setItem("garza:vip", "true");
-      const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
-      localStorage.setItem("garza:coins", (currentCoins + 2000).toString());
-      _updateLocalUserCache({ isVip: true, coinsToAdd: 2000 });
+      if (grantedBonus > 0) {
+        const currentCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+        localStorage.setItem("garza:coins", (currentCoins + grantedBonus).toString());
+      }
+      _updateLocalUserCache({
+        isVip: true,
+        ...(grantedBonus > 0 ? { coinsToAdd: grantedBonus } : {}),
+      });
 
       window.dispatchEvent(new Event("garza:vip-updated"));
-      window.dispatchEvent(new Event("garza:coins-updated"));
+      if (grantedBonus > 0) window.dispatchEvent(new Event("garza:coins-updated"));
       return { success: true };
     }
 
@@ -276,7 +294,11 @@ export async function purchaseCoins(
       _updateLocalUserCache({ coinsToAdd: added });
       window.dispatchEvent(new Event("garza:coins-updated"));
 
-      if (userId && userId !== "guest") {
+      if (
+        import.meta.env.VITE_ALLOW_DEV_CLOUD_IAP === "true" &&
+        userId &&
+        userId !== "guest"
+      ) {
         await _addCoinsToFirebase(userId, added);
       }
       return { success: true, coinsAdded: added };
@@ -353,8 +375,27 @@ export async function restorePurchases(userId: string): Promise<boolean> {
 // ─────────────────────────────────────────────────────────────
 //  Helpers Firebase & LocalStorage
 // ─────────────────────────────────────────────────────────────
+async function _grantVipWelcomeBonusOnce(userId: string): Promise<number> {
+  try {
+    await ensureAuthReady();
+    const userRef = ref(db, `users/${userId}`);
+    const snap = await get(userRef);
+    if (snap.exists() && snap.val()?.vipWelcomeBonusGranted === true) {
+      return 0;
+    }
+    await update(userRef, {
+      vipWelcomeBonusGranted: true,
+      coins: increment(2000),
+    });
+    return 2000;
+  } catch {
+    return 0;
+  }
+}
+
 async function _syncVipToFirebase(userId: string, vip: boolean): Promise<void> {
   try {
+    await ensureAuthReady();
     const userRef = ref(db, `users/${userId}`);
     await update(userRef, {
       vip,
@@ -368,6 +409,7 @@ async function _syncVipToFirebase(userId: string, vip: boolean): Promise<void> {
 
 async function _addCoinsToFirebase(userId: string, amount: number): Promise<void> {
   try {
+    await ensureAuthReady();
     const userRef = ref(db, `users/${userId}`);
     await update(userRef, {
       coins: increment(amount),

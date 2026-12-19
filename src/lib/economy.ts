@@ -1,4 +1,4 @@
-import { get, increment, ref, update } from "firebase/database";
+import { get, increment, ref, set, update } from "firebase/database";
 import { database } from "@/lib/firebase";
 import {
   applyUserSession,
@@ -133,7 +133,7 @@ export interface ProfileCloudPatch {
   equippedDeck?: string;
   equippedWallpaper?: string;
   equippedMarker?: string;
-  chestInventory?: any[];
+  chestInventory?: Record<string, number>;
   rouletteCooldown?: number;
   onboardingRouletteDone?: boolean;
   dailyAdCount?: number;
@@ -249,5 +249,60 @@ export async function hydrateUserFromCloud(): Promise<void> {
     });
   } catch (err) {
     console.warn("[Economy] Could not hydrate user from cloud:", err);
+  }
+}
+
+export async function queuePendingPayout(
+  winnerEmailKey: string,
+  payout: { id: string; mesaId: string; amount: number; round: number; timestamp: number }
+): Promise<void> {
+  if (!winnerEmailKey || !payout.id || !Number.isFinite(payout.amount) || payout.amount <= 0) return;
+  try {
+    await ensureAuthReady();
+    const safeAmount = Math.min(50000, Math.round(payout.amount));
+    await set(ref(database, `pending_payouts/${winnerEmailKey}/${payout.id}`), {
+      id: payout.id,
+      mesaId: payout.mesaId,
+      amount: safeAmount,
+      round: payout.round,
+      timestamp: payout.timestamp,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function claimPendingPayouts(): Promise<number> {
+  if (typeof window === "undefined") return 0;
+  const user = getCurrentUser();
+  if (!user?.email) return 0;
+
+  try {
+    await ensureAuthReady();
+    const myKey = encodeEmailKey(user.email);
+    const payoutsRef = ref(database, `pending_payouts/${myKey}`);
+    const snap = await get(payoutsRef);
+    if (!snap.exists()) return 0;
+
+    const raw = snap.val() as Record<string, { amount?: number }>;
+    let total = 0;
+    const clearPatches: Record<string, null> = {};
+    Object.entries(raw || {}).forEach(([pid, entry]) => {
+      const amt = Math.round(Number(entry?.amount) || 0);
+      if (amt > 0 && amt <= 50000) {
+        total += amt;
+      }
+      clearPatches[`pending_payouts/${myKey}/${pid}`] = null;
+    });
+
+    if (Object.keys(clearPatches).length > 0) {
+      await update(ref(database), clearPatches);
+    }
+    if (total > 0) {
+      await grantCoins(total);
+    }
+    return total;
+  } catch {
+    return 0;
   }
 }

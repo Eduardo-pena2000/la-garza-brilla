@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Share2, Copy, Check, MessageCircle, Link2, ShieldCheck, RefreshCw, AlertTriangle } from "lucide-react";
+import { get, ref } from "firebase/database";
+import { database } from "@/lib/firebase";
+import { ensureAuthReady } from "@/lib/auth";
 import {
   buildVipInviteSharePayload,
   createVipInviteToken,
@@ -112,13 +115,54 @@ export function VipInviteShareBar({
   );
 
   useEffect(() => {
-    const fresh = createVipInviteToken(createdBy);
-    setCurrentToken(fresh);
+    let cancelled = false;
     setIssuedCount(0);
-    setTokenReady(isDraft);
     setTokenError(null);
-    void persistToken(fresh);
-  }, [roomId, createdBy, isDraft, persistToken]);
+
+    if (isDraft || !roomId) {
+      const fresh = createVipInviteToken(createdBy);
+      setCurrentToken(fresh);
+      setTokenReady(isDraft);
+      if (isDraft) onTokenGenerated?.(fresh);
+      return;
+    }
+
+    setTokenReady(false);
+    setSaving(true);
+    void ensureAuthReady()
+      .then(() => get(ref(database, `mesas/${roomId}/inviteTokens`)))
+      .then((snap) => {
+        if (cancelled) return;
+        const raw = snap.exists() ? (snap.val() as Record<string, VipInviteToken>) : null;
+        const unused = raw
+          ? Object.values(raw)
+              .filter((t) => t && typeof t.id === "string" && !t.usedAt)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+          : [];
+
+        if (unused.length > 0) {
+          setCurrentToken(unused[0]);
+          setTokenReady(true);
+          setTokenError(null);
+          setSaving(false);
+          return;
+        }
+
+        const fresh = createVipInviteToken(createdBy);
+        setCurrentToken(fresh);
+        void persistToken(fresh);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        const fresh = createVipInviteToken(createdBy);
+        setCurrentToken(fresh);
+        void persistToken(fresh);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, createdBy, isDraft, onTokenGenerated, persistToken]);
 
   const previewPayload = buildVipInviteSharePayload({
     roomId,

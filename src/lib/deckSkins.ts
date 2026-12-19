@@ -1,4 +1,7 @@
 import { DECK, type LoteriaCard, getCard as getBaseCard } from "@/lib/deck";
+import { isGuestSession } from "@/lib/auth";
+import { syncUserProfilePatch } from "@/lib/economy";
+import { getOwnedItemIds } from "@/lib/loot";
 
 export interface DeckSkinConfig {
   id: string;
@@ -47,7 +50,7 @@ export const DECK_SKINS: DeckSkinConfig[] = [
     icon: "🐱",
     accentColor: "#ec4899",
     glowColor: "rgba(236, 72, 153, 0.7)",
-    sourceHint: "Gran Cofre Mítico de Temporada",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     previewGradient: "from-pink-950 via-fuchsia-950 to-slate-950",
     mascotEmoji: "🐱",
     cardNamePrefix: "Michi ",
@@ -64,7 +67,7 @@ export const DECK_SKINS: DeckSkinConfig[] = [
     icon: "🐶",
     accentColor: "#f97316",
     glowColor: "rgba(249, 115, 22, 0.7)",
-    sourceHint: "Gran Cofre Mítico de Temporada",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     previewGradient: "from-amber-950 via-orange-950 to-slate-950",
     mascotEmoji: "🐶",
     cardNamePrefix: "Lomito ",
@@ -81,7 +84,7 @@ export const DECK_SKINS: DeckSkinConfig[] = [
     icon: "⚡",
     accentColor: "#06b6d4",
     glowColor: "rgba(6, 182, 212, 0.65)",
-    sourceHint: "Cofre Mágico o Legendario",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     previewGradient: "from-cyan-950 via-indigo-950 to-slate-950",
     mascotEmoji: "⚡",
     cardNamePrefix: "Ciber ",
@@ -209,31 +212,6 @@ const LOMITO_NAMES: Record<number, string> = {
   54: "La Rana Lomito",
 };
 
-export const CUSTOM_SKIN_IMAGES: Record<string, Record<number, { image: string; name?: string }>> = {
-  deck_michis: Object.fromEntries(
-    Array.from({ length: 54 }, (_, i) => [
-      i + 1,
-      {
-        image: `/cards/michis/${String(i + 1).padStart(2, "0")}.jpg`,
-        name: MICHI_NAMES[i + 1],
-      },
-    ])
-  ),
-  deck_lomitos: Object.fromEntries(
-    Array.from({ length: 54 }, (_, i) => [
-      i + 1,
-      {
-        image: `/cards/lomitos/${String(i + 1).padStart(2, "0")}.jpg`,
-        name: LOMITO_NAMES[i + 1],
-      },
-    ])
-  ),
-};
-
-import { isGuestSession } from "@/lib/auth";
-import { syncUserProfilePatch } from "@/lib/economy";
-import { getOwnedItemIds } from "@/lib/loot";
-
 const EQUIPPED_DECK_KEY = "garza:equipped_deck";
 
 export function getEquippedDeckSkin(): DeckSkinConfig {
@@ -270,8 +248,6 @@ export function setEquippedDeckSkin(id: string): void {
     window.dispatchEvent(new Event("garza:deck-updated"));
   } catch {}
 }
-
-export const equipDeckSkin = setEquippedDeckSkin;
 
 export function isDeckSkinUnlocked(id: string): boolean {
   if (id === "deck_clasica") return true;
@@ -325,10 +301,8 @@ export function getThemedCard(n: number, overrideSkinId?: string): ThemedCard | 
     cardImage = `/cards/lomitos/${padded}.jpg`;
     cardName = LOMITO_NAMES[n] || `Lomito ${baseCard.name}`;
   } else {
-    // Custom overrides fallback
-    const customOverride = CUSTOM_SKIN_IMAGES[skin.id]?.[n];
-    cardImage = customOverride?.image || baseCard.image;
-    cardName = customOverride?.name || (skin.cardNamePrefix ? `${skin.cardNamePrefix}${baseCard.name}` : baseCard.name);
+    cardImage = baseCard.image;
+    cardName = skin.cardNamePrefix ? `${skin.cardNamePrefix}${baseCard.name}` : baseCard.name;
   }
 
   return {

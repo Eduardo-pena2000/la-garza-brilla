@@ -6,15 +6,14 @@ import {
   ShoppingCart, Check, Zap, Clock, ShieldCheck, Gift, Play 
 } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
-import { ref, onValue, query, limitToLast, update } from "firebase/database";
+import { ref, onValue, query, limitToLast, orderByChild, equalTo, update, get } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import cardsFan from "@/assets/cards-fan.png";
 import featureJoin from "@/assets/feature-join.png";
-import featureDecks from "@/assets/feature-decks.png";
 import featureShop from "@/assets/feature-shop.png";
-import colMuertos from "@/assets/col-muertos.jpg";
 import logoGarza from "@/assets/logo-garza.png";
+import { getGameModeLabel } from "@/lib/gameModes";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 import { CoinAnimation } from "@/components/CoinAnimation";
@@ -28,6 +27,7 @@ import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
 import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
 import { recordLootClaim } from "@/lib/loot";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
+import { verifyRoomPassword } from "@/lib/security";
 import {
   CHESTS,
   openChest,
@@ -140,7 +140,6 @@ export function InicioView({
   const [selectedPromoOffer, setSelectedPromoOffer] = useState<any>(null);
   const [previewChest, setPreviewChest] = useState<ChestConfig | null>(null);
   const [chestInventory, setChestInventory] = useState<ChestInventory>({ plata: 0, oro: 0 });
-  const [purchaseSuccessMessage, setPurchaseSuccessMessage] = useState<string>("");
   const [activeChest, setActiveChest] = useState<ChestConfig | null>(null);
   const [chestRewards, setChestRewards] = useState<RewardItem[]>([]);
   const [showFriendsModal, setShowFriendsModal] = useState(false);
@@ -174,13 +173,15 @@ export function InicioView({
 
   useEffect(() => {
     let active = true;
-    let unsubscribe: (() => void) | undefined;
+    let unsubPublic: (() => void) | undefined;
+    let unsubVip: (() => void) | undefined;
 
     ensureAuthReady().then(() => {
       if (!active) return;
-      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
-      unsubscribe = onValue(
-        mesasRef,
+
+      const publicIndexRef = query(ref(database, "mesas_index"), limitToLast(60));
+      unsubPublic = onValue(
+        publicIndexRef,
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
@@ -188,84 +189,99 @@ export function InicioView({
             const now = Date.now();
             const communityList = Object.values(data).filter((m: any) => {
               if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
-              // Ignorar partidas inactivas/abandonadas mayores a 3 horas o sin jugadores
               if (m.createdAt && now - m.createdAt > 3 * 3600 * 1000) return false;
-              if (!m.players || Object.keys(m.players).length === 0) return false;
-              // Torneos y salas VIP quedan excluidos de las mesas públicas
+              const pCount = typeof m.playersCount === "number" ? m.playersCount : (m.players ? Object.keys(m.players).length : 0);
+              if (pCount === 0) return false;
               if (m.isVip || m.mode === "VIP" || m.isScheduled) return false;
-              // Debe estar en espera (abierta) o en juego
               return m.status === "abierta" || m.status === "en-juego";
             });
 
-            // Ordenar por popularidad y cupos disponibles
             const ranked = communityList.sort((a: any, b: any) => {
-              const aPlayers = a.players ? Object.keys(a.players).length : 0;
-              const bPlayers = b.players ? Object.keys(b.players).length : 0;
+              const aPlayers = typeof a.playersCount === "number" ? a.playersCount : (a.players ? Object.keys(a.players).length : 0);
+              const bPlayers = typeof b.playersCount === "number" ? b.playersCount : (b.players ? Object.keys(b.players).length : 0);
               const aMax = a.maxPlayers || 16;
               const bMax = b.maxPlayers || 16;
 
               const aFull = aPlayers >= aMax;
               const bFull = bPlayers >= bMax;
 
-              // Primero mesas con lugares disponibles
               if (!aFull && bFull) return -1;
               if (aFull && !bFull) return 1;
 
-              // Primero mesas en espera (abierta) antes que en juego
               if (a.status === "abierta" && b.status !== "abierta") return -1;
               if (b.status === "abierta" && a.status !== "abierta") return 1;
 
-              // Más jugadores activos primero (más populares)
               if (bPlayers !== aPlayers) return bPlayers - aPlayers;
-
-              // Más recientes
               return (b.createdAt || 0) - (a.createdAt || 0);
             });
 
             setPublicMesas(ranked.slice(0, 8));
-
-            // Salas VIP propias o donde el usuario aceptó invitación (con conteo regresivo o en 0 si es inmediata)
-            const currentUser = getCurrentUser();
-            const userEmail = (currentUser?.email || "").trim().toLowerCase();
-            const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
-            const vipList: VipMenuMatch[] = [];
-
-            Object.values(data).forEach((m: any) => {
-              if (!m || !m.id || !m.isVip) return;
-              const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
-              const hasRemainingVipRounds = Boolean(
-                roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
-              );
-              if (m.status === "terminada" && !hasRemainingVipRounds) return;
-              const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
-              if (!matched) return;
-
-              const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
-              if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
-              if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
-
-              vipList.push({
-                id: m.id,
-                name: m.name || "Sala VIP",
-                host: m.host || "Anfitrión",
-                isHost,
-                isScheduled: Boolean(m.isScheduled && targetTs),
-                scheduledDate: m.scheduledDate || null,
-                scheduledTime: m.scheduledTime || null,
-                targetTimestamp: targetTs,
-                roundsCount: roundsArr.length || 1,
-                firstPrize: typeof (roundsArr[0] as any)?.prize === "string" ? (roundsArr[0] as any).prize : undefined,
-                perPlayer: Number(m.perPlayer || 8),
-                size: String(m.size || "4x4"),
-              });
-            });
-
-            vipList.sort((a, b) => (a.targetTimestamp ?? 0) - (b.targetTimestamp ?? 0));
-            setMyVipMatches(vipList);
           } else {
             setPublicMesas([]);
-            setMyVipMatches([]);
           }
+        },
+        () => {}
+      );
+
+      const vipIndexRef = query(ref(database, "mesas_index"), orderByChild("isVip"), equalTo(true));
+      unsubVip = onValue(
+        vipIndexRef,
+        (snapshot) => {
+          const data = snapshot.val();
+          if (!data) {
+            setMyVipMatches([]);
+            return;
+          }
+          const now = Date.now();
+          const currentUser = getCurrentUser();
+          const userEmail = (currentUser?.email || "").trim().toLowerCase();
+          const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
+          const vipList: VipMenuMatch[] = [];
+
+          Object.values(data).forEach((m: any) => {
+            if (!m || !m.id || !m.isVip) return;
+            const roundsArr = Array.isArray(m.roundsSummary)
+              ? m.roundsSummary
+              : Array.isArray(m.rounds)
+              ? m.rounds
+              : m.rounds
+              ? Object.values(m.rounds)
+              : [];
+            const totalRounds = Number(m.roundsCount || roundsArr.length || 1);
+            const hasRemainingVipRounds = Boolean(
+              totalRounds > 1 && (m.currentRound || 1) < totalRounds
+            );
+            if (m.status === "terminada" && !hasRemainingVipRounds) return;
+            const { matched, isHost } = isUserPartOfVipMesa(m, userEmail, userName);
+            if (!matched) return;
+
+            const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
+            if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
+            if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
+
+            vipList.push({
+              id: m.id,
+              name: m.name || "Sala VIP",
+              host: m.host || "Anfitrión",
+              isHost,
+              isScheduled: Boolean(m.isScheduled && targetTs),
+              scheduledDate: m.scheduledDate || null,
+              scheduledTime: m.scheduledTime || null,
+              targetTimestamp: targetTs,
+              roundsCount: totalRounds,
+              firstPrize:
+                typeof m.firstPrize === "string"
+                  ? m.firstPrize
+                  : typeof (roundsArr[0] as any)?.prize === "string"
+                  ? (roundsArr[0] as any).prize
+                  : undefined,
+              perPlayer: Number(m.perPlayer || 8),
+              size: String(m.size || "4x4"),
+            });
+          });
+
+          vipList.sort((a, b) => (a.targetTimestamp ?? 0) - (b.targetTimestamp ?? 0));
+          setMyVipMatches(vipList);
         },
         () => {}
       );
@@ -273,7 +289,8 @@ export function InicioView({
 
     return () => {
       active = false;
-      if (unsubscribe) unsubscribe();
+      if (unsubPublic) unsubPublic();
+      if (unsubVip) unsubVip();
     };
   }, []);
 
@@ -401,48 +418,6 @@ export function InicioView({
     setChestRewards(generated);
   };
 
-  // Compra directa de oferta de temporada
-  const handleBuyPromoOffer = async (promo: any) => {
-    if (!promo.isCoins) {
-      if (promo.type === "vip") {
-        setSelectedPromoOffer(null);
-        setShowVipModal(true);
-        return;
-      }
-      setSelectedPromoOffer(null);
-      onNavigateTienda();
-      return;
-    }
-
-    const paid = await spendCoins(promo.price);
-    if (!paid) return;
-    setCoins(getLocalCoins());
-
-    if (promo.type === "chest") {
-      try {
-        (document.activeElement as HTMLElement | null)?.blur?.();
-      } catch {}
-      const chestConfig = CHESTS.find((c) => c.id === promo.chestId) || CHESTS[0];
-      const generated = openChest(chestConfig);
-      const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
-      const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
-      if (totalCoins > 0) {
-        await grantCoins(totalCoins);
-        setCoins(getLocalCoins());
-      }
-      if (newIds.length > 0) {
-        await addOwnedItems(newIds);
-      }
-      recordLootClaim(generated, chestConfig.name);
-      setSelectedPromoOffer(null);
-      setActiveChest(chestConfig);
-      setChestRewards(generated);
-      return;
-    }
-
-    setSelectedPromoOffer(null);
-  };
-
   // Ofertas de la Tienda y Especial de Temporada
   const seasonalStorePromos = [
     {
@@ -501,26 +476,50 @@ export function InicioView({
     },
   ];
 
-  function handleMesaClick(mesa: any) {
+  async function handleMesaClick(mesa: any) {
     if (mesa.locked) {
       setSelectedLockedMesa(mesa);
       setPasswordInput("");
       setPasswordError("");
-    } else {
+      return;
+    }
+    try {
+      await ensureAuthReady();
+      const snap = await get(ref(database, `mesas/${mesa.id}`));
+      if (!snap.exists()) {
+        setPublicMesas((prev) => prev.filter((item) => item.id !== mesa.id));
+        return;
+      }
+      setPendingJoinMesa(snap.val());
+    } catch {
       setPendingJoinMesa(mesa);
     }
   }
 
-  function handlePasswordSubmit(e: React.FormEvent) {
+  async function handlePasswordSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedLockedMesa) return;
-
-    if (passwordInput.trim() === selectedLockedMesa.password) {
-      const target = selectedLockedMesa;
-      setSelectedLockedMesa(null);
-      setPendingJoinMesa(target);
-    } else {
-      setPasswordError("Contraseña incorrecta");
+    try {
+      await ensureAuthReady();
+      const snap = await get(ref(database, `mesas/${selectedLockedMesa.id}`));
+      if (!snap.exists()) {
+        setPasswordError("Esta mesa ya no está disponible.");
+        return;
+      }
+      const liveMesa = snap.val();
+      const ok = await verifyRoomPassword(
+        liveMesa.id || selectedLockedMesa.id,
+        passwordInput,
+        liveMesa.password
+      );
+      if (ok) {
+        setSelectedLockedMesa(null);
+        setPendingJoinMesa(liveMesa);
+      } else {
+        setPasswordError("Contraseña incorrecta");
+      }
+    } catch {
+      setPasswordError("No se pudo verificar la contraseña.");
     }
   }
 
@@ -913,7 +912,12 @@ export function InicioView({
         {publicMesas.length > 0 ? (
           <div className="flex overflow-x-auto gap-3 px-4 pb-4 hide-scrollbar snap-x scroll-touch-x">
             {publicMesas.map((m) => {
-              const playersCount = m.players ? Object.keys(m.players).length : 0;
+              const playersCount =
+                typeof m.playersCount === "number"
+                  ? m.playersCount
+                  : m.players
+                  ? Object.keys(m.players).length
+                  : 0;
               const isLocked = Boolean(m.locked);
               const isFull = playersCount >= (m.maxPlayers || 16);
 
@@ -942,7 +946,7 @@ export function InicioView({
                   {/* Host & Mode */}
                   <div className="flex flex-col gap-0.5 text-[10px] text-white/60">
                     <span>Host: <strong className="text-white/80">{m.host}</strong></span>
-                    <span>Modo: {m.mode || "Llenas"} ({m.size || "4x4"})</span>
+                    <span>Modo: {getGameModeLabel(m.mode)} ({m.size || "4x4"})</span>
                   </div>
 
                   {/* Limit & In-Game Badges */}
@@ -990,14 +994,6 @@ export function InicioView({
       {/* SECTION: DESTACADOS DE LA TIENDA & COFRES                */}
       {/* ======================================================== */}
       <section className={`mt-2 relative z-10 shrink-0 pb-12 ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
-        {/* Toast Notificación de Desbloqueo */}
-        {purchaseSuccessMessage && (
-          <div className="mx-4 mb-3 p-3 rounded-2xl bg-gradient-to-r from-emerald-500/25 to-teal-500/25 border border-emerald-400/50 text-emerald-200 text-xs font-black flex items-center gap-2 shadow-[0_0_20px_rgba(16,185,129,0.3)] animate-pop-in">
-            <Sparkles className="w-4 h-4 text-emerald-300 shrink-0 animate-spin" />
-            <span className="flex-1">{purchaseSuccessMessage}</span>
-          </div>
-        )}
-
         {/* Section Header */}
         <div className="flex items-center justify-between px-4 mb-3">
           <div className="flex items-center gap-2">
@@ -1010,7 +1006,7 @@ export function InicioView({
                   Especial de Temporada
                 </span>
                 <span className="flex items-center gap-0.5 px-1.5 py-0.2 rounded-full bg-purple-500/20 border border-purple-400/40 text-[9px] font-bold text-purple-300">
-                  Halloween 🎃
+                  Temporada ✨
                 </span>
               </div>
               <h2 className="text-base font-black text-white leading-tight">
@@ -1248,15 +1244,16 @@ export function InicioView({
                               JSON.stringify(matching.slice(0, chosen).map((t) => t.id))
                             );
                           }
-                          const matchPlayers = (selectedVipMatch as any)?.players;
-                          if (matchPlayers) {
-                            const pKey = getPlayerSessionKey(targetId);
-                            if (matchPlayers[pKey]) {
-                              update(ref(database, `mesas/${targetId}/players/${pKey}`), {
-                                tablesCount: chosen,
-                              }).catch(() => {});
-                            }
-                          }
+                          const pKey = getPlayerSessionKey(targetId);
+                          void get(ref(database, `mesas/${targetId}/players/${pKey}`))
+                            .then((snap) => {
+                              if (snap.exists()) {
+                                return update(ref(database, `mesas/${targetId}/players/${pKey}`), {
+                                  tablesCount: chosen,
+                                });
+                              }
+                            })
+                            .catch(() => {});
                         } catch {}
                       }
                       setVipCountOverride(null);
@@ -1387,58 +1384,19 @@ export function InicioView({
               </div>
             </div>
 
-            {/* Action Button: Abrir Cofre / Desbloquear */}
+            {/* Action Button */}
             <div className="mt-2 pt-3 border-t border-white/10 relative z-10 shrink-0">
-              {selectedPromoOffer.type === "chest" ? (
-                coins >= selectedPromoOffer.price ? (
-                  <button
-                    type="button"
-                    onClick={() => handleBuyPromoOffer(selectedPromoOffer)}
-                    className="w-full py-4 rounded-2xl font-black text-sm shadow-[0_5px_20px_rgba(251,191,36,0.4)] active:translate-y-0.5 transition-all bg-gradient-to-t from-amber-500 via-amber-400 to-yellow-300 border-b-4 border-amber-600 text-slate-950 flex items-center justify-center gap-2 cursor-pointer touch-manipulation hover:brightness-105"
-                  >
-                    <Package className="w-5 h-5 fill-current" />
-                    <span>¡Abrir Cofre ({selectedPromoOffer.price.toLocaleString()} Monedas)!</span>
-                  </button>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <div className="text-center text-xs font-bold text-red-300 bg-red-500/10 py-2 rounded-xl border border-red-500/20">
-                      Te faltan {(selectedPromoOffer.price - coins).toLocaleString()} monedas para abrir este cofre
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedPromoOffer(null);
-                        onNavigateTienda();
-                      }}
-                      className="w-full py-3.5 rounded-2xl font-black text-xs bg-white/10 hover:bg-white/20 border border-white/20 text-white flex items-center justify-center gap-1.5 transition active:scale-95"
-                    >
-                      <CoinAnimation className="w-4 h-4" />
-                      <span>Conseguir Monedas en la Tienda</span>
-                    </button>
-                  </div>
-                )
-              ) : selectedPromoOffer.type === "vip" ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedPromoOffer(null);
-                    setShowVipModal(true);
-                  }}
-                  className="w-full py-4 rounded-2xl font-black text-sm shadow-[0_5px_20px_rgba(251,191,36,0.4)] active:translate-y-0.5 transition-all bg-gradient-to-t from-amber-500 via-amber-400 to-yellow-300 border-b-4 border-amber-600 text-slate-950 flex items-center justify-center gap-2 cursor-pointer touch-manipulation hover:brightness-105"
-                >
-                  <Crown className="w-5 h-5 fill-current" />
-                  <span>Suscribirme por {selectedPromoOffer.price} / mes</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleBuyPromoOffer(selectedPromoOffer)}
-                  className="w-full py-4 rounded-2xl font-black text-sm shadow-[0_5px_20px_rgba(251,191,36,0.4)] active:translate-y-0.5 transition-all bg-gradient-to-t from-amber-500 via-amber-400 to-yellow-300 border-b-4 border-amber-600 text-slate-950 flex items-center justify-center gap-2 cursor-pointer touch-manipulation hover:brightness-105"
-                >
-                  <Gift className="w-5 h-5" />
-                  <span>Desbloquear por {selectedPromoOffer.price} Monedas</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPromoOffer(null);
+                  setShowVipModal(true);
+                }}
+                className="w-full py-4 rounded-2xl font-black text-sm shadow-[0_5px_20px_rgba(251,191,36,0.4)] active:translate-y-0.5 transition-all bg-gradient-to-t from-amber-500 via-amber-400 to-yellow-300 border-b-4 border-amber-600 text-slate-950 flex items-center justify-center gap-2 cursor-pointer touch-manipulation hover:brightness-105"
+              >
+                <Crown className="w-5 h-5 fill-current" />
+                <span>Suscribirme por {selectedPromoOffer.price} / mes</span>
+              </button>
             </div>
           </div>
         </div>,

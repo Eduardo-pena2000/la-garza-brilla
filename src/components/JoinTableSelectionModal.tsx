@@ -9,6 +9,7 @@ import { soundManager } from "@/lib/soundManager";
 import { getPlayerSessionKey, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { patchMesaIndex } from "@/lib/mesaIndex";
 import { getLocalCoins } from "@/lib/economy";
+import { getCurrentUser } from "@/lib/auth";
 
 type Size = "4x4" | "5x5";
 const MAX_TABLAS = 8;
@@ -136,7 +137,7 @@ export function JoinTableSelectionModal({
   const isRoomFull = Boolean(
     mesa && !mesa.isVip && activePlayerCount >= maxPlayers && !currentPlayersObj[playerKey]
   );
-  const tableCost = Number(mesa?.tableCost || 0);
+  const tableCost = Number(mesa?.cost ?? mesa?.tableCost ?? 0);
   const requiredCoins = tableCost > 0 ? selectedIds.length * tableCost : 0;
   const userCoins = getLocalCoins();
   const hasInsufficientCoins = Boolean(mesa && requiredCoins > 0 && userCoins < requiredCoins);
@@ -147,7 +148,7 @@ export function JoinTableSelectionModal({
     if (!mesa || isRoomFull || hasInsufficientCoins) return;
     setIsJoining(true);
 
-    const userName = (localStorage.getItem("garza:name") || "Invitado").trim();
+    const userName = (getCurrentUser()?.name || localStorage.getItem("garza:name") || "Invitado").trim();
 
     // 1. Save chosen tables for this mesa
     try {

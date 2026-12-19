@@ -1,6 +1,6 @@
 import { ref, update } from "firebase/database";
 import { database } from "@/lib/firebase";
-import { encodeEmailKey, getCurrentUser } from "@/lib/auth";
+import { encodeEmailKey, ensureAuthReady, getCurrentUser } from "@/lib/auth";
 
 export type Size = "4x4" | "5x5";
 export type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
@@ -29,10 +29,15 @@ export function loadTablas(): Tabla[] {
 export function saveTablas(list: Tabla[]): void {
   try {
     localStorage.setItem(TABLAS_KEY, JSON.stringify(list));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("garza:tablas-updated"));
+    }
     const user = getCurrentUser();
     if (user && user.email) {
       const key = encodeEmailKey(user.email);
-      update(ref(database, `users/${key}`), { tablas: list }).catch(() => {});
+      void ensureAuthReady().then(() =>
+        update(ref(database, `users/${key}`), { tablas: list }).catch(() => {})
+      );
     }
   } catch {
     /* ignore */

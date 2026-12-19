@@ -3,10 +3,12 @@ import { useEffect, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
-import { ref, onValue, query, limitToLast } from "firebase/database";
+import { ref, onValue, query, limitToLast, get } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { pruneStaleMesas } from "@/lib/mesaIndex";
+import { verifyRoomPassword } from "@/lib/security";
+import { getGameModeLabel } from "@/lib/gameModes";
 import { BrandBackground } from "@/components/BrandBackground";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
 
@@ -45,14 +47,14 @@ function LobbyBrowserPage() {
 
     ensureAuthReady().then(() => {
       if (!active) return;
-      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+      const mesasRef = query(ref(database, "mesas_index"), limitToLast(60));
       unsubscribe = onValue(
         mesasRef,
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
             pruneStaleMesas(data, 5);
-            // Obtenemos salas públicas activas, excluyendo VIP, programadas y nodos huérfanos/incompletos
+            // Obtenemos salas públicas activas desde el índice ligero mesas_index
             const now = Date.now();
             const activeList = Object.values(data)
               .filter((m: any) => {
@@ -60,7 +62,8 @@ function LobbyBrowserPage() {
                 if (m.status === "terminada") return false;
                 if (m.isVip || m.mode === "VIP" || m.isScheduled || m.status === "programada") return false;
                 if (now - m.createdAt > 4 * 3600 * 1000) return false;
-                if (!m.players || Object.keys(m.players).length === 0) return false;
+                const pCount = typeof m.playersCount === "number" ? m.playersCount : (m.players ? Object.keys(m.players).length : 0);
+                if (pCount === 0) return false;
                 return m.status === "abierta" || m.status === "en-juego";
               })
               .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -100,27 +103,46 @@ function LobbyBrowserPage() {
     });
   }, [mesas, tab, searchQuery]);
 
-  function handleMesaClick(mesa: any) {
+  async function handleMesaClick(mesa: any) {
     if (mesa.locked) {
       setSelectedMesa(mesa);
       setPasswordInput("");
       setPasswordError("");
-    } else {
-      // Abre modal para elegir cantidad y tablas antes de entrar
+      return;
+    }
+    try {
+      await ensureAuthReady();
+      const snap = await get(ref(database, `mesas/${mesa.id}`));
+      if (!snap.exists()) {
+        setMesas((prev) => prev.filter((item) => item.id !== mesa.id));
+        return;
+      }
+      setPendingJoinMesa(snap.val());
+    } catch {
       setPendingJoinMesa(mesa);
     }
   }
 
-  function handlePasswordSubmit(e: React.FormEvent) {
+  async function handlePasswordSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedMesa) return;
-    
-    if (passwordInput === selectedMesa.password) {
-      const target = selectedMesa;
-      setSelectedMesa(null);
-      setPendingJoinMesa(target);
-    } else {
-      setPasswordError("Contraseña incorrecta");
+    try {
+      await ensureAuthReady();
+      const snap = await get(ref(database, `mesas/${selectedMesa.id}`));
+      if (!snap.exists()) {
+        setPasswordError("Esta mesa ya no está disponible.");
+        return;
+      }
+      const liveMesa = snap.val();
+      const ok = await verifyRoomPassword(liveMesa.id || selectedMesa.id, passwordInput, liveMesa.password);
+      if (ok) {
+        setSelectedMesa(null);
+        setPendingJoinMesa(liveMesa);
+      } else {
+        setPasswordError("Contraseña incorrecta");
+      }
+    } catch {
+      setPasswordError("No se pudo verificar la contraseña. Intenta de nuevo.");
     }
   }
 
@@ -179,7 +201,12 @@ function LobbyBrowserPage() {
           ) : filteredMesas.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 animate-slide-up-soft">
               {filteredMesas.map((m) => {
-                const playersCount = m.players ? Object.keys(m.players).length : 0;
+                const playersCount =
+                  typeof m.playersCount === "number"
+                    ? m.playersCount
+                    : m.players
+                    ? Object.keys(m.players).length
+                    : 0;
                 const isGameInProgress = m.status === "en-juego";
 
                 return (
@@ -207,17 +234,7 @@ function LobbyBrowserPage() {
                       <span>
                         Modo:{" "}
                         <strong className="text-white/90">
-                          {m.mode === "normal"
-                            ? "Normal"
-                            : m.mode === "pozo"
-                              ? "Pozo"
-                              : m.mode === "esquinas"
-                                ? "4 Esquinas"
-                                : m.mode === "sieteLoco"
-                                  ? "7 Loco"
-                                  : m.mode === "modoX"
-                                    ? "Modo X"
-                                    : "Normal"}
+                          {getGameModeLabel(m.mode)}
                         </strong>{" "}
                         ({m.size})
                       </span>

@@ -5,9 +5,6 @@ import { recordLootClaim } from "@/lib/loot";
 import { addOwnedItems, getLocalOwned, grantCoins, syncUserProfilePatch } from "@/lib/economy";
 import { playWheelTick, playRewardChime } from "@/lib/soundManager";
 import { addChestToInventory, type ChestId } from "@/lib/chests";
-import { ref, update } from "firebase/database";
-import { database } from "@/lib/firebase";
-import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 
 export interface RoulettePrize {
   id: string;
@@ -195,16 +192,6 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
     return `${h.toString().padStart(2, "0")}h ${m.toString().padStart(2, "0")}m ${s.toString().padStart(2, "0")}s`;
-  };
-
-  const syncCoinsToCloud = (nextAmount: number) => {
-    try {
-      const user = getCurrentUser();
-      if (user && user.email) {
-        const key = encodeEmailKey(user.email);
-        update(ref(database, `users/${key}`), { coins: nextAmount }).catch(() => {});
-      }
-    } catch {}
   };
 
   const handleSpin = () => {

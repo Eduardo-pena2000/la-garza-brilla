@@ -3,15 +3,7 @@ import { WALLPAPERS, type WallpaperConfig } from "@/lib/wallpapers";
 import { isGuestSession } from "@/lib/auth";
 import { addOwnedItems, DEFAULT_OWNED, syncUserProfilePatch } from "@/lib/economy";
 
-export interface LootHistoryEntry {
-  id: string;
-  timestamp: number;
-  source: string; // e.g., "Cofre de Plata", "Cofre de Oro", "Ruleta Diaria"
-  item: RewardItem;
-}
-
 const OWNED_KEY = "garza:owned";
-const LOOT_HISTORY_KEY = "garza:loot_history";
 const EQUIPPED_MARKER_KEY = "garza:equipped_marker";
 
 /**
@@ -30,33 +22,18 @@ export function getOwnedItemIds(): string[] {
 /**
  * Registrar artículos reclamados de cofres, ruleta o tienda
  */
-export function recordLootClaim(items: RewardItem[], source: string): void {
+export function recordLootClaim(items: RewardItem[], _source: string): void {
   try {
     const owned = getOwnedItemIds();
     let ownedChanged = false;
 
-    // Cargar historial previo
-    const rawHistory = localStorage.getItem(LOOT_HISTORY_KEY);
-    const history: LootHistoryEntry[] = rawHistory ? JSON.parse(rawHistory) : [];
-
-    const now = Date.now();
-
-    items.forEach((item, idx) => {
-      // Si no es solo monedas, registrar en owned
+    items.forEach((item) => {
       if (item.type !== "coins" && item.id) {
         if (!owned.includes(item.id)) {
           owned.push(item.id);
           ownedChanged = true;
         }
       }
-
-      // Añadir al registro de botín
-      history.unshift({
-        id: `loot_${now}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
-        timestamp: now,
-        source,
-        item,
-      });
     });
 
     // Guardar lista de posesiones si cambió (local + cloud)
@@ -65,28 +42,12 @@ export function recordLootClaim(items: RewardItem[], source: string): void {
       void addOwnedItems(owned);
     }
 
-    // Limitar historial a los últimos 60 registros para rendimiento
-    const trimmedHistory = history.slice(0, 60);
-    localStorage.setItem(LOOT_HISTORY_KEY, JSON.stringify(trimmedHistory));
-
     // Notificar a la app
     window.dispatchEvent(new Event("garza:loot-updated"));
     window.dispatchEvent(new Event("garza:wallpaper-updated"));
     window.dispatchEvent(new Event("garza:deck-updated"));
   } catch (err) {
     console.error("Error al registrar botín:", err);
-  }
-}
-
-/**
- * Obtener el historial completo de botín obtenido
- */
-export function getLootHistory(): LootHistoryEntry[] {
-  try {
-    const raw = localStorage.getItem(LOOT_HISTORY_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
   }
 }
 

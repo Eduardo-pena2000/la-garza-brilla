@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Crown, Calendar, Clock, X, ChevronRight, Sparkles, Trophy, Minus, Maximize2, ShieldCheck } from "lucide-react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { ref, onValue, query, limitToLast } from "firebase/database";
+import { ref, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import {
@@ -63,7 +63,7 @@ export function FloatingMatchCountdown() {
 
     ensureAuthReady().then(() => {
       if (!active) return;
-      const mesasRef = query(ref(database, "mesas"), limitToLast(60));
+      const mesasRef = query(ref(database, "mesas_index"), orderByChild("isVip"), equalTo(true));
       unsubscribe = onValue(
         mesasRef,
         (snapshot) => {
@@ -78,9 +78,16 @@ export function FloatingMatchCountdown() {
 
           Object.values(data).forEach((m: any) => {
             if (!m || !m.id || !m.name) return;
-            const roundsArr = Array.isArray(m.rounds) ? m.rounds : m.rounds ? Object.values(m.rounds) : [];
+            const roundsArr = Array.isArray(m.roundsSummary)
+              ? m.roundsSummary
+              : Array.isArray(m.rounds)
+              ? m.rounds
+              : m.rounds
+              ? Object.values(m.rounds)
+              : [];
+            const totalRounds = Number(m.roundsCount || roundsArr.length || 1);
             const hasRemainingVipRounds = Boolean(
-              m.isVip && roundsArr.length > 1 && (m.currentRound || 1) < roundsArr.length
+              m.isVip && totalRounds > 1 && (m.currentRound || 1) < totalRounds
             );
             if (m.status === "terminada" && !hasRemainingVipRounds) return;
             const isImmediateVip = Boolean(m.isVip && !m.isScheduled);
@@ -91,18 +98,19 @@ export function FloatingMatchCountdown() {
               : nowMs;
 
             if (m.isScheduled) {
-              if (!target || target < nowMs - 30 * 60 * 1000) return;
+              if (!target || target < nowMs - 6 * 3600 * 1000) return;
             } else if (m.createdAt && nowMs - m.createdAt > 24 * 3600 * 1000) {
               return;
             }
 
             const { matched, isHost, playerRecord } = isUserPartOfVipMesa(m, userEmail, userName);
             if (matched) {
-              let prizeText = "";
-              if (m.rounds && Array.isArray(m.rounds) && m.rounds.length > 0) {
-                const firstPrize = m.rounds[0]?.prize;
-                if (firstPrize) prizeText = firstPrize;
-              }
+              const firstPrize =
+                typeof m.firstPrize === "string"
+                  ? m.firstPrize
+                  : roundsArr.length > 0 && typeof (roundsArr[0] as any)?.prize === "string"
+                  ? (roundsArr[0] as any).prize
+                  : "";
 
               activeList.push({
                 id: m.id,
@@ -111,8 +119,8 @@ export function FloatingMatchCountdown() {
                 scheduledDate: m.scheduledDate || "",
                 scheduledTime: m.scheduledTime || "",
                 targetTimestamp: target ?? nowMs,
-                roundsCount: m.rounds?.length || 1,
-                totalPrize: prizeText,
+                roundsCount: totalRounds,
+                totalPrize: firstPrize,
                 host: m.host,
                 isHost,
                 registeredPlayerName: playerRecord?.name || userName,
@@ -197,16 +205,19 @@ export function FloatingMatchCountdown() {
 
   // Format date display (e.g., "Vie, 30 Oct • 20:00")
   const formattedDate = (() => {
+    if (!currentMatch.scheduledDate) {
+      return "Partida inmediata • ¡Lista para jugar!";
+    }
     try {
       const [year, month, day] = currentMatch.scheduledDate.split("-");
       if (year && month && day) {
         const d = new Date(Number(year), Number(month) - 1, Number(day));
         const dayName = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"][d.getDay()] || "";
         const monthName = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"][d.getMonth()] || "";
-        return `${dayName}, ${day} ${monthName} • ${currentMatch.scheduledTime} hrs`;
+        return `${dayName}, ${day} ${monthName} • ${currentMatch.scheduledTime || "20:00"} hrs`;
       }
     } catch {}
-    return `${currentMatch.scheduledDate} • ${currentMatch.scheduledTime} hrs`;
+    return `${currentMatch.scheduledDate} • ${currentMatch.scheduledTime || "20:00"} hrs`;
   })();
 
   // MINIMIZED VIEW: Sleek glowing golden pill

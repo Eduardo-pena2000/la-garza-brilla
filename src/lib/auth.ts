@@ -23,7 +23,6 @@ import {
 export interface UserAccount {
   id: string;
   email: string;
-  password?: string;
   name: string;
   usernameKey?: string;
   friendCode?: string;
@@ -33,7 +32,7 @@ export interface UserAccount {
   equippedDeck: string;
   equippedWallpaper: string;
   equippedMarker: string;
-  chestInventory?: any[];
+  chestInventory?: Record<string, number> | any[];
   rouletteCooldown?: number;
   onboardingRouletteDone?: boolean;
   dailyAdCount?: number;
@@ -48,7 +47,12 @@ const CURRENT_USER_KEY = "garza:user";
 const DEFAULT_OWNED = ["wp_clasico", "deck_clasica", "marker_frijol"];
 
 export function encodeEmailKey(email: string): string {
-  return email.trim().toLowerCase().replace(/\./g, "_").replace(/@/g, "_at_");
+  return email
+    .trim()
+    .toLowerCase()
+    .replace(/\./g, "_")
+    .replace(/@/g, "_at_")
+    .replace(/[#$[\]/]/g, "_");
 }
 
 let authReadyPromise: Promise<boolean> | null = null;
@@ -175,6 +179,7 @@ export function resetEphemeralLocalState(): void {
     window.dispatchEvent(new Event("garza:marker-updated"));
     window.dispatchEvent(new Event("garza:tablas-updated"));
     window.dispatchEvent(new Event("garza:loot-updated"));
+    window.dispatchEvent(new Event("garza:chest-inventory-updated"));
     window.dispatchEvent(new Event("garza:roulette-updated"));
   } catch {}
 }
@@ -269,8 +274,15 @@ export function applyUserSession(user: UserAccount): void {
     localStorage.setItem("garza:equipped_wallpaper", user.equippedWallpaper || "wp_clasico");
     localStorage.setItem("garza:equipped_marker", user.equippedMarker || "marker_frijol");
 
-    if (Array.isArray(user.chestInventory)) {
-      localStorage.setItem("garza:chest_inventory", JSON.stringify(user.chestInventory));
+    if (user.chestInventory && typeof user.chestInventory === "object" && !Array.isArray(user.chestInventory)) {
+      const inv = user.chestInventory as Record<string, unknown>;
+      localStorage.setItem(
+        "garza:chest_inventory",
+        JSON.stringify({
+          plata: Math.max(0, Number(inv.plata) || 0),
+          oro: Math.max(0, Number(inv.oro) || 0),
+        })
+      );
     }
     if (typeof user.rouletteCooldown === "number" && user.rouletteCooldown > 0) {
       localStorage.setItem("garza:roulette_cooldown", String(user.rouletteCooldown));
@@ -301,6 +313,7 @@ export function applyUserSession(user: UserAccount): void {
     window.dispatchEvent(new Event("garza:deck-updated"));
     window.dispatchEvent(new Event("garza:wallpaper-updated"));
     window.dispatchEvent(new Event("garza:loot-updated"));
+    window.dispatchEvent(new Event("garza:chest-inventory-updated"));
     window.dispatchEvent(new Event("garza:auth-updated"));
   } catch (e) {
     console.error("Error setting user session", e);
@@ -388,45 +401,48 @@ export async function loginWithEmail(email: string, password: string): Promise<U
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 
-  let fbAuthSuccess = false;
+  let cred;
   try {
-    await signInWithEmailAndPassword(auth, cleanEmail, password);
-    fbAuthSuccess = true;
+    cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
   } catch (authErr: any) {
     const code = authErr?.code || "";
-    if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
-      throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
-    }
     if (code === "auth/too-many-requests") {
       throw new Error("Demasiados intentos fallidos. Espera unos minutos e intenta de nuevo.");
     }
+    throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
   }
 
   const snapshot = await get(userRef);
+  let userData: UserAccount;
   if (!snapshot.exists()) {
-    throw new Error("No existe ninguna cuenta registrada con este correo electrónico.");
-  }
-
-  const userData = snapshot.val() as UserAccount;
-
-  if (!fbAuthSuccess) {
-    // Solo permitir migración si existe contraseña heredada explícita que coincida exactamente
-    if (Boolean(userData.password) && userData.password === password) {
-      try {
-        await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        await update(userRef, { password: null });
-      } catch {
-        throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
-      }
-    } else {
-      throw new Error("Correo o contraseña incorrectos. Verifica tus datos.");
+    userData = {
+      id: cred.user.uid,
+      email: cleanEmail,
+      name: cleanEmail.split("@")[0] || "Jugador",
+      isVip: false,
+      coins: 0,
+      owned: [...DEFAULT_OWNED],
+      equippedDeck: "deck_clasica",
+      equippedWallpaper: "wp_clasico",
+      equippedMarker: "marker_frijol",
+      authProvider: "email",
+      createdAt: Date.now(),
+      lastLogin: Date.now(),
+    };
+    await set(userRef, userData);
+  } else {
+    userData = snapshot.val() as UserAccount;
+    if (userData.id !== cred.user.uid) {
+      userData.id = cred.user.uid;
     }
-  } else if (userData.password) {
-    update(userRef, { password: null }).catch(() => {});
   }
 
   userData.lastLogin = Date.now();
-  await update(userRef, { lastLogin: userData.lastLogin }).catch(() => {});
+  await update(userRef, {
+    lastLogin: userData.lastLogin,
+    id: cred.user.uid,
+    password: null,
+  }).catch(() => {});
   applyUserSession(userData);
   const social = await ensureUserSocialProfile(userData).catch(() => null);
   if (social) {
@@ -465,22 +481,20 @@ export async function registerWithEmail(
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
 
-  const snapshot = await get(userRef);
-  if (snapshot.exists()) {
-    throw new Error("Ya existe una cuenta con este correo. Inicia sesión en su lugar.");
-  }
-
-  const reserved = await reserveUniqueUsernameForUser(key, cleanName);
-  if (!reserved.ok) {
-    throw new Error(reserved.error || "Ese nombre de usuario ya está en uso. Elige otro.");
-  }
-
-  let firebaseUid: string;
+  // Pre-check read-only on public usernames index before creating Auth user
   try {
-    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-    firebaseUid = cred.user.uid;
+    const existingUsername = await get(ref(database, `usernames/${usernameKey}`));
+    if (existingUsername.exists() && existingUsername.val()?.userKey) {
+      throw new Error("Ese nombre de usuario ya está en uso. Elige otro.");
+    }
+  } catch (err: any) {
+    if (err?.message?.includes("ya está en uso")) throw err;
+  }
+
+  let cred;
+  try {
+    cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
   } catch (authErr: any) {
-    await releaseUsernameIfOwned(usernameKey, key).catch(() => {});
     const code = authErr?.code || "";
     if (code === "auth/email-already-in-use") {
       throw new Error("Ya existe una cuenta con este correo. Inicia sesión en su lugar.");
@@ -494,8 +508,18 @@ export async function registerWithEmail(
     throw new Error("No se pudo crear la cuenta en el servidor. Intenta de nuevo.");
   }
 
+  const firebaseUid = cred.user.uid;
+  const reserved = await reserveUniqueUsernameForUser(key, cleanName);
+  if (!reserved.ok) {
+    await deleteUser(cred.user).catch(() => {});
+    throw new Error(reserved.error || "Ese nombre de usuario ya está en uso. Elige otro.");
+  }
+
   const friendCode = await claimUniqueFriendCode(key, cleanName, usernameKey);
-  await update(ref(database, `usernames/${usernameKey}`), { friendCode }).catch(() => {});
+  await update(ref(database, `usernames/${usernameKey}`), {
+    friendCode,
+    ownerUid: firebaseUid,
+  }).catch(() => {});
 
   let guestTablas: any[] | undefined;
   let guestCoins = 0;
@@ -510,7 +534,7 @@ export async function registerWithEmail(
       }
       const rawCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
       if (Number.isFinite(rawCoins) && rawCoins > 0) {
-        guestCoins = rawCoins;
+        guestCoins = Math.min(500, rawCoins);
       }
     } catch {}
   }
@@ -545,8 +569,9 @@ export function logoutUser(): void {
   try {
     stopPresenceTracking();
     logoutPurchasesUser().catch(() => {});
-    fbSignOut(auth).catch(() => {});
-    signInAnonymously(auth).catch(() => {});
+    fbSignOut(auth)
+      .then(() => signInAnonymously(auth))
+      .catch(() => {});
 
     sessionStorage.removeItem("garza:session_active");
     sessionStorage.removeItem("garza:is_guest");
@@ -559,22 +584,61 @@ export function logoutUser(): void {
  * Eliminar cuenta y todos los datos asociados del usuario
  */
 export async function deleteUserAccount(email?: string): Promise<void> {
-  const targetEmail = email || getCurrentUser()?.email;
+  if (auth.currentUser?.metadata?.lastSignInTime) {
+    const lastSignInMs = Date.parse(auth.currentUser.metadata.lastSignInTime);
+    if (Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs > 4 * 60 * 1000) {
+      throw new Error(
+        "Por seguridad, cierra sesión e inicia sesión nuevamente justo antes de eliminar tu cuenta."
+      );
+    }
+  }
+
+  stopPresenceTracking();
+  logoutPurchasesUser().catch(() => {});
+
+  const targetEmail = auth.currentUser?.email || email || getCurrentUser()?.email;
   const key = targetEmail ? encodeEmailKey(targetEmail) : null;
   let capturedUsernameKey = getCurrentUser()?.usernameKey || "";
   let capturedFriendCode = getCurrentUser()?.friendCode || "";
+  let friendKeys: string[] = [];
 
   if (key) {
     try {
-      const snap = await get(ref(database, `users/${key}`));
-      if (snap.exists()) {
-        const data = snap.val();
+      await ensureAuthReady();
+      const [userSnap, friendsSnap] = await Promise.all([
+        get(ref(database, `users/${key}`)),
+        get(ref(database, `friends/${key}`)),
+      ]);
+      if (userSnap.exists()) {
+        const data = userSnap.val();
         if (typeof data?.usernameKey === "string") capturedUsernameKey = data.usernameKey;
         if (typeof data?.friendCode === "string") capturedFriendCode = data.friendCode;
+      }
+      if (friendsSnap.exists() && friendsSnap.val() && typeof friendsSnap.val() === "object") {
+        friendKeys = Object.keys(friendsSnap.val());
       }
     } catch {
       // ignore
     }
+
+    if (capturedUsernameKey) {
+      await releaseUsernameIfOwned(capturedUsernameKey, key).catch(() => {});
+    }
+    const cleanupPatches: Record<string, null> = {
+      [`users/${key}`]: null,
+      [`presence/${key}`]: null,
+      [`friend_requests/${key}`]: null,
+      [`room_invites/${key}`]: null,
+      [`pending_payouts/${key}`]: null,
+      [`friends/${key}`]: null,
+    };
+    if (capturedFriendCode) {
+      cleanupPatches[`friend_codes/${capturedFriendCode}`] = null;
+    }
+    friendKeys.forEach((fk) => {
+      cleanupPatches[`friends/${fk}/${key}`] = null;
+    });
+    await update(ref(database), cleanupPatches).catch(() => {});
   }
 
   if (auth.currentUser) {
@@ -591,22 +655,6 @@ export async function deleteUserAccount(email?: string): Promise<void> {
   }
 
   await signInAnonymously(auth).catch(() => {});
-
-  if (key) {
-    if (capturedUsernameKey) {
-      await releaseUsernameIfOwned(capturedUsernameKey, key).catch(() => {});
-    }
-    if (capturedFriendCode) {
-      await remove(ref(database, `friend_codes/${capturedFriendCode}`)).catch(() => {});
-    }
-    await Promise.allSettled([
-      remove(ref(database, `users/${key}`)),
-      remove(ref(database, `presence/${key}`)),
-      remove(ref(database, `friend_requests/${key}`)),
-      remove(ref(database, `room_invites/${key}`)),
-      remove(ref(database, `friends/${key}`)),
-    ]);
-  }
 
   try {
     localStorage.clear();

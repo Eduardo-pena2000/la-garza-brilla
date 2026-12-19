@@ -171,7 +171,7 @@ const ALL_CATALOG_MARKERS: CollectibleItem[] = [
     rarity: "epica",
     image: "/markers/irock.png",
     emoji: "💎",
-    sourceHint: "Cofre Mágico o Ruleta",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     markerData: { id: "marker_rock", name: "Gema Obsidiana", image: "/markers/irock.png", emoji: "💎" },
   },
   {
@@ -182,7 +182,7 @@ const ALL_CATALOG_MARKERS: CollectibleItem[] = [
     description: "Símbolo supremo de victoria para jugadores de alto rango.",
     rarity: "legendaria",
     emoji: "👑✨",
-    sourceHint: "Gran Cofre Legendario",
+    sourceHint: "Cofre de Oro o Ruleta",
     markerData: { id: "skin_corona_real", name: "Corona Real", emoji: "👑✨" },
   },
   {
@@ -204,7 +204,7 @@ const ALL_CATALOG_MARKERS: CollectibleItem[] = [
     description: "Ficha tallada en jade verde prehispánico de la buena fortuna.",
     rarity: "epica",
     emoji: "🟢🪙",
-    sourceHint: "Cofre Mágico",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     markerData: { id: "skin_moneda_jade", name: "Moneda de Jade", emoji: "🟢🪙" },
   },
   {
@@ -215,7 +215,7 @@ const ALL_CATALOG_MARKERS: CollectibleItem[] = [
     description: "Marcador fosforescente para resaltar tus cartas cantadas.",
     rarity: "epica",
     emoji: "💀⚡",
-    sourceHint: "Cofre Mágico o Especial",
+    sourceHint: "Cofre de Plata o Cofre de Oro",
     markerData: { id: "skin_calavera_neon", name: "Calavera Neón", emoji: "💀⚡" },
   },
 ];
@@ -249,6 +249,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authInitialTab, setAuthInitialTab] = useState<"login" | "register">("register");
   const [savingName, setSavingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
   const [copiedSocial, setCopiedSocial] = useState(false);
   const [showFriendsModal, setShowFriendsModal] = useState(false);
@@ -266,9 +267,10 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
     const loadState = () => {
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
-        const storedName = localStorage.getItem("garza:name") ?? "";
+        const storedName = getCurrentUser()?.name || localStorage.getItem("garza:name") || "";
         const parsed = raw ? (JSON.parse(raw) as Partial<Settings>) : {};
-        setSettings({ ...DEFAULTS, name: storedName, ...parsed });
+        setSettings({ ...DEFAULTS, ...parsed, name: storedName });
+        setNameDraft(storedName);
 
         const storedVip = localStorage.getItem("garza:vip");
         setIsVip(storedVip === "true");
@@ -358,7 +360,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
   }
 
   async function saveName() {
-    const clean = settings.name.trim();
+    const clean = nameDraft.trim();
     if (!clean || savingName) return;
     setNameError(null);
     setSavingName(true);
@@ -370,6 +372,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
       }
       if (res.name) {
         update("name", res.name);
+        setNameDraft(res.name);
       }
       setCurrentUser(getCurrentUser());
       showFeedback("Nombre de usuario único guardado");
@@ -1110,10 +1113,10 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                   </span>
                   <input
                     type="text"
-                    value={settings.name}
+                    value={nameDraft}
                     maxLength={24}
                     onChange={(e) => {
-                      update("name", e.target.value);
+                      setNameDraft(e.target.value);
                       if (nameError) setNameError(null);
                     }}
                     placeholder="Tu usuario único..."
@@ -1134,7 +1137,7 @@ export function PerfilView({ onNavigateTienda }: { onNavigateTienda?: () => void
                 <span className="text-white/50">
                   Es único en toda la app · tus amigos pueden buscarte por este nombre
                 </span>
-                <span className="text-white/40 ml-2 shrink-0">{settings.name.length}/24</span>
+                <span className="text-white/40 ml-2 shrink-0">{nameDraft.length}/24</span>
               </div>
               {nameError && (
                 <div className="mt-2 rounded-xl bg-rose-500/15 border border-rose-400/40 px-3 py-2 flex items-center gap-2 text-xs text-rose-200">

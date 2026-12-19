@@ -9,7 +9,7 @@ import {
   set,
   update,
 } from "firebase/database";
-import { database } from "@/lib/firebase";
+import { auth, database } from "@/lib/firebase";
 import {
   encodeEmailKey,
   ensureAuthReady,
@@ -162,8 +162,10 @@ export async function reserveUniqueUsernameForUser(
         current && typeof current === "object" && typeof current.friendCode === "string"
           ? current.friendCode
           : undefined;
+      const uid = auth.currentUser?.uid;
       return {
         userKey,
+        ...(uid ? { ownerUid: uid } : {}),
         name: validation.cleanName,
         ...(friendCode ? { friendCode } : existingCode ? { friendCode: existingCode } : {}),
         updatedAt: Date.now(),
@@ -215,8 +217,10 @@ export async function claimUniqueFriendCode(
         if (current && typeof current === "object" && current.userKey && current.userKey !== userKey) {
           return;
         }
+        const uid = auth.currentUser?.uid;
         return {
           userKey,
+          ...(uid ? { ownerUid: uid } : {}),
           name: displayName,
           usernameKey,
           updatedAt: Date.now(),
@@ -236,6 +240,7 @@ const inFlightSocialHydration = new Map<
   string,
   Promise<{ usernameKey: string; friendCode: string; name: string } | null>
 >();
+const ensuredSocialUserKeys = new Set<string>();
 
 export async function ensureUserSocialProfile(
   userArg?: UserAccount | null
@@ -244,6 +249,20 @@ export async function ensureUserSocialProfile(
   if (!user?.email) return null;
 
   const userKey = encodeEmailKey(user.email);
+  if (
+    ensuredSocialUserKeys.has(userKey) &&
+    typeof user.usernameKey === "string" &&
+    user.usernameKey.length >= 3 &&
+    typeof user.friendCode === "string" &&
+    user.friendCode.length > 0
+  ) {
+    return {
+      usernameKey: user.usernameKey,
+      friendCode: user.friendCode,
+      name: user.name || user.usernameKey,
+    };
+  }
+
   const existing = inFlightSocialHydration.get(userKey);
   if (existing) return existing;
 
@@ -256,18 +275,26 @@ export async function ensureUserSocialProfile(
       let finalName = (cloudUser.name || user.name || user.email.split("@")[0] || "Jugador").trim();
       let usernameKey = typeof cloudUser.usernameKey === "string" ? cloudUser.usernameKey : "";
       let friendCode = typeof cloudUser.friendCode === "string" ? cloudUser.friendCode : "";
+      let usernameMissingOrMismatched = false;
+      let friendCodeWasMissing = false;
 
       if (usernameKey) {
         const uSnap = await get(ref(database, `usernames/${usernameKey}`));
-        if (!uSnap.exists() || uSnap.val()?.userKey !== userKey) {
+        const uVal = uSnap.exists() ? uSnap.val() : null;
+        if (!uVal || uVal.userKey !== userKey) {
           const recheck = await reserveUniqueUsernameForUser(userKey, finalName, friendCode || undefined);
           if (!recheck.ok) {
             usernameKey = "";
+          } else {
+            usernameMissingOrMismatched = true;
           }
+        } else if (uVal.name !== finalName || (friendCode && uVal.friendCode !== friendCode) || !uVal.ownerUid) {
+          usernameMissingOrMismatched = true;
         }
       }
 
       if (!usernameKey) {
+        usernameMissingOrMismatched = true;
         const baseClean = validateUsername(finalName).valid
           ? validateUsername(finalName).cleanName
           : validateUsername(user.email.split("@")[0] || "jugador").valid
@@ -294,32 +321,52 @@ export async function ensureUserSocialProfile(
       }
 
       if (!friendCode) {
+        friendCodeWasMissing = true;
         friendCode = await claimUniqueFriendCode(userKey, finalName, usernameKey);
-      } else {
-        await update(ref(database, `friend_codes/${friendCode}`), {
+      }
+
+      const patches: Record<string, any> = {};
+      if (
+        cloudUser.name !== finalName ||
+        cloudUser.usernameKey !== usernameKey ||
+        cloudUser.friendCode !== friendCode
+      ) {
+        patches[`users/${userKey}/name`] = finalName;
+        patches[`users/${userKey}/usernameKey`] = usernameKey;
+        patches[`users/${userKey}/friendCode`] = friendCode;
+      }
+      const uid = auth.currentUser?.uid;
+      if (friendCode && (friendCodeWasMissing || usernameMissingOrMismatched)) {
+        patches[`friend_codes/${friendCode}`] = {
           userKey,
+          ...(uid ? { ownerUid: uid } : {}),
           name: finalName,
           usernameKey,
           updatedAt: Date.now(),
-        }).catch(() => {});
+        };
       }
-
-      if (usernameKey) {
-        await update(ref(database, `usernames/${usernameKey}`), {
+      if (usernameKey && (usernameMissingOrMismatched || friendCodeWasMissing)) {
+        patches[`usernames/${usernameKey}`] = {
           userKey,
+          ...(uid ? { ownerUid: uid } : {}),
           name: finalName,
           friendCode,
           updatedAt: Date.now(),
-        }).catch(() => {});
+        };
       }
 
-      await update(ref(database, `users/${userKey}`), {
-        name: finalName,
-        usernameKey,
-        friendCode,
-      }).catch(() => {});
+      if (Object.keys(patches).length > 0) {
+        await update(ref(database), patches).catch(() => {});
+      }
 
-      updateCachedLocalSocial({ name: finalName, usernameKey, friendCode });
+      ensuredSocialUserKeys.add(userKey);
+      if (
+        user.name !== finalName ||
+        user.usernameKey !== usernameKey ||
+        user.friendCode !== friendCode
+      ) {
+        updateCachedLocalSocial({ name: finalName, usernameKey, friendCode });
+      }
       return { usernameKey, friendCode, name: finalName };
     } catch {
       return null;
@@ -409,8 +456,10 @@ export async function claimUniqueUsername(newDisplayName: string): Promise<{
     };
 
     if (friendCode) {
+      const uid = auth.currentUser?.uid;
       patches[`friend_codes/${friendCode}`] = {
         userKey,
+        ...(uid ? { ownerUid: uid } : {}),
         name: cleanName,
         usernameKey: newSlug,
         updatedAt: Date.now(),
@@ -512,20 +561,6 @@ export async function searchPlayerByCodeOrUsername(rawQuery: string): Promise<{
     return { error: "No encontramos ningún jugador con ese usuario o código." };
   }
 
-  if (!matched.friendCode || !matched.usernameKey) {
-    try {
-      const userSnap = await get(ref(database, `users/${matched.userKey}`));
-      if (userSnap.exists()) {
-        const u = userSnap.val();
-        matched.friendCode = matched.friendCode || u.friendCode || "";
-        matched.usernameKey = matched.usernameKey || u.usernameKey || "";
-        matched.name = u.name || matched.name;
-      }
-    } catch {
-      // ignore
-    }
-  }
-
   const me = getCurrentUser();
   if (me?.email && encodeEmailKey(me.email) === matched.userKey) {
     return { error: "Ese eres tú mismo. Comparte tu código o usuario con tus amigos." };
@@ -584,19 +619,8 @@ export async function acceptFriendRequest(senderKey: string): Promise<boolean> {
   const myKey = encodeEmailKey(me.email);
 
   const reqSnap = await get(ref(database, `friend_requests/${myKey}/${senderKey}`));
-  let reqData = (reqSnap.exists() ? reqSnap.val() : null) as Partial<FriendRequestRecord> | null;
-
-  if (!reqData) {
-    const userSnap = await get(ref(database, `users/${senderKey}`));
-    if (!userSnap.exists()) return false;
-    const u = userSnap.val();
-    reqData = {
-      fromKey: senderKey,
-      fromName: u.name || "Jugador",
-      fromUsernameKey: u.usernameKey || normalizeUsernameKey(u.name || "jugador"),
-      fromFriendCode: u.friendCode || "",
-    };
-  }
+  if (!reqSnap.exists()) return false;
+  const reqData = reqSnap.val() as Partial<FriendRequestRecord>;
 
   const now = Date.now();
   const myFriendEntry: FriendRecord = {
@@ -651,18 +675,28 @@ export function subscribeFriends(cb: (friends: FriendRecord[]) => void): () => v
     return () => {};
   }
   const myKey = encodeEmailKey(me.email);
-  const friendsRef = ref(database, `friends/${myKey}`);
-  const unsubscribe = onValue(friendsRef, (snap) => {
-    if (!snap.exists()) {
-      cb([]);
-      return;
-    }
-    const raw = snap.val() as Record<string, FriendRecord>;
-    const list = Object.values(raw).filter((f) => f && typeof f.userKey === "string");
-    list.sort((a, b) => a.name.localeCompare(b.name, "es"));
-    cb(list);
+  let disposed = false;
+  let unsub: (() => void) | null = null;
+
+  void ensureAuthReady().then(() => {
+    if (disposed) return;
+    const friendsRef = ref(database, `friends/${myKey}`);
+    unsub = onValue(friendsRef, (snap) => {
+      if (!snap.exists()) {
+        cb([]);
+        return;
+      }
+      const raw = snap.val() as Record<string, FriendRecord>;
+      const list = Object.values(raw).filter((f) => f && typeof f.userKey === "string");
+      list.sort((a, b) => a.name.localeCompare(b.name, "es"));
+      cb(list);
+    });
   });
-  return () => unsubscribe();
+
+  return () => {
+    disposed = true;
+    if (unsub) unsub();
+  };
 }
 
 export function subscribeFriendRequests(cb: (requests: FriendRequestRecord[]) => void): () => void {
@@ -672,24 +706,35 @@ export function subscribeFriendRequests(cb: (requests: FriendRequestRecord[]) =>
     return () => {};
   }
   const myKey = encodeEmailKey(me.email);
-  const reqsRef = ref(database, `friend_requests/${myKey}`);
-  const unsubscribe = onValue(reqsRef, (snap) => {
-    if (!snap.exists()) {
-      cb([]);
-      return;
-    }
-    const raw = snap.val() as Record<string, FriendRequestRecord>;
-    const list = Object.values(raw).filter((r) => r && typeof r.fromKey === "string");
-    list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    cb(list);
+  let disposed = false;
+  let unsub: (() => void) | null = null;
+
+  void ensureAuthReady().then(() => {
+    if (disposed) return;
+    const reqsRef = ref(database, `friend_requests/${myKey}`);
+    unsub = onValue(reqsRef, (snap) => {
+      if (!snap.exists()) {
+        cb([]);
+        return;
+      }
+      const raw = snap.val() as Record<string, FriendRequestRecord>;
+      const list = Object.values(raw).filter((r) => r && typeof r.fromKey === "string");
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      cb(list);
+    });
   });
-  return () => unsubscribe();
+
+  return () => {
+    disposed = true;
+    if (unsub) unsub();
+  };
 }
 
 let activePresenceCleanup: (() => void) | null = null;
 let activePresenceUserKey: string | null = null;
 let currentActivity: Exclude<PresenceState, "offline"> = "menu";
 let currentMesaId: string | null = null;
+let lastWrittenPresenceSig = "";
 
 export function startPresenceTracking(): void {
   if (typeof window === "undefined") return;
@@ -706,28 +751,40 @@ export function startPresenceTracking(): void {
   stopPresenceTracking();
 
   activePresenceUserKey = myKey;
-  const connectedRef = ref(database, ".info/connected");
-  const myPresenceRef = ref(database, `presence/${myKey}`);
+  let disposed = false;
+  let unsub: (() => void) | null = null;
 
-  const unsub = onValue(connectedRef, (snap) => {
-    if (snap.val() !== true) return;
-    onDisconnect(myPresenceRef)
-      .set({
-        state: "offline",
-        mesaId: null,
+  void ensureAuthReady().then(() => {
+    if (disposed) return;
+    const connectedRef = ref(database, ".info/connected");
+    const myPresenceRef = ref(database, `presence/${myKey}`);
+
+    unsub = onValue(connectedRef, (snap) => {
+      if (snap.val() !== true) return;
+      const uid = auth.currentUser?.uid;
+      onDisconnect(myPresenceRef)
+        .set({
+          state: "offline",
+          mesaId: null,
+          ...(uid ? { ownerUid: uid } : {}),
+          lastSeen: serverTimestamp(),
+        })
+        .catch(() => {});
+
+      const sig = `${myKey}|${currentActivity}|${currentMesaId ?? ""}`;
+      lastWrittenPresenceSig = sig;
+      set(myPresenceRef, {
+        state: currentActivity,
+        mesaId: currentMesaId,
+        ...(uid ? { ownerUid: uid } : {}),
         lastSeen: serverTimestamp(),
-      })
-      .catch(() => {});
-
-    set(myPresenceRef, {
-      state: currentActivity,
-      mesaId: currentMesaId,
-      lastSeen: serverTimestamp(),
-    }).catch(() => {});
+      }).catch(() => {});
+    });
   });
 
   activePresenceCleanup = () => {
-    unsub();
+    disposed = true;
+    if (unsub) unsub();
     activePresenceCleanup = null;
     activePresenceUserKey = null;
   };
@@ -735,6 +792,8 @@ export function startPresenceTracking(): void {
 
 export function stopPresenceTracking(): void {
   const prevKey = activePresenceUserKey;
+  lastWrittenPresenceSig = "";
+  ensuredSocialUserKeys.clear();
   if (activePresenceCleanup) {
     activePresenceCleanup();
   }
@@ -757,14 +816,22 @@ export function setPresenceActivity(
   if (!me?.email) return;
 
   const myKey = encodeEmailKey(me.email);
+  const sig = `${myKey}|${currentActivity}|${currentMesaId ?? ""}`;
   if (!activePresenceCleanup || activePresenceUserKey !== myKey) {
     startPresenceTracking();
   }
-  set(ref(database, `presence/${myKey}`), {
-    state: currentActivity,
-    mesaId: currentMesaId,
-    lastSeen: serverTimestamp(),
-  }).catch(() => {});
+  if (lastWrittenPresenceSig === sig) return;
+  lastWrittenPresenceSig = sig;
+
+  void ensureAuthReady().then(() => {
+    const uid = auth.currentUser?.uid;
+    return set(ref(database, `presence/${myKey}`), {
+      state: currentActivity,
+      mesaId: currentMesaId,
+      ...(uid ? { ownerUid: uid } : {}),
+      lastSeen: serverTimestamp(),
+    }).catch(() => {});
+  });
 }
 
 export function subscribeFriendsPresence(
@@ -777,20 +844,28 @@ export function subscribeFriendsPresence(
     return () => {};
   }
 
+  let disposed = false;
   const stateMap: Record<string, PresenceRecord> = {};
-  const unsubs = uniqueKeys.map((fk) => {
-    const pRef = ref(database, `presence/${fk}`);
-    return onValue(pRef, (snap) => {
-      if (snap.exists()) {
-        stateMap[fk] = snap.val() as PresenceRecord;
-      } else {
-        stateMap[fk] = { state: "offline" };
-      }
-      cb({ ...stateMap });
+  const unsubs: (() => void)[] = [];
+
+  void ensureAuthReady().then(() => {
+    if (disposed) return;
+    uniqueKeys.forEach((fk) => {
+      const pRef = ref(database, `presence/${fk}`);
+      const u = onValue(pRef, (snap) => {
+        if (snap.exists()) {
+          stateMap[fk] = snap.val() as PresenceRecord;
+        } else {
+          stateMap[fk] = { state: "offline" };
+        }
+        cb({ ...stateMap });
+      });
+      unsubs.push(u);
     });
   });
 
   return () => {
+    disposed = true;
     unsubs.forEach((u) => u());
   };
 }
@@ -842,27 +917,37 @@ export function subscribeIncomingRoomInvites(
     return () => {};
   }
   const myKey = encodeEmailKey(me.email);
-  const invitesRef = ref(database, `room_invites/${myKey}`);
-  const unsub = onValue(invitesRef, (snap) => {
-    if (!snap.exists()) {
-      cb([]);
-      return;
-    }
-    const now = Date.now();
-    const raw = snap.val() as Record<string, RoomInviteRecord>;
-    const valid: RoomInviteRecord[] = [];
-    Object.values(raw).forEach((inv) => {
-      if (!inv || !inv.id || !inv.mesaId) return;
-      if (now - (inv.createdAt || 0) > INVITE_TTL_MS) {
-        remove(ref(database, `room_invites/${myKey}/${inv.id}`)).catch(() => {});
-      } else {
-        valid.push(inv);
+  let disposed = false;
+  let unsub: (() => void) | null = null;
+
+  void ensureAuthReady().then(() => {
+    if (disposed) return;
+    const invitesRef = ref(database, `room_invites/${myKey}`);
+    unsub = onValue(invitesRef, (snap) => {
+      if (!snap.exists()) {
+        cb([]);
+        return;
       }
+      const now = Date.now();
+      const raw = snap.val() as Record<string, RoomInviteRecord>;
+      const valid: RoomInviteRecord[] = [];
+      Object.values(raw).forEach((inv) => {
+        if (!inv || !inv.id || !inv.mesaId) return;
+        if (now - (inv.createdAt || 0) > INVITE_TTL_MS) {
+          remove(ref(database, `room_invites/${myKey}/${inv.id}`)).catch(() => {});
+        } else {
+          valid.push(inv);
+        }
+      });
+      valid.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      cb(valid);
     });
-    valid.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-    cb(valid);
   });
-  return () => unsub();
+
+  return () => {
+    disposed = true;
+    if (unsub) unsub();
+  };
 }
 
 export async function dismissRoomInvite(inviteId: string): Promise<void> {
