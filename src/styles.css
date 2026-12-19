@@ -225,9 +225,24 @@
   from { opacity: 0; transform: scale(0.97); }
   to { opacity: 1; transform: scale(1); }
 }
+@keyframes auth-enter {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes auth-card-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes auth-card-float-alt {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(7px); }
+}
 
 @utility animate-fade-in { animation: fade-in 0.15s ease-out both; }
 @utility animate-modal-in { animation: modal-in 0.15s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@utility animate-auth-enter { animation: auth-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@utility animate-auth-float { animation: auth-card-float 6.5s ease-in-out infinite; }
+@utility animate-auth-float-alt { animation: auth-card-float-alt 7.5s ease-in-out infinite; }
 @utility animate-float { animation: float-y 4s ease-in-out infinite; }
 @utility animate-float-lg { animation: float-y-lg 6s ease-in-out infinite; }
 @utility animate-pop-in { animation: pop-in 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both; }

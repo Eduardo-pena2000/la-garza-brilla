@@ -1,8 +1,9 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { PartyPopper, Mail } from "lucide-react";
+import { PartyPopper, Mail, UserPlus, Sparkles } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { BrandLogo } from "@/components/BrandLogo";
+import { PapelPicado } from "@/components/Fiesta";
 import { NameModal } from "@/components/NameModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { OAuthModal } from "@/components/OAuthModal";
@@ -42,6 +43,7 @@ function LoginPage() {
 
   const [askName, setAskName] = useState(false);
   const [openEmailAuth, setOpenEmailAuth] = useState(false);
+  const [emailAuthTab, setEmailAuthTab] = useState<"login" | "register">("login");
   const [oauthProvider, setOauthProvider] = useState<"google" | "apple" | null>(null);
   const [legalModalTab, setLegalModalTab] = useState<LegalTab | null>(null);
 
@@ -61,18 +63,83 @@ function LoginPage() {
 
   return (
     <BrandBackground forceDefault>
-      <main className="mx-auto flex min-h-screen w-full max-w-md flex-col items-center px-6 pb-10 pt-20">
-        <div className="mx-auto mb-6 flex items-center justify-center animate-pop-in">
-          <BrandLogo size={224} />
+      {/* Papel picado superior + cartas flotantes decorativas */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-0 opacity-75">
+        <PapelPicado />
+      </div>
+
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none">
+        {/* Cartas flotantes izquierda */}
+        <div className="hidden sm:block absolute left-4 top-24 animate-auth-float opacity-55">
+          <img
+            src="/cards/46.jpeg"
+            alt=""
+            className="w-20 h-28 object-cover rounded-xl border-2 border-amber-200/70 shadow-2xl -rotate-12"
+          />
+          <img
+            src="/cards/27.jpeg"
+            alt=""
+            className="w-16 h-24 object-cover rounded-xl border-2 border-amber-200/60 shadow-2xl -rotate-6 -mt-8 ml-8"
+          />
         </div>
-        
-        <p className="mb-4 text-center text-[15px] leading-relaxed text-white/90 animate-slide-up-soft" style={{ animationDelay: "0.2s" }}>
-          Crea tu mesa, invita a tus amigos y que gane el mejor.
+        {/* Cartas flotantes derecha */}
+        <div className="hidden sm:block absolute right-4 top-24 animate-auth-float-alt opacity-55">
+          <img
+            src="/cards/47.jpeg"
+            alt=""
+            className="w-20 h-28 object-cover rounded-xl border-2 border-amber-200/70 shadow-2xl rotate-12"
+          />
+          <img
+            src="/cards/23.jpeg"
+            alt=""
+            className="w-16 h-24 object-cover rounded-xl border-2 border-amber-200/60 shadow-2xl rotate-6 -mt-8 -ml-6"
+          />
+        </div>
+      </div>
+
+      <main className="relative z-10 mx-auto flex min-h-[100dvh] w-full max-w-md flex-col items-center px-5 pb-8 pt-14">
+        {/* Hero Crest con abanico de cartas de lotería */}
+        <div className="relative mx-auto mb-3 flex flex-col items-center justify-center animate-auth-enter">
+          <div
+            aria-hidden
+            className="absolute inset-0 -m-6 rounded-full bg-radial from-amber-400/25 via-cyan-400/10 to-transparent blur-2xl pointer-events-none"
+          />
+          <div className="relative flex items-center justify-center mb-1">
+            <img
+              src="/cards/01.jpeg"
+              alt=""
+              className="w-14 h-20 object-cover rounded-lg border-2 border-amber-200/75 shadow-xl -rotate-12 -mr-4 opacity-85"
+            />
+            <img
+              src="/cards/19.jpeg"
+              alt=""
+              className="w-16 h-24 object-cover rounded-lg border-2 border-amber-300 shadow-2xl z-10 -translate-y-2"
+            />
+            <img
+              src="/cards/35.jpeg"
+              alt=""
+              className="w-14 h-20 object-cover rounded-lg border-2 border-amber-200/75 shadow-xl rotate-12 -ml-4 opacity-85"
+            />
+          </div>
+          <div className="-mt-6 relative z-20">
+            <BrandLogo size={168} />
+          </div>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 border border-amber-300/35 px-3 py-1 mb-2 animate-auth-enter">
+          <Sparkles className="w-3 h-3 text-amber-300" />
+          <span className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-200">
+            Lotería Mexicana en Línea
+          </span>
+        </div>
+
+        <p className="mb-4 text-center text-sm leading-relaxed text-white/85 max-w-xs animate-auth-enter">
+          Crea tu mesa, juega con amigos y canta <span className="text-amber-300 font-bold">¡Lotería!</span>
         </p>
 
         {/* Banner de invitación cuando entra por un link de sala */}
         {redirectTarget && (
-          <div className="w-full mb-4 p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/25 via-yellow-500/20 to-amber-500/25 border-2 border-amber-400/60 backdrop-blur-md text-center animate-pop-in shadow-[0_0_20px_rgba(245,158,11,0.3)]">
+          <div className="w-full mb-4 p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/25 via-yellow-500/20 to-amber-500/25 border-2 border-amber-400/60 backdrop-blur-md text-center animate-auth-enter shadow-[0_0_20px_rgba(245,158,11,0.3)]">
             <div className="text-[11px] font-black uppercase tracking-widest text-amber-300 mb-0.5">
               {redirectTarget.includes("invite=1")
                 ? "👑 ¡Te han invitado a una Sala VIP!"
@@ -86,64 +153,95 @@ function LoginPage() {
           </div>
         )}
 
-        <div className="mt-2 flex w-full flex-col gap-3">
-          {/* Iniciar sesión con Correo y Contraseña */}
-          <button
-            type="button"
-            className="group relative flex h-14 w-full items-center justify-center gap-3 overflow-hidden rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[15px] font-bold text-slate-950 shadow-[0_10px_25px_-5px_rgba(245,158,11,0.5)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-8px_rgba(245,158,11,0.7)] active:scale-[0.98] animate-slide-up-soft"
-            style={{ animationDelay: "0.35s" }}
-            onClick={() => setOpenEmailAuth(true)}
-          >
-            <span aria-hidden className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ animation: "shimmer-x 2.4s ease-in-out infinite" }} />
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-black/10">
+        {/* Tarjeta Velvet-Glass de Acceso */}
+        <div className="relative w-full rounded-[28px] bg-slate-950/75 backdrop-blur-xl border border-amber-300/25 shadow-[0_24px_60px_rgba(0,0,0,0.65)] p-5 overflow-hidden animate-auth-enter">
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-8 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-300/80 to-transparent"
+          />
+
+          <div className="flex flex-col gap-2.5">
+            {/* Iniciar sesión */}
+            <button
+              type="button"
+              onClick={() => {
+                setEmailAuthTab("login");
+                setOpenEmailAuth(true);
+              }}
+              className="group relative flex h-13 w-full items-center justify-center gap-2.5 overflow-hidden rounded-2xl bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[15px] font-black text-slate-950 shadow-[0_10px_25px_-5px_rgba(245,158,11,0.45)] transition-all duration-150 hover:brightness-105 active:brightness-95 cursor-pointer"
+            >
               <Mail className="h-5 w-5 text-slate-950 stroke-[2.5]" />
-            </span>
-            Iniciar sesión con Correo
-          </button>
+              <span>Iniciar sesión</span>
+            </button>
 
-          {/* Iniciar sesión con Google */}
-          <button
-            type="button"
-            className="group relative flex h-14 w-full items-center justify-center gap-3 overflow-hidden rounded-2xl bg-white text-[15px] font-semibold text-[color:var(--brand-navy-dark)] shadow-[var(--shadow-card)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-10px_rgba(0,0,0,0.5)] active:scale-[0.98] animate-slide-up-soft"
-            style={{ animationDelay: "0.45s" }}
-            onClick={() => setOauthProvider("google")}
-          >
-            <span aria-hidden className="pointer-events-none absolute inset-y-0 -left-1/3 w-1/3 skew-x-12 bg-gradient-to-r from-transparent via-white/70 to-transparent opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ animation: "shimmer-x 2.4s ease-in-out infinite" }} />
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-[color:var(--brand-navy-dark)]/5">
-              <GoogleIcon className="h-5 w-5" />
-            </span>
-            Iniciar sesión con Google
-          </button>
+            {/* Crear cuenta gratis */}
+            <button
+              type="button"
+              onClick={() => {
+                setEmailAuthTab("register");
+                setOpenEmailAuth(true);
+              }}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-cyan-400/20 via-teal-400/15 to-emerald-400/20 border border-cyan-300/40 px-4 py-2.5 text-left transition-all duration-150 hover:bg-cyan-400/25 active:brightness-95 cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 to-emerald-400 text-slate-950 shrink-0 shadow">
+                  <UserPlus className="h-4.5 w-4.5 stroke-[2.5]" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-white leading-tight">Crear cuenta gratis</div>
+                  <div className="text-[11px] text-cyan-200/80 truncate">
+                    Guarda monedas, amigos y salas VIP
+                  </div>
+                </div>
+              </div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-500/20 border border-emerald-400/35 px-2 py-0.5 rounded-full shrink-0">
+                Nuevo
+              </span>
+            </button>
 
-          {/* Iniciar sesión con Apple */}
-          <button
-            type="button"
-            className="relative flex h-14 w-full items-center justify-center gap-3 rounded-2xl bg-black text-[15px] font-semibold text-white shadow-[var(--shadow-card)] transition hover:-translate-y-0.5 hover:shadow-[0_14px_30px_-10px_rgba(0,0,0,0.6)] active:scale-[0.98] animate-slide-up-soft"
-            style={{ animationDelay: "0.55s" }}
-            onClick={() => setOauthProvider("apple")}
-          >
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-white/10">
-              <AppleIcon className="h-5 w-5" />
-            </span>
-            Iniciar sesión con Apple
-          </button>
+            {/* Separador */}
+            <div className="flex items-center gap-3 my-1">
+              <div className="h-px flex-1 bg-white/10" />
+              <span className="text-[10px] uppercase tracking-widest text-white/45 font-bold">
+                o continúa con
+              </span>
+              <div className="h-px flex-1 bg-white/10" />
+            </div>
 
-          {/* Entrar como invitado */}
-          <button
-            type="button"
-            className="relative flex h-14 w-full items-center justify-center gap-3 overflow-hidden rounded-2xl border border-white/15 bg-white/10 text-[15px] font-semibold text-white backdrop-blur-sm transition hover:-translate-y-0.5 hover:bg-white/15 active:scale-[0.98] animate-slide-up-soft"
-            style={{ animationDelay: "0.65s" }}
-            onClick={() => setAskName(true)}
-          >
-            <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 sarape-band animate-sarape-slide" />
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-[color:var(--brand-gold)]/25">
-              <PartyPopper className="h-5 w-5 text-[color:var(--brand-gold)]" />
-            </span>
-            Entrar como invitado
-          </button>
+            {/* Google & Apple */}
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setOauthProvider("google")}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-white text-sm font-bold text-slate-900 shadow-md transition-all duration-150 hover:bg-white/95 active:brightness-95 cursor-pointer"
+              >
+                <GoogleIcon className="h-4.5 w-4.5" />
+                <span>Google</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOauthProvider("apple")}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-black border border-white/20 text-sm font-bold text-white shadow-md transition-all duration-150 hover:bg-zinc-900 active:brightness-95 cursor-pointer"
+              >
+                <AppleIcon className="h-4.5 w-4.5" />
+                <span>Apple</span>
+              </button>
+            </div>
+
+            {/* Invitado */}
+            <button
+              type="button"
+              onClick={() => setAskName(true)}
+              className="relative flex h-11 w-full items-center justify-center gap-2.5 overflow-hidden rounded-2xl border border-white/15 bg-white/[0.06] text-xs font-bold text-white/90 transition-all duration-150 hover:bg-white/12 active:brightness-95 cursor-pointer mt-0.5"
+            >
+              <span aria-hidden className="absolute inset-y-0 left-0 w-1.5 sarape-band" />
+              <PartyPopper className="h-4 w-4 text-[color:var(--brand-gold)]" />
+              <span>Jugar como invitado</span>
+            </button>
+          </div>
         </div>
 
-        <p className="mt-auto pt-8 text-center text-xs text-white/60 animate-slide-up-soft" style={{ animationDelay: "0.85s" }}>
+        <p className="mt-auto pt-6 text-center text-xs text-white/60">
           Al usar la aplicación aceptas nuestros{" "}
           <button
             type="button"
@@ -188,6 +286,7 @@ function LoginPage() {
       {/* Email and Password Authentication Modal */}
       <EmailAuthModal
         open={openEmailAuth}
+        initialTab={emailAuthTab}
         onClose={() => setOpenEmailAuth(false)}
         onSuccess={handleAuthSuccess}
       />
