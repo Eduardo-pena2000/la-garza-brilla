@@ -1078,7 +1078,7 @@ function JugarPage() {
   mesaLatestRef.current = mesa;
   drawnIdxRef.current = drawnIdx;
 
-  const handleStartGame = async () => {
+  const handleStartGame = async (autoAdvance = false) => {
     soundManager.unlock();
     dismissTutorial();
     if (!isHost && !isCaller) return;
@@ -1106,11 +1106,11 @@ function JugarPage() {
 
       await update(ref(database, `mesas/${id}`), {
         status: "en-juego",
-        serverPaused: false,
+        serverPaused: !autoAdvance,
         deck: newDeck,
         drawnIdx: 0,
       }).catch(() => {});
-      setPaused(false);
+      setPaused(!autoAdvance);
     } finally {
       setIsStartingIntro(false);
     }
@@ -1122,7 +1122,7 @@ function JugarPage() {
     if (!mesa || !mesa.deck || mesa.deck.length === 0 || mesa.winner || mesa.vipTieBreak) return;
 
     if (drawnIdx < 0) {
-      handleStartGame();
+      void handleStartGame(false);
       return;
     }
 
@@ -1741,7 +1741,7 @@ function JugarPage() {
   }
 
   function openChangeTablasModal() {
-    if (isGameActive || !mesa) return;
+    if (isGameActive || !mesa || mesa.isVip) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
     const lockedCount =
       lockedVipTablasCount !== null
@@ -1797,7 +1797,7 @@ function JugarPage() {
   }
 
   function handleConfirmChangeTablas() {
-    if (isGameActive || !mesa) return;
+    if (isGameActive || !mesa || mesa.isVip) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
     const picked = draftSelectedTablaIds
       .map((tid) => matching.find((t) => t.id === tid))
@@ -3619,7 +3619,7 @@ function JugarPage() {
                     ? () => navigate({ to: "/mesa/$id", params: { id: mesa.id } })
                     : restart
                   : drawnIdx < 0
-                    ? handleStartGame
+                    ? () => void handleStartGame(false)
                     : handleNextCard
                 : undefined
             }
@@ -3855,8 +3855,8 @@ function JugarPage() {
            </div>
         </main>
 
-        {/* CAMBIAR TABLAS / MODO BUTTONS — CAMBIAR TABLAS SIEMPRE VISIBLE, HABILITADO SOLO EN PAUSA / ENTRE RONDAS */}
-        {(() => {
+        {/* CAMBIAR TABLAS / MODO BUTTONS — OCULTO EN SALAS VIP (SOLO EN PRE-LOBBY) */}
+        {!mesa?.isVip && (() => {
           const canChangeTablas = !isGameActive;
           return (
             <div className="bg-[color:var(--brand-navy-deep)] py-2.5 px-4 flex justify-between gap-3 border-t border-white/10 shrink-0 z-30 relative shadow-2xl">
@@ -3955,7 +3955,7 @@ function JugarPage() {
               onClick={() => {
                 if (mesa?.winner || isStartingIntro) return;
                 if (drawnIdx < 0) {
-                  handleStartGame();
+                  void handleStartGame(true);
                 } else {
                   const nextPaused = !paused;
                   setPaused(nextPaused);
@@ -4000,7 +4000,7 @@ function JugarPage() {
               <button 
                 type="button"
                 disabled={isStartingIntro}
-                onClick={handleStartGame}
+                onClick={() => void handleStartGame(false)}
                 className={`flex-1 bg-[color:var(--brand-gold)] text-[color:var(--brand-navy-deep)] font-extrabold py-3 rounded-full shadow-[0_0_20px_rgba(255,215,0,0.5)] active:scale-95 text-sm sm:text-base tracking-wide transition-transform cursor-pointer ${
                   isStartingIntro ? "opacity-80 cursor-wait" : "animate-pulse"
                 }`}

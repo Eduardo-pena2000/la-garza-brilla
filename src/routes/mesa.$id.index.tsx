@@ -1361,6 +1361,9 @@ function MesaPage() {
                         {promptAssignedCount} {promptAssignedCount === 1 ? "tabla" : "tablas"}
                       </span>
                     </div>
+                    <p className="text-[10px] text-white/70 leading-snug">
+                      Podrás elegir cuáles barajas usar en el Pre-Lobby antes de iniciar la partida.
+                    </p>
                     {promptAssignedCount > matchingCount && (
                       <p className="text-[10px] text-amber-200/80">
                         Si te faltan tablas {mesa.size}, se generarán automáticamente al aceptar.
