@@ -2324,7 +2324,7 @@ function JugarPage() {
           <Lock className="w-14 h-14 text-amber-400 mb-4" />
           <h2 className="text-2xl font-black text-white mb-2">Sala VIP por Invitación</h2>
           <p className="text-white/75 mb-8 max-w-sm text-sm">
-            No necesitas suscripción VIP para jugar aquí. Solo los invitados que aceptaron el enlace único del anfitrión pueden entrar a esta sala.
+            No necesitas suscripción VIP para jugar aquí. Solo los jugadores con invitación directa del anfitrión pueden entrar a esta sala.
           </p>
           <button
             onClick={() => navigate({ to: "/menu" })}

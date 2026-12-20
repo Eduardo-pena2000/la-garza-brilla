@@ -304,7 +304,9 @@ export function FriendsModal({
                 {inviteRoom ? "Invitar Amigos" : "Mis Amigos"}
               </h2>
               <p className="text-[11px] text-white/60 truncate">
-                {inviteRoom
+                {inviteRoom?.isVip
+                  ? "Invita a tus amigos o busca jugadores por su nombre"
+                  : inviteRoom
                   ? `Sala: ${inviteRoom.name}`
                   : "Agrega por código o nombre de usuario único"}
               </p>
@@ -426,7 +428,7 @@ export function FriendsModal({
                 }`}
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                <span>Agregar</span>
+                <span>{inviteRoom ? "Por nombre" : "Agregar"}</span>
               </button>
             </div>
 
@@ -770,38 +772,165 @@ export function FriendsModal({
                     </div>
                   )}
 
-                  {searchResult && (
-                    <div className="p-3.5 rounded-2xl bg-white/10 border border-cyan-400/40 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-cyan-400/20 border border-cyan-300/40 flex items-center justify-center font-game text-sm text-amber-300 shrink-0">
-                          {(searchResult.name || "G")[0].toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-white truncate">
-                            {searchResult.name}
+                  {searchResult && (() => {
+                    const isVipRoom = Boolean(inviteRoom?.isVip);
+                    const isUniformVip = Boolean(isVipRoom && inviteRoom?.sameTablesForAll);
+                    const uniformCount = clampVipTablesCount(
+                      inviteRoom?.uniformTablesCount ?? inviteRoom?.defaultTablesCount ?? 4
+                    );
+                    const isSearchedInvited = invitedKeys.has(searchResult.userKey);
+                    const isSearchedInviting = invitingKey === searchResult.userKey;
+                    const searchedSentCount = invitedCounts[searchResult.userKey];
+                    const isSearchedPickerOpen = Boolean(
+                      isVipRoom && !isUniformVip && pendingFriendKey === searchResult.userKey
+                    );
+                    return (
+                      <div className="rounded-2xl bg-white/10 border border-cyan-400/40 overflow-hidden">
+                        <div className="p-3.5 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-full bg-cyan-400/20 border border-cyan-300/40 flex items-center justify-center font-game text-sm text-amber-300 shrink-0">
+                              {(searchResult.name || "G")[0].toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white truncate">
+                                {searchResult.name}
+                              </div>
+                              <div className="text-[11px] text-white/60 truncate">
+                                @{searchResult.usernameKey} • {searchResult.friendCode}
+                              </div>
+                            </div>
                           </div>
-                          <div className="text-[11px] text-white/60 truncate">
-                            @{searchResult.usernameKey} • {searchResult.friendCode}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isVipRoom && (
+                              <button
+                                type="button"
+                                disabled={isSearchedInvited || isSearchedInviting}
+                                onClick={() => {
+                                  if (isUniformVip) {
+                                    void handleInviteFriend(
+                                      {
+                                        userKey: searchResult.userKey,
+                                        name: searchResult.name,
+                                        usernameKey: searchResult.usernameKey,
+                                        friendCode: searchResult.friendCode,
+                                        addedAt: Date.now(),
+                                      },
+                                      uniformCount
+                                    );
+                                  } else {
+                                    setPendingTablesCount(
+                                      clampVipTablesCount(inviteRoom?.defaultTablesCount ?? 2, 2)
+                                    );
+                                    setPendingFriendKey((prev) =>
+                                      prev === searchResult.userKey ? null : searchResult.userKey
+                                    );
+                                  }
+                                }}
+                                className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1 transition active:scale-95 ${
+                                  isSearchedInvited
+                                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
+                                    : "bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950"
+                                }`}
+                              >
+                                {isSearchedInviting ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : isSearchedInvited ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>
+                                      {searchedSentCount
+                                        ? `${searchedSentCount} ${searchedSentCount === 1 ? "tabla" : "tablas"}`
+                                        : "¡Enviada!"}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Invitar</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={sendingReq}
+                              onClick={() => handleSendRequest(searchResult)}
+                              className="px-3 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs flex items-center gap-1 shrink-0 active:scale-95 transition disabled:opacity-60"
+                            >
+                              {sendingReq ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <>
+                                  <UserPlus className="w-3.5 h-3.5" />
+                                  <span>Agregar</span>
+                                </>
+                              )}
+                            </button>
                           </div>
                         </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={sendingReq}
-                        onClick={() => handleSendRequest(searchResult)}
-                        className="px-3 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-xs flex items-center gap-1 shrink-0 active:scale-95 transition disabled:opacity-60"
-                      >
-                        {sendingReq ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <>
-                            <UserPlus className="w-3.5 h-3.5" />
-                            <span>Agregar</span>
-                          </>
+
+                        {isSearchedPickerOpen && (
+                          <div className="px-3.5 pb-3 pt-2 border-t border-amber-400/25 bg-amber-500/10 space-y-2">
+                            <div className="text-[11px] font-black text-amber-200">
+                              ¿Con cuántas tablas jugará {searchResult.name}?
+                            </div>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[1, 2, 3, 4, 5, 6, 7, 8].map((qty) => (
+                                <button
+                                  key={qty}
+                                  type="button"
+                                  onClick={() => setPendingTablesCount(qty)}
+                                  className={`py-1.5 rounded-xl text-xs font-black border transition cursor-pointer ${
+                                    pendingTablesCount === qty
+                                      ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
+                                      : "bg-white/10 border-white/15 text-white/80 hover:bg-white/20"
+                                  }`}
+                                >
+                                  {qty}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-2 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setPendingFriendKey(null)}
+                                className="flex-1 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-[11px] font-bold text-white/80 cursor-pointer"
+                              >
+                                Cancelar
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSearchedInviting}
+                                onClick={() =>
+                                  void handleInviteFriend(
+                                    {
+                                      userKey: searchResult.userKey,
+                                      name: searchResult.name,
+                                      usernameKey: searchResult.usernameKey,
+                                      friendCode: searchResult.friendCode,
+                                      addedAt: Date.now(),
+                                    },
+                                    pendingTablesCount
+                                  )
+                                }
+                                className="flex-[1.6] py-1.5 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 font-black text-[11px] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                {isSearchedInviting ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Send className="w-3 h-3" />
+                                )}
+                                <span>
+                                  Enviar ({pendingTablesCount}{" "}
+                                  {pendingTablesCount === 1 ? "tabla" : "tablas"})
+                                </span>
+                              </button>
+                            </div>
+                          </div>
                         )}
-                      </button>
-                    </div>
-                  )}
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
             </div>

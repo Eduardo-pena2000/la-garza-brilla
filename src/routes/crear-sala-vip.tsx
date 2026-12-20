@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
-import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { ref, push, set, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
@@ -1061,7 +1060,7 @@ function CrearSalaVipPage() {
                       <div>
                         <div className="font-black text-amber-300">Invita desde el Pre-Lobby VIP</div>
                         <p className="text-[11px] text-white/75 mt-0.5 leading-snug">
-                          Al crear la sala entrarás directo al Pre-Lobby VIP, donde podrás enviar enlaces únicos de 1 clic por WhatsApp a tus amigos.
+                          Al crear la sala entrarás directo al Pre-Lobby VIP, donde podrás invitar a tus amigos de la app o buscar jugadores por su nombre de usuario.
                         </p>
                       </div>
                     </div>
@@ -1117,7 +1116,7 @@ function CrearSalaVipPage() {
                         <div className="rounded-2xl bg-black/25 border border-white/10 p-2.5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Acceso</div>
                           <div className="text-xs font-black text-emerald-300 mt-0.5">
-                            Enlace único
+                            Por invitación
                           </div>
                         </div>
                       </div>
@@ -1171,7 +1170,7 @@ function CrearSalaVipPage() {
                       </div>
 
                       <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3 text-[11px] text-white/75">
-                        Al crear la sala entrarás al <strong className="text-amber-300">Pre-Lobby VIP</strong> para enviar tus enlaces únicos de invitación.
+                        Al crear la sala entrarás al <strong className="text-amber-300">Pre-Lobby VIP</strong> para invitar a tus amigos de la app y elegir cuántas tablas jugará cada uno.
                       </div>
                     </section>
                   </div>
@@ -1286,15 +1285,6 @@ function CrearSalaVipPage() {
 
                       {/* Action buttons */}
                       <div className="space-y-2.5">
-                        <VipInviteShareBar
-                          roomId={room.id}
-                          roomName={room.name}
-                          isScheduled={room.isScheduled}
-                          scheduledDate={room.scheduledDate}
-                          scheduledTime={room.scheduledTime}
-                          defaultTablesCount={room.perPlayer || 4}
-                          compact
-                        />
                         <button
                           type="button"
                           onClick={() => navigate({ to: "/mesa/$id", params: { id: room.id } })}

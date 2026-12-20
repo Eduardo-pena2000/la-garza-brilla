@@ -39,7 +39,6 @@ import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { FriendsModal } from "@/components/FriendsModal";
-import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { setPresenceActivity } from "@/lib/friends";
 import { TablaPreview } from "@/components/TablaPreview";
 import { CoinAnimation } from "@/components/CoinAnimation";
@@ -806,7 +805,7 @@ function MesaPage() {
         if (txRejectReason === "full") {
           setInviteError(`Esta Sala VIP ya alcanzó su capacidad máxima (${maxCap} jugadores).`);
         } else {
-          setInviteError("Este enlace de invitación ya fue utilizado por otro jugador. Cada enlace VIP es de un solo clic.");
+          setInviteError("Esta invitación VIP ya fue utilizada. Pídele al anfitrión que te envíe una nueva dentro de la app.");
           setInviteState("link_expired");
         }
         setAcceptingInvite(false);
@@ -1256,12 +1255,12 @@ function MesaPage() {
               <Lock className="h-8 w-8" />
             </div>
             <h1 className="text-xl font-black text-amber-300">
-              {isExpired ? "Enlace ya utilizado o expirado" : "Sala VIP por Invitación"}
+              {isExpired ? "Invitación ya utilizada o expirada" : "Sala VIP por Invitación"}
             </h1>
             <p className="text-xs text-white/80 leading-relaxed">
               {isExpired
-                ? "Este enlace de invitación VIP es de un solo clic y ya fue canjeado por otra persona. Pídele al anfitrión un enlace nuevo."
-                : "No necesitas suscripción VIP para jugar aquí. Solo necesitas entrar con el enlace único o la invitación directa que te envíe el anfitrión."}
+                ? "Esta invitación VIP ya fue utilizada. Pídele al anfitrión que te envíe una nueva invitación desde la aplicación."
+                : "No necesitas suscripción VIP para jugar aquí. Solo necesitas que el anfitrión te envíe una invitación directa dentro de la aplicación."}
             </p>
             <button
               type="button"
@@ -1701,7 +1700,7 @@ function MesaPage() {
             </div>
             <div className="flex-1 min-w-0">
               <div className="font-black text-amber-300 text-[11px] uppercase tracking-wider">
-                {isHostInLobby ? "Anfitrión VIP · Enlaces de 1 clic" : "Modo Jugador · Sala VIP"}
+                {isHostInLobby ? "Anfitrión VIP · Invitación directa" : "Modo Jugador · Sala VIP"}
               </div>
               <div className="text-[11px] text-white/75">
                 {isHostInLobby
@@ -1810,25 +1809,13 @@ function MesaPage() {
                   </div>
                 ) : (
                   <p className="text-[11px] text-white/70 leading-snug">
-                    Personalizado por jugador: al invitar a cada amigo o enviar enlace elegirás cuántas tablas juega (p. ej. unos con 2 y otros con 6). También puedes ajustarlo en la lista de jugadores.
+                    Personalizado por jugador: al invitar a cada amigo o buscarlo por su nombre elegirás cuántas tablas juega (p. ej. unos con 2 y otros con 6). También puedes ajustarlo en la lista de jugadores.
                   </p>
                 )}
               </div>
             )}
 
-            {mesa.isVip ? (
-              <VipInviteShareBar
-                roomId={mesa.id}
-                roomName={mesa.name}
-                isScheduled={mesa.isScheduled}
-                scheduledDate={mesa.scheduledDate}
-                scheduledTime={mesa.scheduledTime}
-                createdBy={myEmail || myName}
-                sameTablesForAll={Boolean(mesa.sameTablesForAll)}
-                uniformTablesCount={mesa.uniformTablesCount}
-                defaultTablesCount={mesa.perPlayer || 4}
-              />
-            ) : (
+            {!mesa.isVip && (
               <button
                 onClick={async () => {
                   const shareUrl = `${getPublicAppOrigin()}/mesa/${mesa.id}`;
@@ -1860,13 +1847,14 @@ function MesaPage() {
             <button
               type="button"
               onClick={() => setShowFriendsModal(true)}
-              className={`w-full flex items-center justify-center gap-2 font-bold py-3 rounded-2xl border shadow-md active:scale-95 transition-all text-sm ${
+              className={`w-full flex items-center justify-center gap-2 font-black py-3.5 rounded-2xl border shadow-md active:scale-95 transition-all text-sm cursor-pointer ${
                 mesa.isVip
-                  ? "bg-amber-400/15 hover:bg-amber-400/25 border-amber-400/50 text-amber-200"
-                  : "bg-cyan-400/15 hover:bg-cyan-400/25 border-cyan-400/40 text-cyan-200"
+                  ? "bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 border-amber-300 shadow-[0_0_20px_rgba(245,158,11,0.3)]"
+                  : "bg-cyan-400/15 hover:bg-cyan-400/25 border-cyan-400/40 text-cyan-200 font-bold py-3"
               }`}
             >
-              <Users className="w-4 h-4" /> Invitar amigos de la app
+              <Users className="w-4 h-4" />{" "}
+              {mesa.isVip ? "Invitar amigos o buscar por nombre" : "Invitar amigos de la app"}
             </button>
           </section>
         )}
