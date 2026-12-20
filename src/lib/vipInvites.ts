@@ -24,6 +24,8 @@ export interface VipInviteToken {
   assignedTablesCount?: number;
   targetUserKey?: string;
   targetName?: string;
+  source?: "share_bar" | "friend_invite";
+  sharedAt?: number;
 }
 
 export function clampVipTablesCount(value: unknown, fallback = 4): number {
@@ -45,6 +47,7 @@ export function createVipInviteToken(
     assignedTablesCount?: number;
     targetUserKey?: string;
     targetName?: string;
+    source?: "share_bar" | "friend_invite";
   }
 ): VipInviteToken {
   const assignedCount =
@@ -58,6 +61,7 @@ export function createVipInviteToken(
     ...(typeof assignedCount === "number" ? { assignedTablesCount: assignedCount } : {}),
     ...(options?.targetUserKey ? { targetUserKey: options.targetUserKey } : {}),
     ...(options?.targetName ? { targetName: options.targetName } : {}),
+    ...(options?.source ? { source: options.source } : {}),
   };
 }
 

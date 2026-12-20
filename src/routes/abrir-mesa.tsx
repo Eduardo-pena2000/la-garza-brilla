@@ -23,8 +23,8 @@ import { PapelPicado } from "@/components/Fiesta";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { getThemedCard } from "@/lib/deckSkins";
 import { ref, push, set } from "firebase/database";
-import { database } from "@/lib/firebase";
-import { getCurrentUser } from "@/lib/auth";
+import { auth, database } from "@/lib/firebase";
+import { ensureAuthReady, getCurrentUser } from "@/lib/auth";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex } from "@/lib/mesaIndex";
 import { hashRoomPassword } from "@/lib/security";
@@ -139,6 +139,7 @@ function AbrirMesaPage() {
     }
 
     try {
+      await ensureAuthReady();
       const newMesaRef = push(ref(database, "mesas"));
       const mesaId = newMesaRef.key;
       
@@ -161,6 +162,7 @@ function AbrirMesaPage() {
         tablaIds: selected,
         host: hostName || "Anfitrión",
         hostKey,
+        ...(auth.currentUser?.uid ? { hostUid: auth.currentUser.uid } : {}),
         ...(hostEmail ? { hostEmail } : {}),
         hostDeviceId: getDeviceId(),
         players: {

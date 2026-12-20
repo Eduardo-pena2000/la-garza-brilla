@@ -52,7 +52,14 @@ export function IncomingInviteToast() {
         ? `/mesa/${activeInvite.mesaId}?invite=1&token=${encodeURIComponent(activeInvite.token)}`
         : `/mesa/${activeInvite.mesaId}?friendInvite=1`;
     try {
-      await router.navigate({ to: targetUrl as any });
+      await router.navigate({
+        to: "/mesa/$id",
+        params: { id: activeInvite.mesaId },
+        search:
+          activeInvite.isVip && activeInvite.token
+            ? { invite: "1", token: activeInvite.token }
+            : { friendInvite: "1" },
+      });
       await dismissRoomInvite(activeInvite.id);
     } catch {
       await dismissRoomInvite(activeInvite.id);

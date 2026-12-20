@@ -902,6 +902,7 @@ export async function sendRoomInviteToFriend(
       ...(typeof assignedCount === "number" ? { assignedTablesCount: assignedCount } : {}),
       targetUserKey: friendKey,
       ...(options?.friendName ? { targetName: options.friendName } : {}),
+      source: "friend_invite",
     });
     await saveVipInviteTokenToRoom(room.id, token);
     tokenId = token.id;

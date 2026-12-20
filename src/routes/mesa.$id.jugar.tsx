@@ -409,6 +409,7 @@ function JugarPage() {
 
   const [mesa, setMesa] = useState<Mesa | null>(null);
   const [tablasActivas, setTablasActivas] = useState<Tabla[]>([]);
+  const tablasInitializedRef = useRef(false);
   const [draftTablasCount, setDraftTablasCount] = useState<number>(1);
   const [draftSelectedTablaIds, setDraftSelectedTablaIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -644,6 +645,7 @@ function JugarPage() {
 
   useEffect(() => {
     let active = true;
+    tablasInitializedRef.current = false;
     let unsubscribe: (() => void) | undefined;
     let unsubscribeChat: (() => void) | undefined;
 
@@ -658,8 +660,8 @@ function JugarPage() {
             setMesa(data as Mesa);
 
             // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
-            setTablasActivas((prev) => {
-              if (prev.length > 0) return prev;
+            if (!tablasInitializedRef.current) {
+              tablasInitializedRef.current = true;
               const curKey = playerKeyRef.current;
               const curName = userNameRef.current;
               const resolvedIdentity = resolveRoomIdentity(id, data);
@@ -710,10 +712,11 @@ function JugarPage() {
                   );
                   localStorage.setItem(`garza:vip_chosen_count:${id}`, String(assignedCount));
                 } catch {}
-                return ensured.selected;
+                setTablasActivas(ensured.selected);
+              } else {
+                setTablasActivas(initialSelected);
               }
-              return initialSelected;
-            });
+            }
           } else {
             setMesa(null);
           }
@@ -2319,9 +2322,9 @@ function JugarPage() {
       <BrandBackground vipRoom={Boolean(mesa.isVip)}>
         <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
           <Lock className="w-14 h-14 text-amber-400 mb-4" />
-          <h2 className="text-2xl font-black text-white mb-2">Acceso Exclusivo VIP</h2>
+          <h2 className="text-2xl font-black text-white mb-2">Sala VIP por Invitación</h2>
           <p className="text-white/75 mb-8 max-w-sm text-sm">
-            Solo los jugadores que aceptaron su enlace único o fueron invitados por el anfitrión pueden entrar a esta Sala VIP.
+            No necesitas suscripción VIP para jugar aquí. Solo los invitados que aceptaron el enlace único del anfitrión pueden entrar a esta sala.
           </p>
           <button
             onClick={() => navigate({ to: "/menu" })}

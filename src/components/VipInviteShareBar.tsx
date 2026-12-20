@@ -80,8 +80,13 @@ export function VipInviteShareBar({
   effectiveTablesCountRef.current = effectiveTablesCount;
 
   const [currentToken, setCurrentToken] = useState<VipInviteToken>(() =>
-    createVipInviteToken(createdBy, { assignedTablesCount: effectiveTablesCount })
+    createVipInviteToken(createdBy, {
+      assignedTablesCount: effectiveTablesCount,
+      source: "share_bar",
+    })
   );
+  const currentTokenIdRef = useRef<string>(currentToken.id);
+  currentTokenIdRef.current = currentToken.id;
   const [tokenReady, setTokenReady] = useState<boolean>(isDraft);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -138,6 +143,7 @@ export function VipInviteShareBar({
     if (isDraft || !roomId) {
       const fresh = createVipInviteToken(createdBy, {
         assignedTablesCount: effectiveTablesCountRef.current,
+        source: "share_bar",
       });
       setCurrentToken(fresh);
       setTokenReady(isDraft);
@@ -154,7 +160,15 @@ export function VipInviteShareBar({
         const raw = snap.exists() ? (snap.val() as Record<string, VipInviteToken>) : null;
         const unused = raw
           ? Object.values(raw)
-              .filter((t) => t && typeof t.id === "string" && !t.usedAt)
+              .filter(
+                (t) =>
+                  t &&
+                  typeof t.id === "string" &&
+                  !t.usedAt &&
+                  !t.targetUserKey &&
+                  !t.sharedAt &&
+                  t.source === "share_bar"
+              )
               .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
           : [];
 
@@ -178,6 +192,7 @@ export function VipInviteShareBar({
 
         const fresh = createVipInviteToken(createdBy, {
           assignedTablesCount: effectiveTablesCountRef.current,
+          source: "share_bar",
         });
         setCurrentToken(fresh);
         void persistToken(fresh);
@@ -186,6 +201,7 @@ export function VipInviteShareBar({
         if (cancelled) return;
         const fresh = createVipInviteToken(createdBy, {
           assignedTablesCount: effectiveTablesCountRef.current,
+          source: "share_bar",
         });
         setCurrentToken(fresh);
         void persistToken(fresh);
@@ -220,14 +236,21 @@ export function VipInviteShareBar({
   });
 
   const rotateNextToken = useCallback(() => {
+    const prevTokenId = currentTokenIdRef.current;
+    if (!isDraft && roomId && prevTokenId) {
+      void update(ref(database, `mesas/${roomId}/inviteTokens/${prevTokenId}`), {
+        sharedAt: Date.now(),
+      }).catch(() => {});
+    }
     const nextToken = createVipInviteToken(createdBy, {
       assignedTablesCount: effectiveTablesCountRef.current,
+      source: "share_bar",
     });
     setCurrentToken(nextToken);
     setIssuedCount((c) => c + 1);
     setTokenReady(isDraft);
     void persistToken(nextToken);
-  }, [createdBy, isDraft, persistToken]);
+  }, [createdBy, isDraft, persistToken, roomId]);
 
   const ensureCurrentTokenReady = useCallback(async () => {
     if (tokenReady) return true;

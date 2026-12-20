@@ -11,13 +11,24 @@
       ".read": "auth != null",
       ".indexOn": ["status", "createdAt", "isVip"],
       "$mesaId": {
-        ".write": "auth != null",
-        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'host', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 80 && (!newData.hasChild('maxPlayers') || (newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 1 && newData.child('maxPlayers').val() <= 64)) && (!newData.hasChild('cost') || (newData.child('cost').isNumber() && newData.child('cost').val() >= 0 && newData.child('cost').val() <= 100000)))",
+        ".write": "auth != null && (newData.exists() || !data.exists() || !data.hasChild('hostUid') || data.child('hostUid').val() == auth.uid)",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'host', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 80 && (!data.hasChild('hostUid') || newData.child('hostUid').val() == data.child('hostUid').val()) && (!newData.hasChild('perPlayer') || (newData.child('perPlayer').isNumber() && newData.child('perPlayer').val() >= 1 && newData.child('perPlayer').val() <= 8)) && (!newData.hasChild('maxPlayers') || (newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 1 && newData.child('maxPlayers').val() <= 64)) && (!newData.hasChild('cost') || (newData.child('cost').isNumber() && newData.child('cost').val() >= 0 && newData.child('cost').val() <= 100000)))",
         "drawnIdx": {
           ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 54"
         },
         "prizePool": {
           ".validate": "newData.isNumber() && newData.val() >= 0"
+        },
+        "sameTablesForAll": {
+          ".validate": "newData.isBoolean() && (!data.exists() || newData.val() == data.val() || !data.parent().hasChild('hostUid') || data.parent().child('hostUid').val() == auth.uid)"
+        },
+        "uniformTablesCount": {
+          ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 8 && (!data.exists() || newData.val() == data.val() || !data.parent().hasChild('hostUid') || data.parent().child('hostUid').val() == auth.uid)"
+        },
+        "inviteTokens": {
+          "$tokenId": {
+            ".validate": "!newData.exists() || ((!newData.hasChild('assignedTablesCount') || (newData.child('assignedTablesCount').isNumber() && newData.child('assignedTablesCount').val() >= 1 && newData.child('assignedTablesCount').val() <= 8)) && (data.exists() ? ((!data.hasChild('usedAt') || newData.child('usedAt').val() == data.child('usedAt').val()) && (!data.hasChild('assignedTablesCount') || newData.child('assignedTablesCount').val() == data.child('assignedTablesCount').val() || !root.child('mesas').child($mesaId).hasChild('hostUid') || root.child('mesas').child($mesaId).child('hostUid').val() == auth.uid)) : (!root.child('mesas').child($mesaId).exists() || !root.child('mesas').child($mesaId).hasChild('hostUid') || root.child('mesas').child($mesaId).child('hostUid').val() == auth.uid)))"
+          }
         },
         "players": {
           ".indexOn": ["role", "status"]
@@ -64,7 +75,7 @@
     },
     "friends": {
       "$userKey": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
         "$friendKey": {
           ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name', 'addedAt'])"
@@ -73,7 +84,7 @@
     },
     "friend_requests": {
       "$userKey": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
         ".indexOn": ["createdAt"],
         "$senderKey": {
@@ -90,11 +101,11 @@
     },
     "room_invites": {
       "$userKey": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
         ".indexOn": ["createdAt"],
         "$inviteId": {
-          ".validate": "!newData.exists() || newData.hasChildren(['id', 'mesaId', 'mesaName', 'fromKey', 'fromName', 'createdAt'])"
+          ".validate": "!newData.exists() || (newData.hasChildren(['id', 'mesaId', 'mesaName', 'fromKey', 'fromName', 'createdAt']) && (!newData.hasChild('assignedTablesCount') || (newData.child('assignedTablesCount').isNumber() && newData.child('assignedTablesCount').val() >= 1 && newData.child('assignedTablesCount').val() <= 8)))"
         }
       }
     },

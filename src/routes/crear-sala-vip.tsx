@@ -30,7 +30,7 @@ import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { VipInviteShareBar } from "@/components/VipInviteShareBar";
 import { ref, push, set, onValue, query, orderByChild, equalTo } from "firebase/database";
-import { database } from "@/lib/firebase";
+import { auth, database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
@@ -366,6 +366,7 @@ function CrearSalaVipPage() {
         isVip: true,
         host: hostName,
         hostKey,
+        ...(auth.currentUser?.uid ? { hostUid: auth.currentUser.uid } : {}),
         hostDeviceId,
         ...(hostEmail ? { hostEmail } : {}),
         hostVip: true,

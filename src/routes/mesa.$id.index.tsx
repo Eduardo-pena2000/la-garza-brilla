@@ -67,9 +67,13 @@ import {
 
 export const Route = createFileRoute("/mesa/$id/")({
   validateSearch: (search: Record<string, unknown>): { invite?: string; token?: string; friendInvite?: string } => ({
-    invite: typeof search.invite === "string" ? search.invite : undefined,
-    token: typeof search.token === "string" ? search.token : undefined,
-    friendInvite: typeof search.friendInvite === "string" ? search.friendInvite : undefined,
+    invite:
+      search.invite === "1" || search.invite === 1 || search.invite === true ? "1" : undefined,
+    token: typeof search.token === "string" && search.token.trim() ? search.token.trim() : undefined,
+    friendInvite:
+      search.friendInvite === "1" || search.friendInvite === 1 || search.friendInvite === true
+        ? "1"
+        : undefined,
   }),
   head: () => ({
     meta: [
@@ -194,7 +198,11 @@ function MesaPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [mesa, setMesa] = useState<Mesa | null>(null);
-  const [tablas, setTablas] = useState<Tabla[]>([]);
+  const [tablas, setTablas] = useState<Tabla[]>(() =>
+    typeof window !== "undefined" ? loadTablas() : []
+  );
+  const tablasRef = useRef<Tabla[]>(tablas);
+  tablasRef.current = tablas;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -237,8 +245,8 @@ function MesaPage() {
   const storedName = typeof window !== "undefined" ? localStorage.getItem("garza:name") : null;
   const isSessionActive = typeof window !== "undefined" && sessionStorage.getItem("garza:session_active") === "true";
   const hasIdentity = Boolean((user && user.email) || isSessionActive);
-  const isInviteLink = search.invite === "1";
   const inviteToken = (search.token || "").trim();
+  const isInviteLink = search.invite === "1" || Boolean(inviteToken);
 
   useEffect(() => {
     if (!hasIdentity) {
@@ -348,7 +356,6 @@ function MesaPage() {
   }, [mesa, isHostInLobby, isRegisteredVipMember, isInviteLink, inviteToken]);
 
   useEffect(() => {
-    setTablas(loadTablas());
     if (!hasIdentity) return;
 
     let active = true;
@@ -422,13 +429,13 @@ function MesaPage() {
           if (Array.isArray(parsed)) savedIds = parsed;
         }
       } catch {}
-      const matching = tablas.filter((t) => t.size === mesa.size);
+      const matching = tablasRef.current.filter((t) => t.size === mesa.size);
       const picked =
         savedIds.length > 0
           ? savedIds
               .map((tid) => matching.find((t) => t.id === tid))
               .filter((t): t is Tabla => Boolean(t))
-              .slice(0, roomMaxTablas)
+              .slice(0, effectiveMaxTablas)
           : matching.slice(0, 1);
 
       const playerRef = ref(database, `mesas/${id}/players/${myPlayerKey}`);
@@ -493,16 +500,14 @@ function MesaPage() {
     inviteState,
     needsPrivatePassword,
     isRoomFull,
-    roomMaxTablas,
-    tablas,
+    effectiveMaxTablas,
   ]);
 
   // Cargar tablas del jugador sin inventar barajas si no existen
   useEffect(() => {
     if (!mesa) return;
-    const currentTablas = loadTablas();
+    const currentTablas = tablasRef.current.length > 0 ? tablasRef.current : loadTablas();
     const matching = currentTablas.filter((t) => t.size === mesa.size);
-    setTablas(currentTablas);
 
     // Si tiene tablas pero aún no ha elegido con cuántas jugar (p. ej. entró por enlace directo), abrir selector
     const savedExisting = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -543,7 +548,7 @@ function MesaPage() {
     if (!mesa?.isVip || inviteState !== "in_lobby" || lockedVipTablasCount === null) return;
     if (typeof window === "undefined") return;
 
-    const matching = tablas.filter((t) => t.size === mesa.size);
+    const matching = tablasRef.current.filter((t) => t.size === mesa.size);
     let savedIds: string[] = [];
     try {
       const raw = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -587,7 +592,7 @@ function MesaPage() {
         `El anfitrión asignó ${lockedVipTablasCount} ${lockedVipTablasCount === 1 ? "tabla" : "tablas"} para ti.`
       );
     }
-  }, [mesa?.isVip, mesa?.size, inviteState, lockedVipTablasCount, id, myPlayerKey, isHostInLobby, tablas]);
+  }, [mesa?.isVip, mesa?.size, inviteState, lockedVipTablasCount, id, myPlayerKey, isHostInLobby]);
 
   async function applyUniformVipTables(count: number) {
     if (!mesa?.isVip || !isHostInLobby) return;
@@ -1251,12 +1256,12 @@ function MesaPage() {
               <Lock className="h-8 w-8" />
             </div>
             <h1 className="text-xl font-black text-amber-300">
-              {isExpired ? "Enlace ya utilizado o expirado" : "Acceso exclusivo VIP"}
+              {isExpired ? "Enlace ya utilizado o expirado" : "Sala VIP por Invitación"}
             </h1>
             <p className="text-xs text-white/80 leading-relaxed">
               {isExpired
                 ? "Este enlace de invitación VIP es de un solo clic y ya fue canjeado por otra persona. Pídele al anfitrión un enlace nuevo."
-                : "Solo los jugadores invitados por correo o que aceptaron su enlace único pueden acceder a esta Sala VIP."}
+                : "No necesitas suscripción VIP para jugar aquí. Solo necesitas entrar con el enlace único o la invitación directa que te envíe el anfitrión."}
             </p>
             <button
               type="button"
@@ -1432,7 +1437,7 @@ function MesaPage() {
             ) : !myEmail ? (
               <div className="space-y-2.5">
                 <p className="text-center text-xs text-amber-200/90 font-semibold">
-                  Para aceptar una invitación VIP necesitas iniciar sesión o crear tu cuenta con tu correo.
+                  Para aceptar esta invitación solo necesitas iniciar sesión o crear tu cuenta gratuita (no necesitas suscripción VIP).
                 </p>
                 <button
                   type="button"

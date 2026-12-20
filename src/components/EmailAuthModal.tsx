@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import {
   Mail,
@@ -43,6 +43,7 @@ export function EmailAuthModal({
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -51,6 +52,12 @@ export function EmailAuthModal({
       setSuccessMessage(null);
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   if (!open || typeof document === "undefined") return null;
 
@@ -72,21 +79,22 @@ export function EmailAuthModal({
       if (tab === "login") {
         const user = await loginWithEmail(email, password);
         setSuccessMessage(`¡Bienvenido de vuelta, ${user.name}!`);
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           resetMobileZoom();
+          setIsLoading(false);
           onSuccess(user);
         }, 600);
       } else {
         const user = await registerWithEmail(email, password, name);
         setSuccessMessage(`¡Cuenta creada exitosamente! Bienvenido, ${user.name}`);
-        setTimeout(() => {
+        redirectTimerRef.current = setTimeout(() => {
           resetMobileZoom();
+          setIsLoading(false);
           onSuccess(user);
         }, 600);
       }
     } catch (err: any) {
       setErrorMessage(err?.message || "Ocurrió un error inesperado al procesar tu solicitud.");
-    } finally {
       setIsLoading(false);
     }
   };
