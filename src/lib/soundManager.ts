@@ -252,6 +252,10 @@ class SoundManager {
       if (!response.ok) return null;
       const arrayBuffer = await response.arrayBuffer();
       const decoded = await ctx.decodeAudioData(arrayBuffer);
+      if (this.bufferCache.size >= 70) {
+        const oldestKey = this.bufferCache.keys().next().value;
+        if (oldestKey) this.bufferCache.delete(oldestKey);
+      }
       this.bufferCache.set(url, decoded);
       return decoded;
     } catch {
@@ -271,7 +275,8 @@ class SoundManager {
    * Preload upcoming card voice callouts in memory (or HTTP cache on iOS)
    */
   preloadCardVoices(cardNumbers: number[], voice: string = "default") {
-    const basePath = voice === "default" ? "/audio/cards" : `/audio/cards/${voice}`;
+    const resolvedVoice = voice === "default" ? "1" : voice;
+    const basePath = `/audio/cards/${resolvedVoice}`;
     for (const c of cardNumbers) {
       const url = `${basePath}/b${c}.mp3`;
       if (this.isIOS || !this.ctx) {
@@ -362,7 +367,8 @@ class SoundManager {
   async playCardVoice(cardNumber: number, voice: string = "default", volume: number = 1.0) {
     enablePlaybackAudioSession();
     const token = ++this.voicePlayToken;
-    const basePath = voice === "default" ? "/audio/cards" : `/audio/cards/${voice}`;
+    const resolvedVoice = voice === "default" ? "1" : voice;
+    const basePath = `/audio/cards/${resolvedVoice}`;
     const url = `${basePath}/b${cardNumber}.mp3`;
 
     // Stop currently running voice if any
@@ -447,8 +453,9 @@ class SoundManager {
   ): Promise<void> {
     enablePlaybackAudioSession();
     const token = ++this.voicePlayToken;
-    const primaryUrl = voice === "default" ? "/audio/cards/b0.mp3" : `/audio/cards/${voice}/b0.mp3`;
-    const fallbackUrl = "/audio/cards/b0.mp3";
+    const resolvedVoice = voice === "default" ? "1" : voice;
+    const primaryUrl = `/audio/cards/${resolvedVoice}/b0.mp3`;
+    const fallbackUrl = "/audio/cards/1/b0.mp3";
 
     if (this.activeVoiceSource) {
       try {

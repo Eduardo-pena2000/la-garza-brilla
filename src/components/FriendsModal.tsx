@@ -104,6 +104,7 @@ export function FriendsModal({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [sendingReq, setSendingReq] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
   const [invitingKey, setInvitingKey] = useState<string | null>(null);
   const [invitedKeys, setInvitedKeys] = useState<Set<string>>(new Set());
@@ -167,6 +168,7 @@ export function FriendsModal({
       setSearchResult(null);
       setSearchError(null);
       setActionFeedback(null);
+      setInviteError(null);
       setConfirmRemoveKey(null);
       setInvitedKeys(new Set());
       setPendingFriendKey(null);
@@ -245,6 +247,7 @@ export function FriendsModal({
   ) => {
     if (!inviteRoom) return;
     setInvitingKey(friend.userKey);
+    setInviteError(null);
     try {
       const res = await sendRoomInviteToFriend(
         friend.userKey,
@@ -270,7 +273,11 @@ export function FriendsModal({
           setInvitedCounts((prev) => ({ ...prev, [friend.userKey]: cleanCount }));
           setPendingFriendKey((prev) => (prev === friend.userKey ? null : prev));
         }
+      } else {
+        setInviteError(res.error || "No se pudo enviar la invitación. Intenta de nuevo.");
       }
+    } catch {
+      setInviteError("No se pudo enviar la invitación. Intenta de nuevo.");
     } finally {
       setInvitingKey(null);
     }
@@ -434,6 +441,11 @@ export function FriendsModal({
 
             {/* Tab Body */}
             <div className="p-5 overflow-y-auto flex-1 space-y-2.5">
+              {inviteError && (
+                <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/35 text-rose-200 text-xs font-semibold">
+                  {inviteError}
+                </div>
+              )}
               {tab === "amigos" && (
                 <>
                   {inviteRoom?.isVip && (
@@ -801,12 +813,20 @@ export function FriendsModal({
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {isVipRoom && (
+                            {inviteRoom && (
                               <button
                                 type="button"
                                 disabled={isSearchedInvited || isSearchedInviting}
                                 onClick={() => {
-                                  if (isUniformVip) {
+                                  if (!isVipRoom) {
+                                    void handleInviteFriend({
+                                      userKey: searchResult.userKey,
+                                      name: searchResult.name,
+                                      usernameKey: searchResult.usernameKey,
+                                      friendCode: searchResult.friendCode,
+                                      addedAt: Date.now(),
+                                    });
+                                  } else if (isUniformVip) {
                                     void handleInviteFriend(
                                       {
                                         userKey: searchResult.userKey,
@@ -829,7 +849,9 @@ export function FriendsModal({
                                 className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1 transition active:scale-95 ${
                                   isSearchedInvited
                                     ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400/40"
-                                    : "bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950"
+                                    : isVipRoom
+                                    ? "bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950"
+                                    : "bg-emerald-400 text-slate-950"
                                 }`}
                               >
                                 {isSearchedInviting ? (

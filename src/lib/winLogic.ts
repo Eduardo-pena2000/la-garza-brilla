@@ -156,15 +156,6 @@ export function findWinningPattern(
   return null;
 }
 
-export function checkWin(
-  mode: Mode,
-  size: Size,
-  cards: number[],
-  isMarked: (c: number) => boolean
-): boolean {
-  return findWinningPattern(mode, size, cards, isMarked) !== null;
-}
-
 /**
  * Encuentra la mejor tabla ganadora del jugador (prioriza mayor suma de línea ganadora).
  */

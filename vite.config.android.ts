@@ -14,6 +14,7 @@ export default defineConfig({
     TanStackRouterVite({
       routesDirectory: path.resolve(projectRoot, "src/routes"),
       generatedRouteTree: path.resolve(projectRoot, "src/routeTree.gen.ts"),
+      autoCodeSplitting: true,
     }),
     react(),
     tailwindcss(),

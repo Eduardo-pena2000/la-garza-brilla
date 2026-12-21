@@ -138,7 +138,7 @@ export function BrandBackground({
             aria-hidden
             className={`pointer-events-none absolute inset-0 bg-gradient-to-b ${
               vipRoom ? "from-black/35 via-black/20 to-black/50" : "from-black/40 via-black/25 to-black/55"
-            } backdrop-blur-[0.5px]`}
+            }`}
           />
         </>
       )}

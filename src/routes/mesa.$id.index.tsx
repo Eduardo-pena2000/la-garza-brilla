@@ -35,11 +35,10 @@ import {
 import { DECK } from "@/lib/deck";
 import { getCurrentUser, ensureAuthReady, encodeEmailKey } from "@/lib/auth";
 import { BrandBackground } from "@/components/BrandBackground";
-import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { PapelPicado } from "@/components/Fiesta";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { FriendsModal } from "@/components/FriendsModal";
-import { setPresenceActivity } from "@/lib/friends";
+import { dismissRoomInvite, setPresenceActivity } from "@/lib/friends";
 import { TablaPreview } from "@/components/TablaPreview";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { soundManager } from "@/lib/soundManager";
@@ -47,10 +46,7 @@ import {
   ensureTablasForCount,
   loadTablas,
   MAX_TABLAS,
-  randomCards,
-  saveTablas,
   shuffleArray as shuffleCards,
-  TABLAS_KEY,
   type Mode,
   type Size,
   type Tabla,
@@ -65,7 +61,7 @@ import {
 } from "@/lib/vipInvites";
 
 export const Route = createFileRoute("/mesa/$id/")({
-  validateSearch: (search: Record<string, unknown>): { invite?: string; token?: string; friendInvite?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { invite?: string; token?: string; friendInvite?: string; inviteId?: string } => ({
     invite:
       search.invite === "1" || search.invite === 1 || search.invite === true ? "1" : undefined,
     token: typeof search.token === "string" && search.token.trim() ? search.token.trim() : undefined,
@@ -73,6 +69,7 @@ export const Route = createFileRoute("/mesa/$id/")({
       search.friendInvite === "1" || search.friendInvite === 1 || search.friendInvite === true
         ? "1"
         : undefined,
+    inviteId: typeof search.inviteId === "string" && search.inviteId.trim() ? search.inviteId.trim() : undefined,
   }),
   head: () => ({
     meta: [
@@ -221,6 +218,7 @@ function MesaPage() {
   const [authVersion, setAuthVersion] = useState(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [unlockedPrivateRoom, setUnlockedPrivateRoom] = useState(false);
+  const [verifiedFriendInvite, setVerifiedFriendInvite] = useState(false);
   const [privatePwdInput, setPrivatePwdInput] = useState("");
   const [privatePwdError, setPrivatePwdError] = useState("");
   const [showFriendsModal, setShowFriendsModal] = useState(false);
@@ -300,9 +298,8 @@ function MesaPage() {
     return raw.filter((r): r is VipRound => Boolean(r && typeof r === "object"));
   }, [mesa?.rounds]);
   const alreadyInPlayers = Boolean(mesa?.players?.[myPlayerKey]);
-  const isFriendInviteBypass = search.friendInvite === "1";
   const needsPrivatePassword = Boolean(
-    mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom && !isFriendInviteBypass
+    mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom && !verifiedFriendInvite
   );
   const isRoomFull = Boolean(
     mesa && !mesa.isVip && !isHostInLobby && !alreadyInPlayers && playersList.length >= (mesa.maxPlayers || 16)
@@ -316,7 +313,13 @@ function MesaPage() {
 
   useEffect(() => {
     if (!scheduledVipTs || scheduledVipTs <= Date.now()) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= scheduledVipTs) {
+        clearInterval(timer);
+      }
+    }, 1000);
     return () => clearInterval(timer);
   }, [scheduledVipTs]);
 
@@ -346,13 +349,36 @@ function MesaPage() {
       if (tokenRec && !tokenRec.usedAt) {
         setInviteState("prompt");
       } else {
+        if (search.inviteId) {
+          void dismissRoomInvite(search.inviteId);
+        }
         setInviteState("link_expired");
       }
       return;
     }
 
     setInviteState("unauthorized");
-  }, [mesa, isHostInLobby, isRegisteredVipMember, isInviteLink, inviteToken]);
+  }, [mesa, isHostInLobby, isRegisteredVipMember, isInviteLink, inviteToken, search.inviteId]);
+
+  useEffect(() => {
+    if (!mesa || mesa.isVip || !mesa.locked || search.friendInvite !== "1" || !search.inviteId || !myEmail) return;
+    let active = true;
+    const myKey = encodeEmailKey(myEmail);
+    void ensureAuthReady()
+      .then(() => get(ref(database, `room_invites/${myKey}/${search.inviteId}`)))
+      .then((snap) => {
+        if (!active || !snap.exists()) return;
+        const val = snap.val();
+        if (val && val.mesaId === id) {
+          setVerifiedFriendInvite(true);
+          void dismissRoomInvite(search.inviteId!);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [mesa, id, myEmail, search.friendInvite, search.inviteId]);
 
   useEffect(() => {
     if (!hasIdentity) return;
@@ -420,6 +446,17 @@ function MesaPage() {
     if (mesa?.isVip && !isRegisteredVipMember) return;
     if (needsPrivatePassword || isRoomFull) return;
     if (mesa && myName && id) {
+      const existingPlayer = mesa.players?.[myPlayerKey];
+      const isReturningParticipant = Boolean(
+        isHostInLobby ||
+          (existingPlayer &&
+            existingPlayer.role !== "spectator" &&
+            existingPlayer.status !== "spectator")
+      );
+      if (isGameAlreadyActiveInLobby && isReturningParticipant) {
+        return;
+      }
+
       let savedIds: string[] = [];
       try {
         const raw = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -510,12 +547,12 @@ function MesaPage() {
 
     // Si tiene tablas pero aún no ha elegido con cuántas jugar (p. ej. entró por enlace directo), abrir selector
     const savedExisting = localStorage.getItem(`garza:selectedTablas:${id}`);
-    if (!savedExisting && matching.length > 0 && !(mesa.isVip && !isHostInLobby)) {
+    if (!savedExisting && matching.length > 0 && lockedVipTablasCount === null && !(mesa.isVip && !isHostInLobby)) {
       setDesiredTablasCount(1);
       setTempSelectedTablas([matching[0].id]);
       setIsChangingTablas(true);
     }
-  }, [mesa?.size, id, mesa?.isVip, isHostInLobby]);
+  }, [mesa?.size, id, mesa?.isVip, isHostInLobby, lockedVipTablasCount]);
 
   const mesaTablas = useMemo(() => {
     if (!mesa) return [];
@@ -649,7 +686,10 @@ function MesaPage() {
     } else {
       try {
         await ensureAuthReady();
-        await update(ref(database, `mesas/${id}`), { sameTablesForAll: false });
+        await update(ref(database, `mesas/${id}`), {
+          sameTablesForAll: false,
+          [`players/${myPlayerKey}/assignedTablesCount`]: null,
+        });
       } catch {
         showToast("No se pudo cambiar la configuración.");
       }
@@ -734,6 +774,7 @@ function MesaPage() {
       // quema el token y registra al invitado en una sola operación atómica.
       let txRejectReason: "used" | "full" | null = null;
       const mesaRef = ref(database, `mesas/${id}`);
+      await get(mesaRef).catch(() => null);
       const txResult = await runTransaction(mesaRef, (current) => {
         if (!current) return current;
         const tokenObj = current.inviteTokens?.[inviteToken];
@@ -860,6 +901,9 @@ function MesaPage() {
         registeredCount: latestReg.length,
         registeredIds: extractRegisteredIds(latestReg),
       });
+      if (search.inviteId) {
+        void dismissRoomInvite(search.inviteId);
+      }
 
       const targetTs = mesa.isScheduled
         ? parseScheduledTimestamp(mesa.scheduledDate, mesa.scheduledTime)
@@ -968,6 +1012,9 @@ function MesaPage() {
         id: myPlayerKey,
         name: myName,
         tablesCount: tempSelectedTablas.length,
+        ...(mesa.isVip && isHostInLobby && !mesa.sameTablesForAll
+          ? { assignedTablesCount: null }
+          : {}),
         ready: true,
       }).catch((err) => {
         console.warn("Could not update player tablesCount:", err);
@@ -1687,7 +1734,7 @@ function MesaPage() {
                   </div>
                   <div className="text-right shrink-0 ml-2">
                     <span className="text-[10px] text-white/50 block font-semibold">Premio</span>
-                    <span className="text-amber-300 font-black text-xs">{r.prize}</span>
+                    <span className="text-amber-300 font-black text-xs">{r.prize || "—"}</span>
                   </div>
                 </div>
               ))}
@@ -1708,7 +1755,10 @@ function MesaPage() {
               <div className="text-[11px] text-white/75">
                 {isHostInLobby
                   ? mesa.sameTablesForAll
-                    ? `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} · Todos con ${clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4)} tablas`
+                    ? (() => {
+                        const uniformCount = clampVipTablesCount(mesa.uniformTablesCount ?? mesa.perPlayer ?? 4);
+                        return `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} · Todos con ${uniformCount} ${uniformCount === 1 ? "tabla" : "tablas"}`;
+                      })()
                     : `${normalizedRegistered.length} invitado${normalizedRegistered.length === 1 ? "" : "s"} confirmado${normalizedRegistered.length === 1 ? "" : "s"} · Tablas personalizadas`
                   : lockedVipTablasCount !== null
                     ? `Jugarás con ${lockedVipTablasCount} ${lockedVipTablasCount === 1 ? "tabla" : "tablas"} · Solo puedes cambiar tus barajas`

@@ -1,11 +1,11 @@
 import type { Mode } from "@/lib/tablas";
 
 export const GAME_MODE_LABELS: Record<Mode, { label: string; hint: string }> = {
-  normal: { label: "Normal", hint: "Línea o llena" },
-  pozo: { label: "Pozo", hint: "4 al centro" },
+  normal: { label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena" },
+  pozo: { label: "Pozo", hint: "Centro de la tabla" },
   esquinas: { label: "4 Esquinas", hint: "Las 4 esquinas" },
-  sieteLoco: { label: "7 Loco", hint: "Forma de 7" },
-  modoX: { label: "Modo X", hint: "Dos diagonales" },
+  sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera" },
+  modoX: { label: "Modo X", hint: "Diagonal en X" },
 };
 
 export function getGameModeLabel(mode?: string): string {

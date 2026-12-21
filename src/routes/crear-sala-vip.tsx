@@ -34,7 +34,7 @@ import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { loadTablas, randomCards, saveTablas } from "@/lib/tablas";
+import { ensureTablasForCount } from "@/lib/tablas";
 
 function formatLocalDateISO(d: Date): string {
   const y = d.getFullYear();
@@ -361,7 +361,7 @@ function CrearSalaVipPage() {
 
       const vipMesaData = {
         id: mesaId,
-        name: roomName.trim(),
+        name: roomName.trim().slice(0, 80),
         isVip: true,
         host: hostName,
         hostKey,
@@ -407,26 +407,7 @@ function CrearSalaVipPage() {
       await syncMesaIndex(vipMesaData);
 
       // Prepare host's matching tablas up to perPlayer so mesa_boards is ready immediately
-      const existingTablas = loadTablas();
-      const matchingHostTablas = existingTablas.filter((t) => t.size === size);
-      const updatedTablas = [...existingTablas];
-      while (matchingHostTablas.length < perPlayer) {
-        const created = {
-          id:
-            typeof crypto !== "undefined" && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-          size,
-          cards: randomCards(size),
-          createdAt: Date.now(),
-        };
-        matchingHostTablas.push(created);
-        updatedTablas.unshift(created);
-      }
-      const hostSelected = matchingHostTablas.slice(0, perPlayer);
-      if (updatedTablas.length !== existingTablas.length) {
-        saveTablas(updatedTablas);
-      }
+      const { selected: hostSelected } = ensureTablasForCount(size, perPlayer);
       await set(ref(database, `mesa_boards/${mesaId}/${hostKey}`), {
         tablas: hostSelected,
         updatedAt: Date.now(),
@@ -650,6 +631,7 @@ function CrearSalaVipPage() {
                       <input
                         type="text"
                         value={roomName}
+                        maxLength={80}
                         onChange={(e) => {
                           setRoomName(e.target.value);
                           if (formError) setFormError(null);

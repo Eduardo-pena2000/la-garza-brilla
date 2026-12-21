@@ -49,20 +49,18 @@ export function IncomingInviteToast() {
   const handleJoin = async () => {
     const targetUrl =
       activeInvite.isVip && activeInvite.token
-        ? `/mesa/${activeInvite.mesaId}?invite=1&token=${encodeURIComponent(activeInvite.token)}`
-        : `/mesa/${activeInvite.mesaId}?friendInvite=1`;
+        ? `/mesa/${activeInvite.mesaId}?invite=1&token=${encodeURIComponent(activeInvite.token)}&inviteId=${encodeURIComponent(activeInvite.id)}`
+        : `/mesa/${activeInvite.mesaId}?friendInvite=1&inviteId=${encodeURIComponent(activeInvite.id)}`;
     try {
       await router.navigate({
         to: "/mesa/$id",
         params: { id: activeInvite.mesaId },
         search:
           activeInvite.isVip && activeInvite.token
-            ? { invite: "1", token: activeInvite.token }
-            : { friendInvite: "1" },
+            ? { invite: "1", token: activeInvite.token, inviteId: activeInvite.id }
+            : { friendInvite: "1", inviteId: activeInvite.id },
       });
-      await dismissRoomInvite(activeInvite.id);
     } catch {
-      await dismissRoomInvite(activeInvite.id);
       window.location.assign(targetUrl);
     }
   };

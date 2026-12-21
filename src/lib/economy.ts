@@ -1,4 +1,4 @@
-import { get, increment, ref, set, update } from "firebase/database";
+import { get, increment, ref, runTransaction, set, update } from "firebase/database";
 import { database } from "@/lib/firebase";
 import {
   applyUserSession,
@@ -255,8 +255,8 @@ export async function hydrateUserFromCloud(): Promise<void> {
 export async function queuePendingPayout(
   winnerEmailKey: string,
   payout: { id: string; mesaId: string; amount: number; round: number; timestamp: number }
-): Promise<void> {
-  if (!winnerEmailKey || !payout.id || !Number.isFinite(payout.amount) || payout.amount <= 0) return;
+): Promise<boolean> {
+  if (!winnerEmailKey || !payout.id || !Number.isFinite(payout.amount) || payout.amount <= 0) return false;
   try {
     await ensureAuthReady();
     const safeAmount = Math.min(50000, Math.round(payout.amount));
@@ -267,42 +267,50 @@ export async function queuePendingPayout(
       round: payout.round,
       timestamp: payout.timestamp,
     });
+    return true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
+let pendingPayoutClaimInFlight: Promise<number> | null = null;
+
 export async function claimPendingPayouts(): Promise<number> {
   if (typeof window === "undefined") return 0;
+  if (pendingPayoutClaimInFlight) return pendingPayoutClaimInFlight;
+
   const user = getCurrentUser();
   if (!user?.email) return 0;
 
-  try {
-    await ensureAuthReady();
-    const myKey = encodeEmailKey(user.email);
-    const payoutsRef = ref(database, `pending_payouts/${myKey}`);
-    const snap = await get(payoutsRef);
-    if (!snap.exists()) return 0;
+  pendingPayoutClaimInFlight = (async () => {
+    try {
+      await ensureAuthReady();
+      const myKey = encodeEmailKey(user.email);
+      const payoutsRef = ref(database, `pending_payouts/${myKey}`);
+      let claimedTotal = 0;
 
-    const raw = snap.val() as Record<string, { amount?: number }>;
-    let total = 0;
-    const clearPatches: Record<string, null> = {};
-    Object.entries(raw || {}).forEach(([pid, entry]) => {
-      const amt = Math.round(Number(entry?.amount) || 0);
-      if (amt > 0 && amt <= 50000) {
-        total += amt;
-      }
-      clearPatches[`pending_payouts/${myKey}/${pid}`] = null;
-    });
+      const tx = await runTransaction(payoutsRef, (current) => {
+        if (!current || typeof current !== "object") return current;
+        let sum = 0;
+        Object.values(current as Record<string, { amount?: number }>).forEach((entry) => {
+          const amt = Math.round(Number(entry?.amount) || 0);
+          if (amt > 0 && amt <= 50000) {
+            sum += amt;
+          }
+        });
+        claimedTotal = sum;
+        return null;
+      });
 
-    if (Object.keys(clearPatches).length > 0) {
-      await update(ref(database), clearPatches);
+      if (!tx.committed || claimedTotal <= 0) return 0;
+      await grantCoins(claimedTotal);
+      return claimedTotal;
+    } catch {
+      return 0;
+    } finally {
+      pendingPayoutClaimInFlight = null;
     }
-    if (total > 0) {
-      await grantCoins(total);
-    }
-    return total;
-  } catch {
-    return 0;
-  }
+  })();
+
+  return pendingPayoutClaimInFlight;
 }

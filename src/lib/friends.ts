@@ -159,6 +159,17 @@ export async function reserveUniqueUsernameForUser(
   const usernameRef = ref(database, `usernames/${slug}`);
 
   try {
+    const existingSnap = await get(usernameRef);
+    if (existingSnap.exists()) {
+      const existingVal = existingSnap.val();
+      if (existingVal && typeof existingVal === "object" && existingVal.userKey && existingVal.userKey !== userKey) {
+        return {
+          ok: false,
+          error: "Ese nombre de usuario ya está en uso. Elige otro.",
+        };
+      }
+    }
+
     const res = await runTransaction(usernameRef, (current) => {
       if (current && typeof current === "object" && current.userKey && current.userKey !== userKey) {
         return;
@@ -185,7 +196,14 @@ export async function reserveUniqueUsernameForUser(
     }
 
     return { ok: true, usernameKey: slug };
-  } catch {
+  } catch (err: any) {
+    const msg = String(err?.code || err?.message || "");
+    if (msg.includes("PERMISSION_DENIED")) {
+      return {
+        ok: false,
+        error: "Ese nombre de usuario ya está en uso. Elige otro.",
+      };
+    }
     return {
       ok: false,
       error: "No se pudo verificar la disponibilidad del usuario. Intenta de nuevo.",
@@ -351,10 +369,14 @@ export async function ensureUserSocialProfile(
         };
       }
       if (usernameKey && (usernameMissingOrMismatched || friendCodeWasMissing)) {
+        const safeUserName =
+          finalName.trim().length >= 3
+            ? finalName.trim().slice(0, 24)
+            : usernameKey.slice(0, 24);
         patches[`usernames/${usernameKey}`] = {
           userKey,
           ...(uid ? { ownerUid: uid } : {}),
-          name: finalName,
+          name: safeUserName,
           friendCode,
           updatedAt: Date.now(),
         };
@@ -471,23 +493,27 @@ export async function claimUniqueUsername(newDisplayName: string): Promise<{
       };
     }
 
-    try {
-      const friendsSnap = await get(ref(database, `friends/${userKey}`));
-      if (friendsSnap.exists()) {
-        const friendsMap = friendsSnap.val() as Record<string, unknown>;
-        Object.keys(friendsMap).forEach((friendKey) => {
-          patches[`friends/${friendKey}/${userKey}/name`] = cleanName;
-          patches[`friends/${friendKey}/${userKey}/usernameKey`] = newSlug;
-        });
-      }
-    } catch {
-      // non-fatal
-    }
-
     await update(ref(database), patches);
 
     if (oldUsernameKey && oldUsernameKey !== newSlug) {
       await releaseUsernameIfOwned(oldUsernameKey, userKey);
+    }
+
+    try {
+      const friendsSnap = await get(ref(database, `friends/${userKey}`));
+      if (friendsSnap.exists()) {
+        const friendsMap = friendsSnap.val() as Record<string, unknown>;
+        await Promise.allSettled(
+          Object.keys(friendsMap).map((friendKey) =>
+            update(ref(database, `friends/${friendKey}/${userKey}`), {
+              name: cleanName,
+              usernameKey: newSlug,
+            })
+          )
+        );
+      }
+    } catch {
+      // non-fatal
     }
 
     updateCachedLocalSocial({ name: cleanName, usernameKey: newSlug, friendCode });
@@ -795,7 +821,7 @@ export function startPresenceTracking(): void {
   };
 }
 
-export function stopPresenceTracking(): void {
+export async function stopPresenceTracking(): Promise<void> {
   const prevKey = activePresenceUserKey;
   lastWrittenPresenceSig = "";
   ensuredSocialUserKeys.clear();
@@ -803,9 +829,11 @@ export function stopPresenceTracking(): void {
     activePresenceCleanup();
   }
   if (prevKey) {
-    set(ref(database, `presence/${prevKey}`), {
+    const uid = auth.currentUser?.uid;
+    await set(ref(database, `presence/${prevKey}`), {
       state: "offline",
       mesaId: null,
+      ...(uid ? { ownerUid: uid } : {}),
       lastSeen: Date.now(),
     }).catch(() => {});
   }

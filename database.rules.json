@@ -8,11 +8,11 @@
       }
     },
     "mesas": {
-      ".read": "auth != null",
       ".indexOn": ["status", "createdAt", "isVip"],
       "$mesaId": {
-        ".write": "auth != null && (newData.exists() || !data.exists() || !data.hasChild('hostUid') || data.child('hostUid').val() == auth.uid)",
-        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'host', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 80 && (!data.hasChild('hostUid') || newData.child('hostUid').val() == data.child('hostUid').val()) && (!newData.hasChild('perPlayer') || (newData.child('perPlayer').isNumber() && newData.child('perPlayer').val() >= 1 && newData.child('perPlayer').val() <= 8)) && (!newData.hasChild('maxPlayers') || (newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 1 && newData.child('maxPlayers').val() <= 64)) && (!newData.hasChild('cost') || (newData.child('cost').isNumber() && newData.child('cost').val() >= 0 && newData.child('cost').val() <= 100000)))",
+        ".read": "auth != null",
+        ".write": "auth != null && (newData.exists() || !data.exists() || !data.hasChild('hostUid') || data.child('hostUid').val() == auth.uid || (data.child('isVip').val() != true && ((!data.hasChild('players') && (now - data.child('createdAt').val() > 900000)) || (data.child('status').val() == 'terminada' && (now - data.child('createdAt').val() > 900000)) || (now - data.child('createdAt').val() > 14400000))))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'host', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 80 && (!data.hasChild('hostUid') || newData.child('hostUid').val() == data.child('hostUid').val()) && (!data.exists() || !data.hasChild('hostUid') || data.child('hostUid').val() == auth.uid || (newData.child('isVip').val() == data.child('isVip').val() && newData.child('cost').val() == data.child('cost').val() && newData.child('maxPlayers').val() == data.child('maxPlayers').val() && newData.child('locked').val() == data.child('locked').val() && newData.child('password').val() == data.child('password').val() && newData.child('sameTablesForAll').val() == data.child('sameTablesForAll').val() && newData.child('uniformTablesCount').val() == data.child('uniformTablesCount').val() && newData.child('host').val() == data.child('host').val() && newData.child('hostKey').val() == data.child('hostKey').val() && newData.child('hostEmail').val() == data.child('hostEmail').val())) && (!newData.hasChild('perPlayer') || (newData.child('perPlayer').isNumber() && newData.child('perPlayer').val() >= 1 && newData.child('perPlayer').val() <= 8)) && (!newData.hasChild('maxPlayers') || (newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 1 && newData.child('maxPlayers').val() <= 64)) && (!newData.hasChild('cost') || (newData.child('cost').isNumber() && newData.child('cost').val() >= 0 && newData.child('cost').val() <= 100000)))",
         "drawnIdx": {
           ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 54"
         },
@@ -55,7 +55,7 @@
         ".write": "auth != null",
         ".indexOn": ["timestamp"],
         "$msgId": {
-          ".validate": "!newData.exists() || (newData.hasChildren(['sender', 'timestamp']) && newData.child('sender').isString() && newData.child('sender').val().length <= 40 && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 500)))"
+          ".validate": "!newData.exists() || (newData.hasChildren(['sender', 'timestamp']) && newData.child('sender').isString() && newData.child('sender').val().length <= 40 && (!newData.hasChild('text') || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!data.exists() || !root.child('mesas').child($mesaId).hasChild('hostUid') || root.child('mesas').child($mesaId).child('hostUid').val() == auth.uid))"
         }
       }
     },
@@ -63,21 +63,22 @@
       "$usernameKey": {
         ".read": "auth != null",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
-        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('name').isString() && newData.child('name').val().length >= 3 && newData.child('name').val().length <= 24)"
+        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('ownerUid').val() == auth.uid && newData.child('name').isString() && newData.child('name').val().length >= 3 && newData.child('name').val().length <= 24)"
       }
     },
     "friend_codes": {
       "$code": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
-        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('name').isString() && newData.child('name').val().length <= 32)"
+        ".validate": "!newData.exists() || (newData.hasChildren(['userKey', 'name']) && newData.child('ownerUid').val() == auth.uid && newData.child('name').isString() && newData.child('name').val().length <= 32)"
       }
     },
     "friends": {
       "$userKey": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         "$friendKey": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (root.child('users').child($userKey).child('id').val() == auth.uid || root.child('users').child($friendKey).child('id').val() == auth.uid)",
           ".validate": "!newData.exists() || newData.hasChildren(['userKey', 'name', 'addedAt'])"
         }
       }
@@ -85,10 +86,11 @@
     "friend_requests": {
       "$userKey": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         ".indexOn": ["createdAt"],
         "$senderKey": {
-          ".validate": "!newData.exists() || newData.hasChildren(['fromKey', 'fromName', 'createdAt'])"
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (root.child('users').child($userKey).child('id').val() == auth.uid || root.child('users').child($senderKey).child('id').val() == auth.uid)",
+          ".validate": "!newData.exists() || (newData.hasChildren(['fromKey', 'fromName', 'createdAt']) && newData.child('fromKey').val() == $senderKey)"
         }
       }
     },
@@ -96,24 +98,26 @@
       "$userKey": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (!data.exists() || !data.hasChild('ownerUid') || data.child('ownerUid').val() == auth.uid)",
-        ".validate": "!newData.exists() || (newData.hasChild('state') && (newData.child('state').val() == 'offline' || newData.child('state').val() == 'menu' || newData.child('state').val() == 'lobby' || newData.child('state').val() == 'jugando'))"
+        ".validate": "!newData.exists() || (newData.child('ownerUid').val() == auth.uid && newData.hasChild('state') && (newData.child('state').val() == 'offline' || newData.child('state').val() == 'menu' || newData.child('state').val() == 'lobby' || newData.child('state').val() == 'jugando'))"
       }
     },
     "room_invites": {
       "$userKey": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         ".indexOn": ["createdAt"],
         "$inviteId": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (root.child('users').child($userKey).child('id').val() == auth.uid || (!data.exists() && newData.exists() && root.child('users').child(newData.child('fromKey').val()).child('id').val() == auth.uid))",
           ".validate": "!newData.exists() || (newData.hasChildren(['id', 'mesaId', 'mesaName', 'fromKey', 'fromName', 'createdAt']) && (!newData.hasChild('assignedTablesCount') || (newData.child('assignedTablesCount').isNumber() && newData.child('assignedTablesCount').val() >= 1 && newData.child('assignedTablesCount').val() <= 8)))"
         }
       }
     },
     "pending_payouts": {
       "$userKey": {
-        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous'",
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('users').child($userKey).child('id').val() == auth.uid",
         "$payoutId": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && (root.child('users').child($userKey).child('id').val() == auth.uid || (!data.exists() && newData.exists() && root.child('mesas').child(newData.child('mesaId').val()).child('winner').child('winnerEmailKey').val() == $userKey && root.child('mesas').child(newData.child('mesaId').val()).child('winner').child('prize').val() == newData.child('amount').val()))",
           ".validate": "!newData.exists() || (newData.hasChildren(['id', 'mesaId', 'amount', 'timestamp']) && newData.child('amount').isNumber() && newData.child('amount').val() > 0 && newData.child('amount').val() <= 50000)"
         }
       }

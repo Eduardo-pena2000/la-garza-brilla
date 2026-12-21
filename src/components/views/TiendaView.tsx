@@ -105,7 +105,20 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     window.addEventListener("garza:deck-updated", loadData);
     window.addEventListener("garza:chest-inventory-updated", loadData);
     window.addEventListener("garza:auth-updated", loadData);
+
+    let active = true;
+    if (Capacitor.isNativePlatform()) {
+      getCoinsOffering()
+        .then((pkgs) => {
+          if (active && Array.isArray(pkgs) && pkgs.length > 0) {
+            setCoinsPackages(pkgs);
+          }
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      active = false;
       window.removeEventListener("garza:coins-updated", loadData);
       window.removeEventListener("garza:vip-updated", loadData);
       window.removeEventListener("garza:deck-updated", loadData);
@@ -133,7 +146,23 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     setIapError(null);
     setIapSuccess(null);
     try {
-      const target = pkg ?? (coinsPackages.find((p) => p.identifier === productId || p.product?.identifier === productId) ?? ({ identifier: productId } as PurchasesPackage));
+      let availablePackages = coinsPackages;
+      if (Capacitor.isNativePlatform() && !pkg && availablePackages.length === 0) {
+        availablePackages = await getCoinsOffering();
+        if (availablePackages.length > 0) {
+          setCoinsPackages(availablePackages);
+        }
+      }
+      const matched =
+        pkg ??
+        availablePackages.find(
+          (p) => p.identifier === productId || p.product?.identifier === productId
+        );
+      if (Capacitor.isNativePlatform() && !matched) {
+        setIapError("No se pudieron cargar los paquetes de la tienda. Revisa tu conexión e intenta de nuevo.");
+        return;
+      }
+      const target = matched ?? ({ identifier: productId } as PurchasesPackage);
       const result = await purchaseCoins(getUserId(), target);
       if (result.success) {
         const added = result.coinsAdded ? result.coinsAdded.toLocaleString() : "";

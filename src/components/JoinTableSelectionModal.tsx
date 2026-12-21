@@ -10,29 +10,7 @@ import { getPlayerSessionKey, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { patchMesaIndex } from "@/lib/mesaIndex";
 import { getLocalCoins } from "@/lib/economy";
 import { getCurrentUser } from "@/lib/auth";
-
-type Size = "4x4" | "5x5";
-const MAX_TABLAS = 8;
-
-interface Tabla {
-  id: string;
-  size: Size;
-  cards: number[];
-  createdAt: number;
-}
-
-const TABLAS_KEY = "garza:tablas";
-
-function loadUserTablas(): Tabla[] {
-  try {
-    const raw = localStorage.getItem(TABLAS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
+import { loadTablas, MAX_TABLAS, type Size, type Tabla } from "@/lib/tablas";
 
 interface JoinTableSelectionModalProps {
   open: boolean;
@@ -60,7 +38,7 @@ export function JoinTableSelectionModal({
   useEffect(() => {
     if (!open || !mesa) return;
 
-    const userTablas = loadUserTablas();
+    const userTablas = loadTablas();
     const matching = userTablas.filter((t) => t.size === roomSize);
     setTablas(userTablas);
 

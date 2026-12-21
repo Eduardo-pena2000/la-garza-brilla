@@ -8,7 +8,7 @@ import { Menu, Trophy, Link as LinkIcon, LayoutGrid, Check, CircleDot, Zap, Crow
 import logoGarza from "@/assets/logo-garza.png";
 import { DECK } from "@/lib/deck";
 import { ref, onValue, update, push, set, onDisconnect, remove, runTransaction, get, query, limitToLast, increment, serverTimestamp } from "firebase/database";
-import { database } from "@/lib/firebase";
+import { auth, database } from "@/lib/firebase";
 import { BrandBackground } from "@/components/BrandBackground";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
@@ -23,7 +23,7 @@ import { SPECIAL_STICKERS } from "@/lib/chests";
 import { getEquippedDeckSkin, getThemedCard, type ThemedCard } from "@/lib/deckSkins";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
-import { getLocalCoins, grantCoins, queuePendingPayout, spendCoins } from "@/lib/economy";
+import { claimPendingPayouts, getLocalCoins, grantCoins, queuePendingPayout, spendCoins } from "@/lib/economy";
 import { setPresenceActivity } from "@/lib/friends";
 import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
@@ -124,6 +124,17 @@ interface ChatMsg {
 }
 
 const SPEED_OPTIONS = [2, 3, 4, 5, 6, 8, 10];
+
+const VOICES = [
+  { id: "default", name: "Clásica", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
+  { id: "2", name: "Voz 2", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
+  { id: "3", name: "Voz 3", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
+  { id: "5", name: "Voz 4", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
+  { id: "6", name: "Voz 5", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
+  { id: "7", name: "Voz 6", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
+  { id: "8", name: "Voz 7", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
+  { id: "9", name: "Voz 8", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
+];
 
 function getEffectiveTableCost(m: Mesa | null | undefined): number {
   if (!m) return 0;
@@ -416,6 +427,7 @@ function JugarPage() {
   const [won, setWon] = useState(false);
   const [winDismissed, setWinDismissed] = useState(false);
   const [roundPaid, setRoundPaid] = useState(false);
+  const [insufficientCoinsBanner, setInsufficientCoinsBanner] = useState<string | null>(null);
   
   const [coins, setCoins] = useState(() => getLocalCoins());
 
@@ -509,24 +521,13 @@ function JugarPage() {
     return () => window.removeEventListener("garza:deck-updated", handleDeckUpdate);
   }, []);
 
-  const VOICES = [
-    { id: "default", name: "Clásica", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
-    { id: "1", name: "Voz 1", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
-    { id: "2", name: "Voz 2", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
-    { id: "3", name: "Voz 3", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
-    { id: "5", name: "Voz 4", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
-    { id: "6", name: "Voz 5", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
-    { id: "7", name: "Voz 6", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
-    { id: "8", name: "Voz 7", icon: "\uD83D\uDC68\u200D\uD83C\uDFA4" },
-    { id: "9", name: "Voz 8", icon: "\uD83D\uDC69\u200D\uD83C\uDFA4" },
-  ];
-
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
   const chatModalScrollRef = useRef<HTMLDivElement>(null);
   const [chatInput, setChatInput] = useState("");
   const [stickerTab, setStickerTab] = useState<"botin" | "clasicos" | "gifs" | "cartas">("botin");
   
   // Scratch Interaction
+  const scratchRectRef = useRef<{ left: number; top: number } | null>(null);
   const [interaction, setInteraction] = useState<{
     uid: string;
     startX: number;
@@ -659,7 +660,7 @@ function JugarPage() {
           if (data) {
             setMesa(data as Mesa);
 
-            // Initialize boards from user's chosen tablas (localStorage first, then remote, then 1 created tabla)
+            // Initialize boards from user's chosen tablas (localStorage first, then mesa_boards/, then 1 created tabla)
             if (!tablasInitializedRef.current) {
               tablasInitializedRef.current = true;
               const curKey = playerKeyRef.current;
@@ -678,6 +679,38 @@ function JugarPage() {
                 ? Math.max(roomLimit, assignedCount || 0)
                 : roomLimit;
               const allTablas = loadTablas().filter((t) => t.size === data.size);
+              const isMidRoundReconnect = Boolean(
+                data.status === "en-juego" &&
+                  (data.drawnIdx ?? -1) >= 0 &&
+                  !data.winner &&
+                  data.players?.[curKey]
+              );
+
+              const finalizeSelected = (pickedList: Tabla[]) => {
+                if (!active) return;
+                if (
+                  assignedCount !== null &&
+                  !isMidRoundReconnect &&
+                  pickedList.length !== assignedCount
+                ) {
+                  const ensured = ensureTablasForCount(
+                    data.size,
+                    assignedCount,
+                    pickedList.map((t) => t.id)
+                  );
+                  try {
+                    localStorage.setItem(
+                      `garza:selectedTablas:${id}`,
+                      JSON.stringify(ensured.selected.map((t) => t.id))
+                    );
+                    localStorage.setItem(`garza:vip_chosen_count:${id}`, String(assignedCount));
+                  } catch {}
+                  setTablasActivas(ensured.selected);
+                } else {
+                  setTablasActivas(pickedList);
+                }
+              };
+
               let initialSelected: Tabla[] = [];
               try {
                 const savedSelected = localStorage.getItem(`garza:selectedTablas:${id}`);
@@ -689,32 +722,46 @@ function JugarPage() {
                   if (selected.length >= 1) initialSelected = selected.slice(0, effectiveLimit);
                 }
               } catch {}
-              if (initialSelected.length === 0) {
-                const remoteTablas = data.players?.[curKey]?.tablas || data.players?.[curName]?.tablas;
-                if (remoteTablas && Array.isArray(remoteTablas) && remoteTablas.length > 0) {
-                  const sizeMatched = remoteTablas.filter((t: Tabla) => t && t.size === data.size);
-                  if (sizeMatched.length > 0) initialSelected = sizeMatched.slice(0, effectiveLimit);
-                }
-              }
-              if (initialSelected.length === 0) {
-                initialSelected = allTablas.slice(0, Math.min(allTablas.length, 1));
-              }
-              if (assignedCount !== null && initialSelected.length !== assignedCount) {
-                const ensured = ensureTablasForCount(
-                  data.size,
-                  assignedCount,
-                  initialSelected.map((t) => t.id)
-                );
-                try {
-                  localStorage.setItem(
-                    `garza:selectedTablas:${id}`,
-                    JSON.stringify(ensured.selected.map((t) => t.id))
-                  );
-                  localStorage.setItem(`garza:vip_chosen_count:${id}`, String(assignedCount));
-                } catch {}
-                setTablasActivas(ensured.selected);
+
+              if (initialSelected.length === 0 || isMidRoundReconnect) {
+                get(ref(database, `mesa_boards/${id}/${curKey}`))
+                  .then((bSnap) => {
+                    if (!active) return;
+                    const remoteBoardTablas = bSnap.val()?.tablas;
+                    if (Array.isArray(remoteBoardTablas) && remoteBoardTablas.length > 0) {
+                      const sizeMatched = remoteBoardTablas.filter(
+                        (t: Tabla) => t && t.size === data.size && Array.isArray(t.cards)
+                      );
+                      if (sizeMatched.length > 0) {
+                        finalizeSelected(sizeMatched.slice(0, effectiveLimit));
+                        return;
+                      }
+                    }
+                    if (initialSelected.length === 0) {
+                      const legacyRemote =
+                        data.players?.[curKey]?.tablas || data.players?.[curName]?.tablas;
+                      if (Array.isArray(legacyRemote) && legacyRemote.length > 0) {
+                        const sizeMatched = legacyRemote.filter(
+                          (t: Tabla) => t && t.size === data.size
+                        );
+                        if (sizeMatched.length > 0) {
+                          finalizeSelected(sizeMatched.slice(0, effectiveLimit));
+                          return;
+                        }
+                      }
+                      initialSelected = allTablas.slice(0, Math.min(allTablas.length, 1));
+                    }
+                    finalizeSelected(initialSelected);
+                  })
+                  .catch(() => {
+                    if (!active) return;
+                    if (initialSelected.length === 0) {
+                      initialSelected = allTablas.slice(0, Math.min(allTablas.length, 1));
+                    }
+                    finalizeSelected(initialSelected);
+                  });
               } else {
-                setTablasActivas(initialSelected);
+                finalizeSelected(initialSelected);
               }
             }
           } else {
@@ -772,31 +819,6 @@ function JugarPage() {
 
   const isVipAuthorized = roomIdentity.isVipMember;
   const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
-  const lockedVipTablasCount = useMemo(() => {
-    if (!mesa?.isVip) return null;
-    const resolved = resolveVipAssignedTablesCount({
-      mesa,
-      playerKey,
-      email: myEmail,
-      isHost,
-    });
-    if (resolved !== null) return resolved;
-    if (!isHost && typeof window !== "undefined") {
-      try {
-        const raw = localStorage.getItem(`garza:vip_chosen_count:${id}`);
-        if (raw) {
-          const parsed = parseInt(raw, 10);
-          if (Number.isFinite(parsed) && parsed >= 1 && parsed <= MAX_TABLAS) {
-            return parsed;
-          }
-        }
-      } catch {}
-    }
-    return null;
-  }, [mesa, playerKey, myEmail, isHost, id]);
-  const effectiveMaxTablas = mesa?.isVip
-    ? Math.max(roomMaxTablas, lockedVipTablasCount || 0, MAX_TABLAS)
-    : roomMaxTablas;
   const isNotWhitelisted = useMemo(() => {
     if (!mesa || isHost || !mesa.whitelistOnly || !mesa.registeredPlayers) return false;
     const regList = Array.isArray(mesa.registeredPlayers)
@@ -826,11 +848,10 @@ function JugarPage() {
     }
 
     const userPlayer = mesa.players?.[playerKey];
+    if (isHost && !insufficientCoinsBanner) return false;
     if (userPlayer?.role === "spectator" || userPlayer?.status === "spectator") {
       return true;
     }
-
-    if (isHost) return false;
 
     const wasInLobby = typeof window !== "undefined" && (
       sessionStorage.getItem(`garza:registered:${id}`) === "true" ||
@@ -841,12 +862,17 @@ function JugarPage() {
       return false;
     }
 
-    const hadActiveSession = Boolean(userPlayer && userPlayer.status === "active");
+    const hadActiveSession = Boolean(
+      userPlayer &&
+        (userPlayer.status === "active" ||
+          userPlayer.status === "disconnected" ||
+          userPlayer.botActive)
+    );
     if (!wasInLobby && !hadActiveSession && isGameActive) {
       return true;
     }
     return false;
-  }, [mesa, isVipAuthorized, isNotWhitelisted, playerKey, isHost, drawnIdx, id, isGameActive]);
+  }, [mesa, isVipAuthorized, isNotWhitelisted, playerKey, isHost, drawnIdx, id, isGameActive, insufficientCoinsBanner]);
 
   // Transición automática: al terminar la ronda o entre rondas, los espectadores autorizados se promueven a jugadores activos
   useEffect(() => {
@@ -870,6 +896,9 @@ function JugarPage() {
   const initialVisualPrefsRef = useRef({ marker: settings.marker, deckSkinId: deckSkin.id });
   initialVisualPrefsRef.current = { marker: settings.marker, deckSkinId: deckSkin.id };
   const hasMesa = Boolean(mesa);
+  const intentionalExitRef = useRef(false);
+  const unmountMetaRef = useRef({ id, playerKey, isHost, isSpectator });
+  unmountMetaRef.current = { id, playerKey, isHost, isSpectator };
 
   // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control (espectadores NO usan bot)
   useEffect(() => {
@@ -877,6 +906,10 @@ function JugarPage() {
 
     const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
     const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
+
+    if (isHost && !isSpectator && mesaLatestRef.current?.hostLeft) {
+      update(ref(database, `mesas/${id}`), { hostLeft: null }).catch(() => {});
+    }
 
     if (!isSpectator) {
       // Restaurar marcas previas desde mesa_boards/ solo si la ronda ya está activa y coincide roundKey
@@ -942,6 +975,37 @@ function JugarPage() {
     };
   }, [id, playerKey, userName, myEmail, isHost, tablasActivas, isSpectator, isVipAuthorized, hasMesa]);
 
+  // Si el usuario navega fuera de /jugar sin usar leaveMesaToMenu (botón Atrás, toast de invitación, modal VIP),
+  // activar su bot o marcar hostLeft para no dejar jugadores zombis bloqueando el Host Failover.
+  useEffect(() => {
+    return () => {
+      if (intentionalExitRef.current) return;
+      const latest = mesaLatestRef.current;
+      const meta = unmountMetaRef.current;
+      if (!latest || !meta.id || !meta.playerKey) return;
+
+      if (meta.isSpectator) {
+        remove(ref(database, `mesas/${meta.id}/players/${meta.playerKey}`)).catch(() => {});
+        return;
+      }
+
+      update(ref(database, `mesas/${meta.id}/players/${meta.playerKey}`), {
+        status: "disconnected",
+        botActive: true,
+        disconnectedAt: serverTimestamp(),
+      }).catch(() => {});
+
+      if (meta.isHost) {
+        update(ref(database, `mesas/${meta.id}`), {
+          hostLeft: true,
+          ...(drawnIdxRef.current >= 0 && !latest.winner && latest.serverPaused
+            ? { serverPaused: false }
+            : {}),
+        }).catch(() => {});
+      }
+    };
+  }, []);
+
   const lastSyncedVisualRef = useRef<string>("");
 
   useEffect(() => {
@@ -983,7 +1047,10 @@ function JugarPage() {
 
   const isCaller = playerKey === activeCallerKey;
   const hostOfflineOrLeft = Boolean(
-    mesa?.hostLeft || (mesa?.hostKey && mesa?.players?.[mesa.hostKey]?.status === "disconnected")
+    mesa?.hostLeft ||
+      (mesa?.hostKey &&
+        (!mesa?.players?.[mesa.hostKey] ||
+          mesa.players[mesa.hostKey].status === "disconnected"))
   );
   const canControl = isHost || (isCaller && hostOfflineOrLeft);
 
@@ -1064,7 +1131,6 @@ function JugarPage() {
   const vipResolveInFlightRef = useRef<boolean>(false);
   const vipTieToastShownRef = useRef<number>(0);
   const markedSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [insufficientCoinsBanner, setInsufficientCoinsBanner] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [confirmRestartOpen, setConfirmRestartOpen] = useState(false);
 
@@ -1078,11 +1144,17 @@ function JugarPage() {
   mesaLatestRef.current = mesa;
   drawnIdxRef.current = drawnIdx;
 
+  const manualStartRoundRef = useRef<string>("");
+
   const handleStartGame = async (autoAdvance = false) => {
     soundManager.unlock();
     dismissTutorial();
     if (!isHost && !isCaller) return;
     if (drawnIdx >= 0 || isStartingIntro) return;
+
+    if (!autoAdvance) {
+      manualStartRoundRef.current = currentRoundIdRef.current;
+    }
 
     setIsStartingIntro(true);
     try {
@@ -1311,6 +1383,7 @@ function JugarPage() {
     }
 
     const myCost = tablasToUse.length * tableCost;
+    const expectedRoundId = currentRoundId;
     paidRoundKeyRef.current = currentRoundKey;
     setRoundPaid(true);
 
@@ -1324,6 +1397,7 @@ function JugarPage() {
         if (myCost > 0) {
           const paid = await spendCoins(myCost);
           if (!paid) {
+            await remove(paidPlayerRef).catch(() => {});
             await update(ref(database, `mesas/${id}/players/${playerKey}`), {
               role: "spectator",
               status: "spectator",
@@ -1333,7 +1407,9 @@ function JugarPage() {
             );
             return;
           }
-          if (mesaLatestRef.current?.winner || currentRoundIdRef.current !== currentRoundKey) {
+          if (mesaLatestRef.current?.winner || currentRoundIdRef.current !== expectedRoundId) {
+            await grantCoins(myCost);
+            await remove(paidPlayerRef).catch(() => {});
             return;
           }
           await update(ref(database, `mesas/${id}`), {
@@ -1511,6 +1587,9 @@ function JugarPage() {
           .then(() => {
             if (isHost) setPaused(true);
           })
+          .catch(() => {
+            vipClaimSubmittedRoundRef.current = "";
+          })
           .finally(() => {
             isClaimingWinRef.current = false;
           });
@@ -1584,6 +1663,7 @@ function JugarPage() {
       } catch {}
     }
     const rect = e.currentTarget.getBoundingClientRect();
+    scratchRectRef.current = { left: rect.left, top: rect.top };
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     
@@ -1593,16 +1673,22 @@ function JugarPage() {
   const handlePointerMove = (e: React.PointerEvent<HTMLButtonElement>, tablaId: string, c: number) => {
     if (!interaction || interaction.uid !== `${tablaId}-${c}`) return;
     
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    const rect = scratchRectRef.current;
+    const left = rect ? rect.left : e.currentTarget.getBoundingClientRect().left;
+    const top = rect ? rect.top : e.currentTarget.getBoundingClientRect().top;
+    const x = e.clientX - left;
+    const y = e.clientY - top;
     
     const dx = x - interaction.startX;
     const dy = y - interaction.startY;
     const dist = Math.sqrt(dx * dx + dy * dy);
     
     const isScratching = interaction.isScratching || dist > 10;
-    setInteraction(prev => prev ? { ...prev, curX: x, curY: y, isScratching } : null);
+    const movedSinceLast =
+      Math.abs(x - interaction.curX) >= 4 || Math.abs(y - interaction.curY) >= 4;
+    if (isScratching !== interaction.isScratching || movedSinceLast) {
+      setInteraction((prev) => (prev ? { ...prev, curX: x, curY: y, isScratching } : null));
+    }
 
     if (isScratching && settings.vibration && navigator.vibrate) {
       if (Math.random() > 0.6) navigator.vibrate(5);
@@ -1642,10 +1728,14 @@ function JugarPage() {
 
     // Si algún jugador se desconectó y nunca regresó durante la ronda, se desconecta de la sala
     const boardClearOps: Promise<any>[] = [];
+    let removedDisconnectedHost = false;
     if (mesa.players) {
       let activeCount = 0;
       for (const [pKey, pData] of Object.entries<any>(mesa.players)) {
         if (pData.status === "disconnected") {
+          if (pKey === mesa.hostKey || pData.role === "host") {
+            removedDisconnectedHost = true;
+          }
           boardClearOps.push(remove(ref(database, `mesas/${id}/players/${pKey}`)).catch(() => {}));
           boardClearOps.push(remove(ref(database, `mesa_boards/${id}/${pKey}`)).catch(() => {}));
         } else {
@@ -1698,6 +1788,7 @@ function JugarPage() {
       currentRound: nextRound,
       roundNonce: Date.now(),
       mode: nextMode,
+      ...(removedDisconnectedHost ? { hostLeft: true } : {}),
     });
     patchMesaIndex(id, { status: "en-juego", mode: nextMode, currentRound: nextRound });
     setMarked(new Set());
@@ -1742,38 +1833,19 @@ function JugarPage() {
 
   function openChangeTablasModal() {
     if (isGameActive || !mesa || mesa.isVip) return;
-    const matching = loadTablas().filter((t) => t.size === mesa.size);
-    const lockedCount =
-      lockedVipTablasCount !== null
-        ? Math.max(1, Math.min(effectiveMaxTablas, matching.length || 1, lockedVipTablasCount))
-        : null;
-    let currentIds = tablasActivas
+    const currentIds = tablasActivas
       .filter((t) => t.size === mesa.size)
       .map((t) => t.id)
-      .slice(0, effectiveMaxTablas);
-    if (lockedCount !== null) {
-      if (currentIds.length > lockedCount) {
-        currentIds = currentIds.slice(0, lockedCount);
-      } else if (currentIds.length < lockedCount) {
-        const extra = matching
-          .filter((t) => !currentIds.includes(t.id))
-          .slice(0, lockedCount - currentIds.length)
-          .map((t) => t.id);
-        currentIds = [...currentIds, ...extra];
-      }
-    }
+      .slice(0, roomMaxTablas);
     setDraftSelectedTablaIds(currentIds);
-    setDraftTablasCount(
-      lockedCount !== null ? lockedCount : Math.max(1, Math.min(effectiveMaxTablas, currentIds.length || 1))
-    );
+    setDraftTablasCount(Math.max(1, Math.min(roomMaxTablas, currentIds.length || 1)));
     setActiveModal("tablas");
   }
 
   function handleDraftCountChange(qty: number) {
-    if (!mesa) return;
-    if (lockedVipTablasCount !== null) return;
+    if (!mesa || mesa.isVip) return;
     const matching = loadTablas().filter((t) => t.size === mesa.size);
-    const maxSelectable = Math.min(effectiveMaxTablas, matching.length);
+    const maxSelectable = Math.min(roomMaxTablas, matching.length);
     if (qty < 1 || qty > maxSelectable) return;
     setDraftTablasCount(qty);
     setDraftSelectedTablaIds((prev) => {
@@ -1802,7 +1874,7 @@ function JugarPage() {
     const picked = draftSelectedTablaIds
       .map((tid) => matching.find((t) => t.id === tid))
       .filter((t): t is Tabla => Boolean(t && t.size === mesa.size));
-    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > effectiveMaxTablas) return;
+    if (picked.length !== draftTablasCount || picked.length < 1 || picked.length > roomMaxTablas) return;
 
     setTablasActivas(picked);
     setMarked(new Set());
@@ -1968,10 +2040,12 @@ function JugarPage() {
       mesa.status !== "en-juego" ||
       drawnIdx < 0 ||
       Boolean(mesa.winner) ||
+      Boolean(mesa.vipTieBreak) ||
       !mesa.serverPaused
     ) {
       return;
     }
+    if (manualStartRoundRef.current === currentRoundId) return;
     if (hostAutoResumedRoundRef.current === currentRoundId) return;
     hostAutoResumedRoundRef.current = currentRoundId;
     setPaused(false);
@@ -2114,12 +2188,13 @@ function JugarPage() {
   }, [drawnIdx, isCaller, id, disconnectedBotSig]);
 
   // Resolver desempate VIP por suma numérica de cartas ganadoras (ventana de 2.5s)
+  const tieRoundKey = mesa?.vipTieBreak?.roundKey;
+  const tieClosesAt = mesa?.vipTieBreak?.closesAt;
   useEffect(() => {
-    const tieBreak = mesa?.vipTieBreak;
-    if (!isCaller || !mesa?.isVip || !tieBreak || mesa.winner) return;
-    if (tieBreak.roundKey !== currentRoundId) return;
+    if (!isCaller || !mesa?.isVip || !tieRoundKey || mesa.winner) return;
+    if (tieRoundKey !== currentRoundId) return;
 
-    const remaining = tieBreak.closesAt - Date.now();
+    const remaining = (tieClosesAt ?? Date.now() + 2500) - Date.now();
     const delayMs = Number.isFinite(remaining) ? Math.min(3000, Math.max(800, remaining)) : 2500;
     const timer = setTimeout(async () => {
       if (vipResolveInFlightRef.current) return;
@@ -2174,7 +2249,7 @@ function JugarPage() {
     }, delayMs);
 
     return () => clearTimeout(timer);
-  }, [mesa?.vipTieBreak, mesa?.isVip, mesa?.winner, isCaller, currentRoundId, id]);
+  }, [tieRoundKey, tieClosesAt, mesa?.isVip, Boolean(mesa?.winner), isCaller, currentRoundId, id]);
 
   // Notificar si un empate VIP se resolvió a favor de otro jugador por mayor suma
   useEffect(() => {
@@ -2241,8 +2316,12 @@ function JugarPage() {
       ? currentWinner.winnerKey === playerKey
       : currentWinner.name === userName;
 
-    // 1. Si soy el caller o el ganador y el premio aún no se ha acreditado atómicamente en nube, ejecutar transacción única
-    if (prize > 0 && !currentWinner.paidOut && (isMyWin || (isCaller && winnerEmailKey))) {
+    const canQueueRemotePayout = Boolean(
+      isCaller && winnerEmailKey && !auth.currentUser?.isAnonymous
+    );
+
+    // 1. Si soy el caller autenticado o el ganador y el premio aún no se ha acreditado atómicamente en nube, ejecutar transacción única
+    if (prize > 0 && !currentWinner.paidOut && (isMyWin || canQueueRemotePayout)) {
       runTransaction(ref(database, `mesas/${id}/winner/paidOut`), (val) => {
         if (val === true) return;
         return true;
@@ -2288,7 +2367,8 @@ function JugarPage() {
       syncedWinCoinsTsRef.current !== currentWinner.timestamp
     ) {
       syncedWinCoinsTsRef.current = currentWinner.timestamp;
-      get(ref(database, `users/${myEmailKey}/coins`))
+      void claimPendingPayouts()
+        .then(() => get(ref(database, `users/${myEmailKey}/coins`)))
         .then((snap) => {
           if (snap.exists() && typeof snap.val() === "number") {
             const cloudCoins = Math.max(0, Math.round(snap.val()));
@@ -2362,6 +2442,7 @@ function JugarPage() {
   const connectedPlayers = mesa.players ? Object.keys(mesa.players) : [];
 
   const leaveMesaToMenu = () => {
+    intentionalExitRef.current = true;
     const remainingKeys = Object.keys(mesa?.players || {}).filter((k) => k !== playerKey);
     const roundInProgress = Boolean(
       mesa && mesa.status === "en-juego" && drawnIdx >= 0 && !mesa.winner && !isSpectator
@@ -2448,7 +2529,7 @@ function JugarPage() {
             {/* Badge de conteo regresivo de 3 segundos */}
             <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 text-xs font-black uppercase tracking-wider mb-2 pointer-events-none">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Iniciando en {tutorialCountdown}s...</span>
+              <span>Listo en {tutorialCountdown}s</span>
             </div>
 
             {/* Título */}
@@ -2491,9 +2572,13 @@ function JugarPage() {
                   {isHost ? "¿Abandonar la mesa?" : "¿Abandonar la partida?"}
                 </h2>
                 <p className="text-white/70 mb-6 text-sm">
-                  {isHost 
-                    ? "Si abandonas la partida ahora, perderás tus monedas invertidas de esta ronda. El servidor seguirá sacando las cartas automáticamente para los demás jugadores hasta que termine la ronda."
-                    : "Si abandonas la partida ahora, perderás tu progreso en las tablas y las monedas que invertiste en esta ronda."}
+                  {!mesa.isVip && getEffectiveTableCost(mesa) > 0 && drawnIdx >= 0
+                    ? isHost
+                      ? "Si abandonas la partida ahora, perderás tus monedas invertidas de esta ronda. Otro jugador continuará la partida automáticamente hasta que termine."
+                      : "Si abandonas la partida ahora, perderás tu progreso en las tablas y las monedas que invertiste en esta ronda."
+                    : isHost
+                      ? "Si abandonas la partida ahora, otro jugador continuará controlando la ronda automáticamente."
+                      : "Si abandonas la sala ahora, tu bot automático seguirá marcando tus tablas durante la ronda."}
                 </p>
                 
                 <div className="flex flex-col gap-3">
@@ -3011,21 +3096,19 @@ function JugarPage() {
                         ) : (
                           (() => {
                             const matching = loadTablas().filter((t) => t.size === mesa.size);
-                            const hideVipCountPicker = lockedVipTablasCount !== null;
                             return (
                               <div className="flex flex-col gap-4">
-                                {!hideVipCountPicker && (
-                                  <div>
-                                    <div className="flex items-center justify-between mb-2">
-                                      <span className="text-xs font-black uppercase tracking-wider text-white/90">
-                                        1. ¿Con cuántas tablas quieres jugar?
-                                      </span>
-                                      <span className="text-[11px] font-bold text-amber-300">
-                                        Máx. {effectiveMaxTablas} (tienes {matching.length})
-                                      </span>
-                                    </div>
-                                    <div className="grid grid-cols-4 gap-1.5">
-                                      {Array.from({ length: effectiveMaxTablas }, (_, i) => i + 1).map((qty) => {
+                                <div>
+                                  <div className="flex items-center justify-between mb-2">
+                                    <span className="text-xs font-black uppercase tracking-wider text-white/90">
+                                      1. ¿Con cuántas tablas quieres jugar?
+                                    </span>
+                                    <span className="text-[11px] font-bold text-amber-300">
+                                      Máx. {roomMaxTablas} (tienes {matching.length})
+                                    </span>
+                                  </div>
+                                  <div className="grid grid-cols-4 gap-1.5">
+                                    {Array.from({ length: roomMaxTablas }, (_, i) => i + 1).map((qty) => {
                                         const isDisabled = qty > matching.length;
                                         const isSelected = draftTablasCount === qty;
                                         return (
@@ -3046,9 +3129,8 @@ function JugarPage() {
                                           </button>
                                         );
                                       })}
-                                    </div>
                                   </div>
-                                )}
+                                </div>
 
                                 {/* Step 2: Selecciona tus tablas */}
                                 <div>
@@ -3701,7 +3783,7 @@ function JugarPage() {
                     LA GARZA
                   </span>
                   <span className="text-[6.5px] font-black uppercase text-amber-400/90 tracking-wide block mt-0.5 leading-none animate-pulse">
-                    {isHost ? "▶ INICIAR" : "EN ESPERA"}
+                    {canControl ? "▶ INICIAR" : "EN ESPERA"}
                   </span>
                 </div>
               </div>
@@ -3813,7 +3895,7 @@ function JugarPage() {
                                  draggable={false}
                                />
                                {isMarked && (
-                                 <span className="absolute inset-0 z-10 flex items-center justify-center bg-black/30 backdrop-blur-[1px] pointer-events-none">
+                                 <span className="absolute inset-0 z-10 flex items-center justify-center bg-black/35 pointer-events-none">
                                    {settings.marker.startsWith("/") || settings.marker.startsWith("http") ? (
                                      <img
                                        src={settings.marker}
@@ -4032,6 +4114,19 @@ function JugarPage() {
                 <span>Siguiente</span>
               </button>
             )}
+          </div>
+        )}
+
+        {!canControl && (mesa.status === "terminada" || (mesa.isVip && Boolean(mesa.winner) && isFinalVipRound)) && (
+          <div className="bg-[color:var(--brand-navy)] px-4 py-3 flex items-center gap-3 shrink-0 z-30 border-t border-amber-400/25 shadow-inner">
+            <button
+              type="button"
+              onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa.id } })}
+              className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.45)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <Trophy className="w-4 h-4 shrink-0" />
+              <span>Volver a la Sala</span>
+            </button>
           </div>
         )}
 

@@ -147,15 +147,19 @@ export function DailyRouletteModal({ open, onClose, coins, onNavigateTienda, isT
     }
   }, [open, isTutorial]);
 
-  // Update countdown every second
+  // Update countdown every second only while cooldown is active and wheel is idle
   useEffect(() => {
     if (!open) return;
-    setCooldown(getRouletteCooldown());
+    const current = getRouletteCooldown();
+    setCooldown(current);
+    if (current.remainingMs <= 0 || isSpinning) return;
     const t = setInterval(() => {
-      setCooldown(getRouletteCooldown());
+      const next = getRouletteCooldown();
+      setCooldown(next);
+      if (next.remainingMs <= 0) clearInterval(t);
     }, 1000);
     return () => clearInterval(t);
-  }, [open]);
+  }, [open, cooldown.remainingMs > 0, isSpinning]);
 
   // Cleanup animation frame and timers on unmount or close
   useEffect(() => {

@@ -71,7 +71,7 @@ export async function ensureAuthReady(): Promise<boolean> {
         if (typeof (auth as any).authStateReady === "function") {
           await Promise.race([
             (auth as any).authStateReady(),
-            new Promise((resolve) => setTimeout(resolve, 4000)),
+            new Promise((resolve) => setTimeout(resolve, 10000)),
           ]);
         }
         if (!auth.currentUser) {
@@ -348,7 +348,7 @@ export async function loginWithOAuth(provider: "google" | "apple"): Promise<User
   if (!cleanEmail) {
     throw new Error("El proveedor no devolvió un correo electrónico verificado.");
   }
-  const cleanName = (fbUser.displayName || cleanEmail.split("@")[0] || "Jugador").trim();
+  const cleanName = (fbUser.displayName || cleanEmail.split("@")[0] || "Jugador").trim().slice(0, 32);
 
   const key = encodeEmailKey(cleanEmail);
   const userRef = ref(database, `users/${key}`);
@@ -357,20 +357,43 @@ export async function loginWithOAuth(provider: "google" | "apple"): Promise<User
   let user: UserAccount;
   if (snapshot.exists()) {
     user = snapshot.val() as UserAccount;
-    user.name = user.name || cleanName;
+    user.id = fbUser.uid;
+    user.name = (user.name || cleanName).slice(0, 32);
     user.lastLogin = Date.now();
-    await update(userRef, { lastLogin: user.lastLogin }).catch(() => {});
+    await update(userRef, {
+      lastLogin: user.lastLogin,
+      id: fbUser.uid,
+      password: null,
+    }).catch(() => {});
   } else {
+    let guestTablas: any[] | undefined;
+    let guestCoins = 0;
+    if (isGuestSession()) {
+      try {
+        const rawTablas = localStorage.getItem("garza:tablas");
+        if (rawTablas) {
+          const parsed = JSON.parse(rawTablas);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            guestTablas = parsed;
+          }
+        }
+        const rawCoins = parseInt(localStorage.getItem("garza:coins") || "0", 10);
+        if (Number.isFinite(rawCoins) && rawCoins > 0) {
+          guestCoins = Math.min(500, rawCoins);
+        }
+      } catch {}
+    }
     user = {
       id: fbUser.uid,
       email: cleanEmail,
       name: cleanName,
       isVip: false,
-      coins: 0,
+      coins: guestCoins,
       owned: [...DEFAULT_OWNED],
       equippedDeck: "deck_clasica",
       equippedWallpaper: "wp_clasico",
       equippedMarker: "marker_frijol",
+      ...(guestTablas ? { tablas: guestTablas } : {}),
       authProvider: provider,
       createdAt: Date.now(),
       lastLogin: Date.now(),
@@ -418,7 +441,7 @@ export async function loginWithEmail(email: string, password: string): Promise<U
     userData = {
       id: cred.user.uid,
       email: cleanEmail,
-      name: cleanEmail.split("@")[0] || "Jugador",
+      name: (cleanEmail.split("@")[0] || "Jugador").slice(0, 32),
       isVip: false,
       coins: 0,
       owned: [...DEFAULT_OWNED],
@@ -567,11 +590,14 @@ export async function registerWithEmail(
  */
 export function logoutUser(): void {
   try {
-    stopPresenceTracking();
+    stopPresenceTracking()
+      .catch(() => {})
+      .finally(() => {
+        fbSignOut(auth)
+          .then(() => signInAnonymously(auth))
+          .catch(() => {});
+      });
     logoutPurchasesUser().catch(() => {});
-    fbSignOut(auth)
-      .then(() => signInAnonymously(auth))
-      .catch(() => {});
 
     sessionStorage.removeItem("garza:session_active");
     sessionStorage.removeItem("garza:is_guest");

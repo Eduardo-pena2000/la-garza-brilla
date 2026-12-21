@@ -1,4 +1,4 @@
-import { get, ref, set } from "firebase/database";
+import { ref, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPlayerSessionKey, getPublicAppOrigin } from "@/lib/playerIdentity";
@@ -24,8 +24,7 @@ export interface VipInviteToken {
   assignedTablesCount?: number;
   targetUserKey?: string;
   targetName?: string;
-  source?: "share_bar" | "friend_invite";
-  sharedAt?: number;
+  source?: "friend_invite";
 }
 
 export function clampVipTablesCount(value: unknown, fallback = 4): number {
@@ -47,7 +46,7 @@ export function createVipInviteToken(
     assignedTablesCount?: number;
     targetUserKey?: string;
     targetName?: string;
-    source?: "share_bar" | "friend_invite";
+    source?: "friend_invite";
   }
 ): VipInviteToken {
   const assignedCount =
@@ -204,41 +203,4 @@ export function resolveVipAssignedTablesCount(params: {
   }
 
   return null;
-}
-
-export function buildVipInviteSharePayload(params: {
-  roomId: string;
-  roomName: string;
-  token?: string;
-  isScheduled?: boolean;
-  scheduledDate?: string | null;
-  scheduledTime?: string | null;
-  assignedTablesCount?: number;
-  origin?: string;
-}) {
-  const origin = params.origin || getPublicAppOrigin();
-  const tokenQuery = params.token ? `&token=${encodeURIComponent(params.token)}` : "";
-  const url = `${origin}/mesa/${params.roomId}?invite=1${tokenQuery}`;
-  const code = params.roomId.slice(0, 6).toUpperCase();
-  const scheduleText =
-    params.isScheduled && params.scheduledDate
-      ? `Programada para el ${params.scheduledDate} a las ${params.scheduledTime || "20:00"} hrs.`
-      : "¡Partida inmediata lista para comenzar!";
-  const hasAssignedCount =
-    typeof params.assignedTablesCount === "number" &&
-    Number.isFinite(params.assignedTablesCount) &&
-    params.assignedTablesCount >= 1 &&
-    params.assignedTablesCount <= MAX_TABLAS;
-  const count = hasAssignedCount ? clampVipTablesCount(params.assignedTablesCount) : null;
-  const tablesText = count !== null ? ` Jugarás con ${count} ${count === 1 ? "tabla" : "tablas"}.` : "";
-  const text = `👑 ¡Estás invitado a la Sala VIP "${params.roomName}" en Lotería La Garza! ${scheduleText}${tablesText} Este enlace es personal y de un solo uso. Acepta tu invitación aquí:`;
-  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`;
-
-  return {
-    url,
-    code,
-    title: `Invitación Sala VIP: ${params.roomName}`,
-    text,
-    whatsappUrl,
-  };
 }

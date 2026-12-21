@@ -214,14 +214,31 @@ const LOMITO_NAMES: Record<number, string> = {
 
 const EQUIPPED_DECK_KEY = "garza:equipped_deck";
 
+let cachedEquippedDeckSkin: DeckSkinConfig | null = null;
+let deckCacheListenersBound = false;
+
+function invalidateDeckSkinCache() {
+  cachedEquippedDeckSkin = null;
+}
+
+if (typeof window !== "undefined" && !deckCacheListenersBound) {
+  deckCacheListenersBound = true;
+  window.addEventListener("garza:deck-updated", invalidateDeckSkinCache);
+  window.addEventListener("garza:auth-updated", invalidateDeckSkinCache);
+  window.addEventListener("garza:loot-updated", invalidateDeckSkinCache);
+}
+
 export function getEquippedDeckSkin(): DeckSkinConfig {
+  if (cachedEquippedDeckSkin) return cachedEquippedDeckSkin;
   try {
     const storage = isGuestSession() ? sessionStorage : localStorage;
     const raw = storage.getItem(EQUIPPED_DECK_KEY) || (!isGuestSession() ? null : localStorage.getItem(EQUIPPED_DECK_KEY));
     const found = DECK_SKINS.find((d) => d.id === raw);
     if (found && (found.id === "deck_clasica" || isDeckSkinUnlocked(found.id))) {
+      cachedEquippedDeckSkin = found;
       return found;
     }
+    cachedEquippedDeckSkin = DECK_SKINS[0];
     return DECK_SKINS[0];
   } catch {
     return DECK_SKINS[0];
@@ -230,6 +247,7 @@ export function getEquippedDeckSkin(): DeckSkinConfig {
 
 export function setEquippedDeckSkin(id: string): void {
   try {
+    cachedEquippedDeckSkin = null;
     const storage = isGuestSession() ? sessionStorage : localStorage;
     storage.setItem(EQUIPPED_DECK_KEY, id);
     if (!isGuestSession()) {
