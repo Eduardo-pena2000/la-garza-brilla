@@ -31,7 +31,15 @@ import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { ref, push, serverTimestamp, set, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
-import { isMesaExpired, pruneStaleMesas, syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import {
+  clampMaxPlayers,
+  isMesaExpired,
+  pruneStaleMesas,
+  removeMesaResources,
+  syncMesaIndex,
+  VIP_MAX_PLAYERS,
+  VIP_PLAYER_CAP_OPTIONS,
+} from "@/lib/mesaIndex";
 import { parseScheduledTimestamp } from "@/lib/vipInvites";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
@@ -159,7 +167,7 @@ function CrearSalaVipPage() {
     return formatLocalDateISO(tomorrow);
   });
   const [scheduledTime, setScheduledTime] = useState("20:00");
-  const [maxPlayers, setMaxPlayers] = useState(16);
+  const [maxPlayers, setMaxPlayers] = useState<number>(VIP_MAX_PLAYERS);
   const size: Size = "4x4";
   const [perPlayer, setPerPlayer] = useState(4);
   const [roomToDelete, setRoomToDelete] = useState<{ id: string; name: string } | null>(null);
@@ -382,7 +390,7 @@ function CrearSalaVipPage() {
         scheduledDate: isScheduled ? scheduledDate : null,
         scheduledTime: isScheduled ? scheduledTime : null,
         ...(isScheduled && typeof scheduledAt === "number" ? { scheduledAt } : {}),
-        maxPlayers,
+        maxPlayers: clampMaxPlayers(maxPlayers, true),
         whitelistOnly: true,
         registeredPlayers: [],
         inviteTokens: {},
@@ -1000,7 +1008,7 @@ function CrearSalaVipPage() {
                         </span>
                       </div>
                       <div className="grid grid-cols-6 gap-1.5">
-                        {[4, 8, 12, 16, 24, 32].map((num) => (
+                        {VIP_PLAYER_CAP_OPTIONS.map((num) => (
                           <button
                             key={num}
                             type="button"
@@ -1235,7 +1243,7 @@ function CrearSalaVipPage() {
                       <div className="grid grid-cols-3 gap-2 mb-3 text-center">
                         <div className="rounded-xl bg-white/5 p-2 border border-white/5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Capacidad</div>
-                          <div className="text-sm font-black text-white">{room.maxPlayers || 16} máx</div>
+                          <div className="text-sm font-black text-white">{clampMaxPlayers(room.maxPlayers, true)} máx</div>
                         </div>
                         <div className="rounded-xl bg-white/5 p-2 border border-white/5">
                           <div className="text-[10px] font-bold uppercase text-white/50">Invitados</div>

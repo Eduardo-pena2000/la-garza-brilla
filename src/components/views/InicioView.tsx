@@ -26,7 +26,7 @@ import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
 import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
 import { recordLootClaim } from "@/lib/loot";
-import { isMesaEmptyForListing, isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
+import { clampMaxPlayers, isMesaEmptyForListing, isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import {
   CHESTS,
@@ -196,8 +196,8 @@ export function InicioView({
             const ranked = communityList.sort((a: any, b: any) => {
               const aPlayers = typeof a.playersCount === "number" ? a.playersCount : (a.players ? Object.keys(a.players).length : 0);
               const bPlayers = typeof b.playersCount === "number" ? b.playersCount : (b.players ? Object.keys(b.players).length : 0);
-              const aMax = a.maxPlayers || 16;
-              const bMax = b.maxPlayers || 16;
+              const aMax = clampMaxPlayers(a.maxPlayers, false);
+              const bMax = clampMaxPlayers(b.maxPlayers, false);
 
               const aFull = aPlayers >= aMax;
               const bFull = bPlayers >= bMax;
@@ -916,7 +916,8 @@ export function InicioView({
                   ? Object.keys(m.players).length
                   : 0;
               const isLocked = Boolean(m.locked);
-              const isFull = playersCount >= (m.maxPlayers || 16);
+              const maxPlayers = clampMaxPlayers(m.maxPlayers, false);
+              const isFull = playersCount >= maxPlayers;
 
               return (
                 <button
@@ -970,7 +971,7 @@ export function InicioView({
                     <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold ${
                       isFull ? "bg-red-500/20 text-red-300 border border-red-500/30" : "bg-white/10 text-white/80"
                     }`}>
-                      <Users className="size-2.5" /> {playersCount}/{m.maxPlayers || 16} {isFull ? "(Llena)" : ""}
+                      <Users className="size-2.5" /> {playersCount}/{maxPlayers} {isFull ? "(Llena)" : ""}
                     </span>
                   </div>
                 </button>

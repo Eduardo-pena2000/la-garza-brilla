@@ -6,7 +6,7 @@ import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue, query, limitToLast, get } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
-import { isMesaEmptyForListing, pruneStaleMesas } from "@/lib/mesaIndex";
+import { clampMaxPlayers, isMesaEmptyForListing, pruneStaleMesas } from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import { getGameModeLabel } from "@/lib/gameModes";
 import { BrandBackground } from "@/components/BrandBackground";
@@ -220,7 +220,7 @@ function LobbyBrowserPage() {
                         {m.locked && <Lock className="w-4 h-4 text-[color:var(--brand-gold)] shrink-0" />}
                       </span>
                       <span className="flex items-center gap-1 rounded-full bg-[color:var(--brand-cyan)]/20 px-2 py-1 text-[10px] font-bold text-[color:var(--brand-cyan)] shrink-0">
-                        <Users className="size-3" /> {playersCount}/{m.maxPlayers || 16}
+                        <Users className="size-3" /> {playersCount}/{clampMaxPlayers(m.maxPlayers, false)}
                       </span>
                     </div>
                     

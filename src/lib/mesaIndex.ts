@@ -7,6 +7,18 @@ export const ABANDONED_ROOM_TTL_MS = 30 * 60 * 1000;
 export const FINISHED_ROOM_TTL_MS = 15 * 60 * 1000;
 const PUBLIC_EMPTY_LISTING_GRACE_MS = 15 * 1000;
 
+export const PUBLIC_MAX_PLAYERS = 16;
+export const VIP_MAX_PLAYERS = 50;
+export const PUBLIC_PLAYER_CAP_OPTIONS = [4, 8, 12, 16] as const;
+export const VIP_PLAYER_CAP_OPTIONS = [8, 16, 24, 32, 40, 50] as const;
+
+export function clampMaxPlayers(value: unknown, isVip?: boolean): number {
+  const limit = isVip ? VIP_MAX_PLAYERS : PUBLIC_MAX_PLAYERS;
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n) || n < 2) return limit;
+  return Math.max(2, Math.min(limit, Math.round(n)));
+}
+
 export interface MesaIndexRoundSummary {
   roundNum: number;
   title?: string;
@@ -125,7 +137,7 @@ export async function syncMesaIndex(mesa: any): Promise<void> {
       mode: String(mesa.mode || "normal"),
       size: String(mesa.size || "4x4"),
       cost: Number(mesa.cost ?? 0),
-      maxPlayers: Number(mesa.maxPlayers || 16),
+      maxPlayers: clampMaxPlayers(mesa.maxPlayers, Boolean(mesa.isVip)),
       locked: Boolean(mesa.locked),
       host: String(mesa.host || "Anfitrión"),
       ...(mesa.hostKey ? { hostKey: String(mesa.hostKey) } : {}),

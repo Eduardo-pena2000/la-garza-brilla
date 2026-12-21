@@ -26,7 +26,12 @@ import { ref, push, serverTimestamp, set } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
 import { ensureAuthReady, getCurrentUser } from "@/lib/auth";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
-import { syncMesaIndex } from "@/lib/mesaIndex";
+import {
+  clampMaxPlayers,
+  PUBLIC_MAX_PLAYERS,
+  PUBLIC_PLAYER_CAP_OPTIONS,
+  syncMesaIndex,
+} from "@/lib/mesaIndex";
 import { hashRoomPassword } from "@/lib/security";
 import { loadTablas, MAX_TABLAS, randomCards, saveTablas, type Mode, type Size, type Tabla } from "@/lib/tablas";
 
@@ -61,7 +66,7 @@ function AbrirMesaPage() {
   const [size, setSize] = useState<Size>("4x4");
   const [perPlayer, setPerPlayer] = useState(2);
   const [cost, setCost] = useState(10);
-  const [maxPlayers, setMaxPlayers] = useState(16);
+  const [maxPlayers, setMaxPlayers] = useState<number>(PUBLIC_MAX_PLAYERS);
   const [locked, setLocked] = useState(false);
   const [password, setPassword] = useState("");
   const [showPwd, setShowPwd] = useState(false);
@@ -157,7 +162,7 @@ function AbrirMesaPage() {
         mode,
         size,
         perPlayer: MAX_TABLAS,
-        maxPlayers,
+        maxPlayers: clampMaxPlayers(maxPlayers, false),
         cost,
         locked,
         password: hashedPassword,
@@ -549,8 +554,8 @@ function StepAccess({
             {maxPlayers} jugadores
           </span>
         </div>
-        <div className="grid grid-cols-6 gap-1.5">
-          {[4, 8, 12, 16, 24, 32].map((num) => (
+        <div className="grid grid-cols-4 gap-2">
+          {PUBLIC_PLAYER_CAP_OPTIONS.map((num) => (
             <button
               key={num}
               type="button"

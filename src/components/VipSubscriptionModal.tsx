@@ -147,8 +147,8 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
     },
     {
       icon: Users,
-      title: "Registro de Jugadores (Whitelist)",
-      desc: "Pre-registra a tus amigos o invitados especiales y limita el acceso solo a los autorizados.",
+      title: "Salas VIP hasta 50 Jugadores",
+      desc: "Invita hasta 50 jugadores por sala VIP (frente a 16 en salas públicas) con acceso exclusivo para tus invitados.",
       color: "text-blue-400",
       bg: "bg-blue-400/10",
       border: "border-blue-400/30",

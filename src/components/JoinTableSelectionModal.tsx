@@ -7,6 +7,7 @@ import { database } from "@/lib/firebase";
 import { getThemedCard } from "@/lib/deckSkins";
 import { soundManager } from "@/lib/soundManager";
 import { getPlayerSessionKey, resolveRoomIdentity } from "@/lib/playerIdentity";
+import { clampMaxPlayers } from "@/lib/mesaIndex";
 import { patchMesaIndex } from "@/lib/mesaIndex";
 import { getLocalCoins } from "@/lib/economy";
 import { getCurrentUser } from "@/lib/auth";
@@ -111,7 +112,7 @@ export function JoinTableSelectionModal({
   const playerKey = identity?.playerKey || getPlayerSessionKey(mesa?.id);
   const currentPlayersObj = (mesa?.players || {}) as Record<string, any>;
   const activePlayerCount = Object.keys(currentPlayersObj).length;
-  const maxPlayers = mesa?.maxPlayers || 16;
+  const maxPlayers = clampMaxPlayers(mesa?.maxPlayers, Boolean(mesa?.isVip));
   const isRoomFull = Boolean(
     mesa && !mesa.isVip && activePlayerCount >= maxPlayers && !currentPlayersObj[playerKey]
   );

@@ -3,7 +3,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { database } from "@/lib/firebase";
 import { onValue, ref, update, remove, onDisconnect, set, runTransaction, get } from "firebase/database";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
-import { attachMesaPresence, extractRegisteredIds, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import {
+  attachMesaPresence,
+  clampMaxPlayers,
+  extractRegisteredIds,
+  isMesaExpired,
+  patchMesaIndex,
+  removeMesaResources,
+} from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import {
   ArrowLeft,
@@ -305,8 +312,11 @@ function MesaPage() {
   const needsPrivatePassword = Boolean(
     mesa && !mesa.isVip && mesa.locked && mesa.password && !isHostInLobby && !alreadyInPlayers && !unlockedPrivateRoom && !verifiedFriendInvite
   );
+  const effectiveMaxPlayers = mesa
+    ? clampMaxPlayers(mesa.maxPlayers, Boolean(mesa.isVip))
+    : 16;
   const isRoomFull = Boolean(
-    mesa && !mesa.isVip && !isHostInLobby && !alreadyInPlayers && playersList.length >= (mesa.maxPlayers || 16)
+    mesa && !mesa.isVip && !isHostInLobby && !alreadyInPlayers && playersList.length >= effectiveMaxPlayers
   );
 
   // Live 1s clock only when VIP room has a future scheduled countdown
@@ -790,7 +800,7 @@ function MesaPage() {
       return;
     }
 
-    const maxCap = mesa.maxPlayers || 16;
+    const maxCap = clampMaxPlayers(mesa.maxPlayers, true);
     const isAlreadyInReg = normalizedRegistered.some((p) => p.email?.toLowerCase() === myEmail);
     if (normalizedRegistered.length + 1 >= maxCap && !isAlreadyInReg) {
       setInviteError(`Esta Sala VIP ya alcanzó su capacidad máxima (${maxCap} jugadores).`);
@@ -818,7 +828,7 @@ function MesaPage() {
         const alreadyIdx = currentReg.findIndex(
           (p) => (myEmail && p.email?.toLowerCase() === myEmail) || p.id === myPlayerKey
         );
-        const cap = Number(current.maxPlayers) || 16;
+        const cap = clampMaxPlayers(current.maxPlayers, Boolean(current.isVip));
         if (alreadyIdx < 0 && currentReg.length + 1 >= cap) {
           txRejectReason = "full";
           return;
@@ -1313,7 +1323,7 @@ function MesaPage() {
             </div>
             <h1 className="text-xl font-black text-white">Sala llena</h1>
             <p className="text-xs text-white/70">
-              La sala <strong>{mesa.name}</strong> ya alcanzó su capacidad máxima ({playersList.length}/{mesa.maxPlayers || 16} jugadores).
+              La sala <strong>{mesa.name}</strong> ya alcanzó su capacidad máxima ({playersList.length}/{effectiveMaxPlayers} jugadores).
             </p>
             <button
               type="button"
@@ -1960,7 +1970,7 @@ function MesaPage() {
               </h2>
             </div>
             <span className="text-xs text-white/50 font-bold">
-              {playersList.length}/{mesa.maxPlayers || 16}
+              {playersList.length}/{effectiveMaxPlayers}
             </span>
           </div>
           <div className="space-y-2">
