@@ -6,7 +6,7 @@ import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue, query, limitToLast, get } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
-import { pruneStaleMesas } from "@/lib/mesaIndex";
+import { isMesaEmptyForListing, pruneStaleMesas } from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import { getGameModeLabel } from "@/lib/gameModes";
 import { BrandBackground } from "@/components/BrandBackground";
@@ -61,9 +61,7 @@ function LobbyBrowserPage() {
                 if (!m || !m.id || !m.name || !m.host || !m.size || !m.createdAt) return false;
                 if (m.status === "terminada") return false;
                 if (m.isVip || m.mode === "VIP" || m.isScheduled || m.status === "programada") return false;
-                if (now - m.createdAt > 4 * 3600 * 1000) return false;
-                const pCount = typeof m.playersCount === "number" ? m.playersCount : (m.players ? Object.keys(m.players).length : 0);
-                if (pCount === 0) return false;
+                if (isMesaEmptyForListing(m, now)) return false;
                 return m.status === "abierta" || m.status === "en-juego";
               })
               .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0));

@@ -22,7 +22,7 @@ import { BrandBackground } from "@/components/BrandBackground";
 import { PapelPicado } from "@/components/Fiesta";
 import { MiniBoardIllustration } from "@/components/MiniBoardIllustration";
 import { getThemedCard } from "@/lib/deckSkins";
-import { ref, push, set } from "firebase/database";
+import { ref, push, serverTimestamp, set } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
 import { ensureAuthReady, getCurrentUser } from "@/lib/auth";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
@@ -149,6 +149,8 @@ function AbrirMesaPage() {
       const hostEmail = currentUser?.email ? currentUser.email.trim().toLowerCase() : null;
       const hostKey = getPlayerSessionKey();
       const hashedPassword = locked && password.trim() ? await hashRoomPassword(mesaId, password) : "";
+      const createdAt = Date.now();
+      const online = { [hostKey]: true };
       const mesa = {
         id: mesaId,
         name: name.trim(),
@@ -175,9 +177,11 @@ function AbrirMesaPage() {
             ready: true,
           },
         },
+        online,
         status: "abierta" as const,
         prizePool: 0,
-        createdAt: Date.now(),
+        createdAt,
+        lastActivityAt: serverTimestamp(),
       };
 
       await set(newMesaRef, mesa);

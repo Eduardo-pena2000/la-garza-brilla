@@ -26,7 +26,7 @@ import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
 import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
 import { recordLootClaim } from "@/lib/loot";
-import { pruneStaleMesas } from "@/lib/mesaIndex";
+import { isMesaEmptyForListing, isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import {
   CHESTS,
@@ -188,10 +188,8 @@ export function InicioView({
             const now = Date.now();
             const communityList = Object.values(data).filter((m: any) => {
               if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
-              if (m.createdAt && now - m.createdAt > 3 * 3600 * 1000) return false;
-              const pCount = typeof m.playersCount === "number" ? m.playersCount : (m.players ? Object.keys(m.players).length : 0);
-              if (pCount === 0) return false;
               if (m.isVip || m.mode === "VIP" || m.isScheduled) return false;
+              if (isMesaEmptyForListing(m, now)) return false;
               return m.status === "abierta" || m.status === "en-juego";
             });
 
@@ -231,6 +229,7 @@ export function InicioView({
             setMyVipMatches([]);
             return;
           }
+          pruneStaleMesas(data, 5);
           const now = Date.now();
           const currentUser = getCurrentUser();
           const userEmail = (currentUser?.email || "").trim().toLowerCase();
@@ -239,6 +238,7 @@ export function InicioView({
 
           Object.values(data).forEach((m: any) => {
             if (!m || !m.id || !m.isVip) return;
+            if (isMesaExpired(m, now)) return;
             const roundsArr = Array.isArray(m.roundsSummary)
               ? m.roundsSummary
               : Array.isArray(m.rounds)
@@ -255,8 +255,6 @@ export function InicioView({
             if (!matched) return;
 
             const targetTs = m.isScheduled ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime) : null;
-            if (m.isScheduled && targetTs && targetTs < now - 6 * 3600 * 1000) return;
-            if (!m.isScheduled && m.createdAt && now - m.createdAt > 24 * 3600 * 1000) return;
 
             vipList.push({
               id: m.id,

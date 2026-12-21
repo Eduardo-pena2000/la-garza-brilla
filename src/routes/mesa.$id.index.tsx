@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { database } from "@/lib/firebase";
 import { onValue, ref, update, remove, onDisconnect, set, runTransaction, get } from "firebase/database";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
-import { extractRegisteredIds, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { attachMesaPresence, extractRegisteredIds, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { verifyRoomPassword } from "@/lib/security";
 import {
   ArrowLeft,
@@ -133,6 +133,9 @@ interface Mesa {
   rounds?: VipRound[];
   currentRound?: number;
   deck?: number[];
+  online?: Record<string, boolean>;
+  lastActivityAt?: number;
+  scheduledAt?: number | null;
   drawnIdx?: number;
   winner?: any;
   serverPaused?: boolean;
@@ -200,6 +203,7 @@ function MesaPage() {
   const tablasRef = useRef<Tabla[]>(tablas);
   tablasRef.current = tablas;
   const [loading, setLoading] = useState(true);
+  const [roomExpired, setRoomExpired] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [copied, setCopied] = useState(false);
@@ -401,9 +405,22 @@ function MesaPage() {
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
-            if (!data.players) data.players = {};
-            setMesa(data as Mesa);
+            if (isMesaExpired(data)) {
+              void removeMesaResources(id);
+              if (search.inviteId) {
+                void dismissRoomInvite(search.inviteId);
+              }
+              setRoomExpired(true);
+              setMesa(null);
+            } else {
+              if (!data.players) data.players = {};
+              setRoomExpired(false);
+              setMesa(data as Mesa);
+            }
           } else {
+            if (search.inviteId) {
+              void dismissRoomInvite(search.inviteId);
+            }
             setMesa(null);
           }
           setLoadError(null);
@@ -439,6 +456,21 @@ function MesaPage() {
   const isGameAlreadyActiveInLobby = Boolean(
     mesa?.status === "en-juego" && (mesa?.drawnIdx ?? -1) >= 0 && !mesa?.winner
   );
+
+  const shouldTrackLobbyPresence = Boolean(
+    id &&
+      myPlayerKey &&
+      mesa?.id &&
+      !roomExpired &&
+      !needsPrivatePassword &&
+      !isRoomFull &&
+      (inviteState === "in_lobby" || isHostInLobby)
+  );
+
+  useEffect(() => {
+    if (!shouldTrackLobbyPresence) return;
+    return attachMesaPresence(id, myPlayerKey);
+  }, [shouldTrackLobbyPresence, id, myPlayerKey]);
 
   // Register player in room (only when inside the lobby and authorized)
   useEffect(() => {
@@ -1144,8 +1176,14 @@ function MesaPage() {
           <div className="grid h-16 w-16 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/15">
             <LayoutGrid className="h-7 w-7 text-white/70" />
           </div>
-          <h1 className="mt-4 text-xl font-extrabold text-white">Mesa no encontrada</h1>
-          <p className="mt-2 text-sm text-white/70">Es posible que haya sido eliminada.</p>
+          <h1 className="mt-4 text-xl font-extrabold text-white">
+            {roomExpired ? "Sala cerrada por inactividad" : "Mesa no encontrada"}
+          </h1>
+          <p className="mt-2 text-sm text-white/70">
+            {roomExpired
+              ? "Esta partida permaneció más de 30 minutos sin anfitrión ni jugadores y se eliminó automáticamente."
+              : "Es posible que haya sido eliminada."}
+          </p>
           <Link
             to="/menu"
             className="mt-6 inline-flex h-12 items-center justify-center rounded-full px-6 text-sm font-bold text-white shadow-[var(--shadow-card)] ring-1 ring-white/25"

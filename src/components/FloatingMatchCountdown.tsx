@@ -4,6 +4,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ref, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
+import { isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
 import {
   isUserPartOfVipMesa,
   parseScheduledTimestamp,
@@ -73,11 +74,13 @@ export function FloatingMatchCountdown() {
             return;
           }
 
+          pruneStaleMesas(data, 5);
           const activeList: ScheduledMatch[] = [];
           const nowMs = Date.now();
 
           Object.values(data).forEach((m: any) => {
             if (!m || !m.id || !m.name) return;
+            if (isMesaExpired(m, nowMs)) return;
             const roundsArr = Array.isArray(m.roundsSummary)
               ? m.roundsSummary
               : Array.isArray(m.rounds)
@@ -96,12 +99,6 @@ export function FloatingMatchCountdown() {
             const target = m.isScheduled
               ? parseScheduledTimestamp(m.scheduledDate, m.scheduledTime)
               : nowMs;
-
-            if (m.isScheduled) {
-              if (!target || target < nowMs - 6 * 3600 * 1000) return;
-            } else if (m.createdAt && nowMs - m.createdAt > 24 * 3600 * 1000) {
-              return;
-            }
 
             const { matched, isHost, playerRecord } = isUserPartOfVipMesa(m, userEmail, userName);
             if (matched) {

@@ -28,10 +28,11 @@ import {
 } from "lucide-react";
 import { BrandBackground } from "@/components/BrandBackground";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
-import { ref, push, set, onValue, query, orderByChild, equalTo } from "firebase/database";
+import { ref, push, serverTimestamp, set, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
-import { syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { isMesaExpired, pruneStaleMesas, syncMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { parseScheduledTimestamp } from "@/lib/vipInvites";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { ensureTablasForCount } from "@/lib/tablas";
@@ -231,6 +232,8 @@ function CrearSalaVipPage() {
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
+            pruneStaleMesas(data, 5);
+            const now = Date.now();
             const myKey = getPlayerSessionKey();
             const hostEmailKey = hostEmail ? encodeEmailKey(hostEmail) : "";
             const list = Object.values(data)
@@ -238,6 +241,7 @@ function CrearSalaVipPage() {
                 (m: any) =>
                   m &&
                   m.isVip &&
+                  !isMesaExpired(m, now) &&
                   ((hostEmail && m.hostEmail && String(m.hostEmail).trim().toLowerCase() === hostEmail) ||
                     (hostEmailKey && m.hostEmailKey === hostEmailKey) ||
                     (myKey && m.hostKey === myKey))
@@ -359,6 +363,10 @@ function CrearSalaVipPage() {
       const hostKey = getPlayerSessionKey();
       const hostDeviceId = getDeviceId();
 
+      const createdAt = Date.now();
+      const scheduledAt = isScheduled
+        ? parseScheduledTimestamp(scheduledDate, scheduledTime)
+        : null;
       const vipMesaData = {
         id: mesaId,
         name: roomName.trim().slice(0, 80),
@@ -373,6 +381,7 @@ function CrearSalaVipPage() {
         isScheduled,
         scheduledDate: isScheduled ? scheduledDate : null,
         scheduledTime: isScheduled ? scheduledTime : null,
+        ...(isScheduled && typeof scheduledAt === "number" ? { scheduledAt } : {}),
         maxPlayers,
         whitelistOnly: true,
         registeredPlayers: [],
@@ -399,8 +408,10 @@ function CrearSalaVipPage() {
             isVip: true,
           },
         },
+        online: { [hostKey]: true },
         prizePool: 0,
-        createdAt: Date.now(),
+        createdAt,
+        lastActivityAt: serverTimestamp(),
       };
 
       await set(targetMesaRef, vipMesaData);

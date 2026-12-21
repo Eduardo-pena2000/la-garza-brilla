@@ -25,7 +25,7 @@ import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { claimPendingPayouts, getLocalCoins, grantCoins, queuePendingPayout, spendCoins } from "@/lib/economy";
 import { setPresenceActivity } from "@/lib/friends";
-import { patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { attachMesaPresence, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
   ensureTablasForCount,
@@ -106,6 +106,9 @@ interface Mesa {
   hostLeft?: boolean;
   roundPaidPlayers?: Record<string, number>;
   introStartedAt?: number;
+  online?: Record<string, boolean>;
+  lastActivityAt?: number;
+  scheduledAt?: number | null;
   vipTieBreak?: {
     drawnIdx: number;
     openedAt: number;
@@ -424,6 +427,7 @@ function JugarPage() {
   const [draftTablasCount, setDraftTablasCount] = useState<number>(1);
   const [draftSelectedTablaIds, setDraftSelectedTablaIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [roomExpired, setRoomExpired] = useState(false);
   const [won, setWon] = useState(false);
   const [winDismissed, setWinDismissed] = useState(false);
   const [roundPaid, setRoundPaid] = useState(false);
@@ -658,6 +662,14 @@ function JugarPage() {
         (snapshot) => {
           const data = snapshot.val();
           if (data) {
+            if (isMesaExpired(data)) {
+              void removeMesaResources(id);
+              setRoomExpired(true);
+              setMesa(null);
+              setLoading(false);
+              return;
+            }
+            setRoomExpired(false);
             setMesa(data as Mesa);
 
             // Initialize boards from user's chosen tablas (localStorage first, then mesa_boards/, then 1 created tabla)
@@ -896,6 +908,11 @@ function JugarPage() {
   const initialVisualPrefsRef = useRef({ marker: settings.marker, deckSkinId: deckSkin.id });
   initialVisualPrefsRef.current = { marker: settings.marker, deckSkinId: deckSkin.id };
   const hasMesa = Boolean(mesa);
+
+  useEffect(() => {
+    if (!id || !playerKey || !hasMesa || !isVipAuthorized || roomExpired) return;
+    return attachMesaPresence(id, playerKey);
+  }, [id, playerKey, hasMesa, isVipAuthorized, roomExpired]);
   const intentionalExitRef = useRef(false);
   const unmountMetaRef = useRef({ id, playerKey, isHost, isSpectator });
   unmountMetaRef.current = { id, playerKey, isHost, isSpectator };
@@ -2422,9 +2439,13 @@ function JugarPage() {
       <BrandBackground vipRoom={Boolean(mesa?.isVip)}>
         <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
           <LayoutGrid className="w-16 h-16 text-white/50 mb-4" />
-          <h2 className="text-2xl font-black text-white mb-2">Tablas no disponibles</h2>
+          <h2 className="text-2xl font-black text-white mb-2">
+            {roomExpired ? "Sala cerrada por inactividad" : !mesa ? "Mesa no encontrada" : "Tablas no disponibles"}
+          </h2>
           <p className="text-white/70 mb-8 max-w-sm">
-            {!mesa 
+            {roomExpired
+              ? "Esta partida permaneció más de 30 minutos sin anfitrión ni jugadores y se eliminó automáticamente."
+              : !mesa
               ? "No se pudo cargar la mesa."
               : `No tienes tablas guardadas del tamaño requerido (${mesa.size}). Ve al menú principal y crea una.`}
           </p>
