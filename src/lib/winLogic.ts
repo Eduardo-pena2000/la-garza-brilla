@@ -181,15 +181,38 @@ export function findBestWinningTabla(
 
 /**
  * Resuelve empates en Salas VIP sumando los números de las cartas de la línea ganadora.
- * Gana quien tenga la suma más alta (desempate secundario: carta mayor individual).
+ * Si solo hay 1 jugador ganador (sin empate), devuelve `summary: null` sin calcular ni mostrar puntos.
+ * Si hay 2+ jugadores distintos empatados, gana quien tenga la suma más alta (desempate secundario: carta mayor individual).
  */
 export function resolveVipTieBreak(
   claims: VipWinClaim[]
-): { winner: VipWinClaim; summary: VipTieBreakSummary } | null {
+): { winner: VipWinClaim; summary: VipTieBreakSummary | null } | null {
   const valid = claims.filter((c) => c && c.playerKey && Array.isArray(c.winningCards));
   if (valid.length === 0) return null;
 
-  const sorted = [...valid].sort((a, b) => {
+  // Deduplicate by playerKey so one user can never tie against themselves
+  const byPlayer = new Map<string, VipWinClaim>();
+  for (const claim of valid) {
+    const existing = byPlayer.get(claim.playerKey);
+    if (
+      !existing ||
+      Number(claim.winningSum || 0) > Number(existing.winningSum || 0) ||
+      (Number(claim.winningSum || 0) === Number(existing.winningSum || 0) &&
+        maxCard(claim.winningCards) > maxCard(existing.winningCards))
+    ) {
+      byPlayer.set(claim.playerKey, claim);
+    }
+  }
+
+  const uniqueClaims = Array.from(byPlayer.values());
+  if (uniqueClaims.length === 1) {
+    return {
+      winner: uniqueClaims[0],
+      summary: null,
+    };
+  }
+
+  const sorted = [...uniqueClaims].sort((a, b) => {
     const sumDiff = Number(b.winningSum || 0) - Number(a.winningSum || 0);
     if (sumDiff !== 0) return sumDiff;
     const maxDiff = maxCard(b.winningCards) - maxCard(a.winningCards);
@@ -203,7 +226,7 @@ export function resolveVipTieBreak(
   return {
     winner: best,
     summary: {
-      hadTie: sorted.length > 1,
+      hadTie: true,
       winningCards: best.winningCards,
       winningSum: best.winningSum,
       patternLabel: best.patternLabel,

@@ -44,7 +44,7 @@ import {
 import { parseScheduledTimestamp } from "@/lib/vipInvites";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { ensureTablasForCount, type Mode, type Size } from "@/lib/tablas";
+import { pickExistingTablas, type Mode, type Size } from "@/lib/tablas";
 import { GAME_MODE_LIST as MODES } from "@/lib/gameModes";
 
 function formatLocalDateISO(d: Date): string {
@@ -354,6 +354,14 @@ function CrearSalaVipPage() {
       return;
     }
 
+    const hostPick = pickExistingTablas(size, perPlayer);
+    if (!hostPick.hasEnough) {
+      setFormError(
+        `Necesitas tener al menos ${perPlayer} ${perPlayer === 1 ? "tabla" : "tablas"} ${size} creadas en Mis Tablas para abrir esta sala (tienes ${hostPick.matching.length}).`
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       await ensureAuthReady();
@@ -417,7 +425,7 @@ function CrearSalaVipPage() {
       await syncMesaIndex(vipMesaData);
 
       // Prepare host's matching tablas up to perPlayer so mesa_boards is ready immediately
-      const { selected: hostSelected } = ensureTablasForCount(size, perPlayer);
+      const { selected: hostSelected } = pickExistingTablas(size, perPlayer);
       await set(ref(database, `mesa_boards/${mesaId}/${hostKey}`), {
         tablas: hostSelected,
         updatedAt: Date.now(),

@@ -1,13 +1,49 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { lazy, Suspense, useRef, useState, useEffect, useCallback } from "react";
+import { lazy, Suspense, useRef, useState, useEffect, useCallback, type ComponentType } from "react";
 import { Home, Gamepad2, ShoppingCart, Layers, User } from "lucide-react";
 import { InicioView } from "@/components/views/InicioView";
 import { getCurrentUser } from "@/lib/auth";
 
-const JugarView = lazy(() => import("@/components/views/JugarView").then((m) => ({ default: m.JugarView })));
-const TablasView = lazy(() => import("@/components/views/TablasView").then((m) => ({ default: m.TablasView })));
-const TiendaView = lazy(() => import("@/components/views/TiendaView").then((m) => ({ default: m.TiendaView })));
-const PerfilView = lazy(() => import("@/components/views/PerfilView").then((m) => ({ default: m.PerfilView })));
+function lazyWithRetry<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      if (typeof window !== "undefined") {
+        sessionStorage.removeItem("garza:chunk_reloaded");
+      }
+      return mod;
+    } catch (err) {
+      if (typeof window !== "undefined" && !sessionStorage.getItem("garza:chunk_reloaded")) {
+        sessionStorage.setItem("garza:chunk_reloaded", "1");
+        window.location.reload();
+        return new Promise<{ default: T }>(() => {});
+      }
+      throw err;
+    }
+  });
+}
+
+const JugarView = lazyWithRetry(() => import("@/components/views/JugarView").then((m) => ({ default: m.JugarView })));
+const TablasView = lazyWithRetry(() => import("@/components/views/TablasView").then((m) => ({ default: m.TablasView })));
+const TiendaView = lazyWithRetry(() => import("@/components/views/TiendaView").then((m) => ({ default: m.TiendaView })));
+const PerfilView = lazyWithRetry(() => import("@/components/views/PerfilView").then((m) => ({ default: m.PerfilView })));
+
+type MenuTabName = "inicio" | "jugar" | "tablas" | "tienda" | "perfil";
+const TAB_INDEX: Record<MenuTabName, number> = {
+  inicio: 0,
+  jugar: 1,
+  tablas: 2,
+  tienda: 3,
+  perfil: 4,
+};
+
+type MenuSearch = {
+  tab?: MenuTabName;
+  needTablas?: number;
+  returnTo?: string;
+};
 
 function TabLoadingFallback() {
   return (
@@ -18,6 +54,15 @@ function TabLoadingFallback() {
 }
 
 export const Route = createFileRoute("/menu")({
+  validateSearch: (search: Record<string, unknown>): MenuSearch => {
+    const rawTab = typeof search.tab === "string" ? search.tab.toLowerCase() : "";
+    const tab = rawTab in TAB_INDEX ? (rawTab as MenuTabName) : undefined;
+    const rawNeed = Number(search.needTablas);
+    const needTablas = Number.isFinite(rawNeed) && rawNeed > 0 ? Math.min(20, Math.round(rawNeed)) : undefined;
+    const rawReturn = typeof search.returnTo === "string" ? search.returnTo : undefined;
+    const returnTo = rawReturn && rawReturn.startsWith("/") && !rawReturn.startsWith("//") ? rawReturn : undefined;
+    return { tab, needTablas, returnTo };
+  },
   head: () => ({
     meta: [
       { title: "Menú — Lotería La Garza" },
@@ -29,9 +74,16 @@ export const Route = createFileRoute("/menu")({
 
 function MainTabsLayout() {
   const navigate = useNavigate();
+  const search = Route.useSearch();
+  const initialIndex = search.tab ? (TAB_INDEX[search.tab as MenuTabName] ?? 0) : 0;
   const containerRef = useRef<HTMLDivElement>(null);
-  const [activeTab, setActiveTab] = useState(0); // 0: Inicio, 1: Jugar, 2: Barajas, 3: Tienda, 4: Perfil
-  const [mountedTabs, setMountedTabs] = useState<number[]>([0]);
+  const [activeTab, setActiveTab] = useState(initialIndex); // 0: Inicio, 1: Jugar, 2: Barajas, 3: Tienda, 4: Perfil
+  const [mountedTabs, setMountedTabs] = useState<number[]>(() => {
+    const init = new Set<number>([0, initialIndex]);
+    if (initialIndex - 1 >= 0) init.add(initialIndex - 1);
+    if (initialIndex + 1 <= 4) init.add(initialIndex + 1);
+    return Array.from(init);
+  });
 
   const markTabMounted = useCallback((index: number) => {
     setMountedTabs((prev) => {
@@ -42,6 +94,21 @@ function MainTabsLayout() {
       return next.size === prev.length ? prev : Array.from(next);
     });
   }, []);
+
+  useEffect(() => {
+    if (!search.tab) return;
+    const target = TAB_INDEX[search.tab as MenuTabName] ?? 0;
+    setActiveTab(target);
+    markTabMounted(target);
+    const timer = setTimeout(() => {
+      if (!containerRef.current) return;
+      containerRef.current.scrollTo({
+        left: containerRef.current.clientWidth * target,
+        behavior: "auto",
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [search.tab, markTabMounted]);
 
   useEffect(() => {
     const user = getCurrentUser();
@@ -120,6 +187,16 @@ function MainTabsLayout() {
               <TablasView
                 onBack={() => scrollToTab(0)}
                 navigateToMenu={() => scrollToTab(0)}
+                requiredTablas={search.needTablas}
+                onReturnToVip={
+                  search.returnTo
+                    ? () => {
+                        const [pathname, qs] = search.returnTo!.split("?");
+                        const searchObj = qs ? Object.fromEntries(new URLSearchParams(qs)) : undefined;
+                        navigate({ to: pathname as any, ...(searchObj ? { search: searchObj as any } : {}) });
+                      }
+                    : undefined
+                }
               />
             </Suspense>
           )}

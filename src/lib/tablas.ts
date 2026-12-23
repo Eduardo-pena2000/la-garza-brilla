@@ -15,12 +15,30 @@ export interface Tabla {
 export const TABLAS_KEY = "garza:tablas";
 export const MAX_TABLAS = 8;
 
+function isValidTabla(item: unknown): item is Tabla {
+  if (!item || typeof item !== "object") return false;
+  const candidate = item as Partial<Tabla>;
+  return (
+    typeof candidate.id === "string" &&
+    candidate.id.length > 0 &&
+    (candidate.size === "4x4" || candidate.size === "5x5") &&
+    Array.isArray(candidate.cards) &&
+    candidate.cards.length > 0 &&
+    candidate.cards.every((c) => typeof c === "number" && Number.isFinite(c))
+  );
+}
+
 export function loadTablas(): Tabla[] {
   try {
     const raw = localStorage.getItem(TABLAS_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as Tabla[];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed: unknown = JSON.parse(raw);
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === "object"
+        ? Object.values(parsed as Record<string, unknown>)
+        : [];
+    return list.filter(isValidTabla);
   } catch {
     return [];
   }
@@ -60,14 +78,14 @@ export function randomCards(size: Size): number[] {
 }
 
 /**
- * Ensures the user has at least `requiredCount` boards matching `size`,
- * preferring `preferredIds`, auto-generating and persisting any missing boards.
+ * Selects up to `requiredCount` existing boards matching `size`, preferring
+ * `preferredIds`. Never auto-creates missing boards.
  */
-export function ensureTablasForCount(
+export function pickExistingTablas(
   size: Size,
   requiredCount: number,
   preferredIds?: string[]
-): { allTablas: Tabla[]; selected: Tabla[]; createdAny: boolean } {
+): { allTablas: Tabla[]; matching: Tabla[]; selected: Tabla[]; hasEnough: boolean; missing: number } {
   const count = Math.max(1, Math.min(MAX_TABLAS, Math.round(requiredCount) || 1));
   const allTablas = loadTablas();
   const matching = allTablas.filter((t) => t.size === size);
@@ -93,30 +111,12 @@ export function ensureTablasForCount(
     }
   }
 
-  let createdAny = false;
-  const updatedAll = [...allTablas];
-  while (selected.length < count) {
-    createdAny = true;
-    const created: Tabla = {
-      id:
-        typeof crypto !== "undefined" && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-      size,
-      cards: randomCards(size),
-      createdAt: Date.now(),
-    };
-    selected.push(created);
-    updatedAll.unshift(created);
-  }
-
-  if (createdAny) {
-    saveTablas(updatedAll);
-  }
-
+  const missing = Math.max(0, count - matching.length);
   return {
-    allTablas: updatedAll,
+    allTablas,
+    matching,
     selected: selected.slice(0, count),
-    createdAny,
+    hasEnough: matching.length >= count,
+    missing,
   };
 }

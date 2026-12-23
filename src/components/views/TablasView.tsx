@@ -1,12 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { DECK } from "@/lib/deck";
-import { getThemedCard } from "@/lib/deckSkins";
 import { Plus, Trash2, CheckCircle, LayoutGrid, X, Pencil, ArrowLeft, Sparkles, Pointer, ChevronRight } from "lucide-react";
 import { createPortal } from "react-dom";
 import { CardTile, TablaPreview } from "@/components/TablaPreview";
 import { loadTablas, saveTablas, randomCards, type Tabla } from "@/lib/tablas";
 
-export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, navigateToMenu?: () => void }) {
+export function TablasView({
+  onBack,
+  navigateToMenu,
+  requiredTablas,
+  onReturnToVip,
+}: {
+  onBack?: () => void;
+  navigateToMenu?: () => void;
+  requiredTablas?: number;
+  onReturnToVip?: () => void;
+}) {
   const [tablas, setTablas] = useState<Tabla[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [creationMode, setCreationMode] = useState<"none" | "choose" | "custom">("none");
@@ -15,7 +24,14 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
   const isTutorial = tablas.length === 0;
 
   useEffect(() => {
-    setTablas(loadTablas());
+    const sync = () => setTablas(loadTablas());
+    sync();
+    window.addEventListener("garza:tablas-updated", sync);
+    window.addEventListener("garza:auth-updated", sync);
+    return () => {
+      window.removeEventListener("garza:tablas-updated", sync);
+      window.removeEventListener("garza:auth-updated", sync);
+    };
   }, []);
 
   const filtered = useMemo(
@@ -40,7 +56,7 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
         localStorage.setItem("garza:onboarding_roulette_pending", "true");
         window.dispatchEvent(new Event("garza:roulette-updated"));
       } catch {}
-      if (navigateToMenu) {
+      if (navigateToMenu && !(requiredTablas && requiredTablas > 1)) {
         setTimeout(() => navigateToMenu(), 100);
       }
     }
@@ -95,6 +111,40 @@ export function TablasView({ onBack, navigateToMenu }: { onBack?: () => void, na
         </header>
 
         <main className={`relative ${isTutorial ? "z-40" : "z-10"} mx-auto w-full max-w-md px-4 pb-8 pt-5`}>
+          {requiredTablas && requiredTablas > 0 && (
+            <div
+              className={`mb-4 rounded-2xl p-4 border backdrop-blur ${
+                filtered.length >= requiredTablas
+                  ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-100"
+                  : "bg-amber-500/15 border-amber-400/40 text-amber-100"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-black uppercase tracking-wider">
+                    {filtered.length >= requiredTablas
+                      ? "¡Listo para entrar a tu Sala VIP!"
+                      : `Necesitas ${requiredTablas} tablas para entrar`}
+                  </div>
+                  <div className="text-[11px] opacity-85 mt-0.5">
+                    {filtered.length >= requiredTablas
+                      ? `Ya tienes ${filtered.length} tablas creadas.`
+                      : `Llevas ${filtered.length} de ${requiredTablas} · Te ${requiredTablas - filtered.length === 1 ? "falta 1 tabla" : `faltan ${requiredTablas - filtered.length} tablas`}.`}
+                  </div>
+                </div>
+                {filtered.length >= requiredTablas && onReturnToVip && (
+                  <button
+                    type="button"
+                    onClick={onReturnToVip}
+                    className="shrink-0 rounded-xl bg-emerald-500 px-3 py-2 text-[11px] font-black uppercase tracking-wider text-slate-950 shadow-lg hover:bg-emerald-400 active:scale-95 transition"
+                  >
+                    Volver a Sala VIP
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Hint */}
           <div className={`mt-4 flex items-center gap-2 rounded-2xl bg-white/10 px-4 py-3 text-xs text-white/85 ring-1 ring-white/15 backdrop-blur animate-slide-up-soft ${isTutorial ? "opacity-30 pointer-events-none" : ""}`}>
             <Sparkles className="h-4 w-4 text-[color:var(--brand-cyan)]" />

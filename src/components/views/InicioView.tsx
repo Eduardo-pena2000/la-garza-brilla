@@ -23,6 +23,7 @@ import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { DailyRouletteModal, getRouletteCooldown, MiniCoinWheelIcon } from "@/components/DailyRouletteModal";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { FriendsModal } from "@/components/FriendsModal";
+import { VipGoldCardEffects, VipCountdownBoxes } from "@/components/VipCountdownDisplay";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
 import { getLocalCoins, grantCoins } from "@/lib/economy";
@@ -740,10 +741,11 @@ export function InicioView({
                 key={match.id}
                 type="button"
                 onClick={() => setSelectedVipMatch(match)}
-                className="w-full text-left relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#281b4b] via-[#170f2e] to-[#2b1a09] border-2 border-amber-400/70 p-4 shadow-[0_10px_30px_rgba(245,158,11,0.28)] hover:border-amber-300 active:scale-[0.99] transition cursor-pointer"
+                className="vip-gold-card w-full text-left rounded-3xl p-4 hover:border-amber-300 active:scale-[0.99] transition cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 font-black text-[9px] uppercase tracking-wider">
+                <VipGoldCardEffects />
+                <div className="relative z-10 flex items-center justify-between gap-2 mb-2">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 font-black text-[9px] uppercase tracking-wider shadow-[0_0_10px_rgba(251,191,36,0.45)]">
                     <Crown className="w-3 h-3 fill-current" /> SALA VIP
                   </span>
                   <span
@@ -757,7 +759,7 @@ export function InicioView({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 mb-2.5">
+                <div className="relative z-10 flex items-center justify-between gap-2 mb-2.5">
                   <div className="min-w-0">
                     <h3 className="text-sm font-black text-white truncate">{match.name}</h3>
                     <p className="text-[11px] text-amber-200/80 truncate">
@@ -767,19 +769,7 @@ export function InicioView({
                   <ChevronRight className="w-4 h-4 text-amber-300 shrink-0" />
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5 text-center">
-                  {[
-                    { val: p2(d), lbl: "Días" },
-                    { val: p2(h), lbl: "Horas" },
-                    { val: p2(m), lbl: "Min" },
-                    { val: p2(s), lbl: "Seg" },
-                  ].map((box) => (
-                    <div key={box.lbl} className="rounded-xl bg-black/50 border border-amber-400/30 py-1.5">
-                      <div className="font-mono text-sm font-black text-amber-300 leading-none">{box.val}</div>
-                      <div className="text-[8px] font-bold uppercase text-white/55 mt-1">{box.lbl}</div>
-                    </div>
-                  ))}
-                </div>
+                <VipCountdownBoxes days={d} hours={h} minutes={m} seconds={s} compact className="relative z-10" />
               </button>
             );
           })}
@@ -1066,18 +1056,19 @@ export function InicioView({
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-[#281b4b] via-[#170f2e] to-[#1e1307] border-2 border-amber-400/75 p-6 text-white shadow-[0_15px_55px_rgba(245,158,11,0.4)] space-y-4 animate-modal-in"
+                className="vip-gold-card relative w-full max-w-sm rounded-3xl p-6 text-white space-y-4 animate-modal-in"
               >
+                <VipGoldCardEffects />
                 <button
                   type="button"
                   onClick={() => setSelectedVipMatch(null)}
-                  className="absolute top-3.5 right-3.5 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/75 hover:text-white cursor-pointer"
+                  className="relative z-20 absolute top-3.5 right-3.5 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white/75 hover:text-white cursor-pointer"
                   aria-label="Cerrar"
                 >
                   <X className="w-4 h-4" />
                 </button>
 
-                <div className="text-center">
+                <div className="relative z-10 text-center">
                   <div className="mx-auto mb-3 w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-600 text-slate-950 flex items-center justify-center shadow-[0_0_25px_rgba(251,191,36,0.6)]">
                     <Crown className="w-8 h-8 fill-current" />
                   </div>
@@ -1095,24 +1086,12 @@ export function InicioView({
                   )}
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5 text-center">
-                  {[
-                    { val: p2(d), lbl: "Días" },
-                    { val: p2(h), lbl: "Horas" },
-                    { val: p2(m), lbl: "Min" },
-                    { val: p2(s), lbl: "Seg" },
-                  ].map((box) => (
-                    <div key={box.lbl} className="rounded-xl bg-black/50 border border-amber-400/35 py-2">
-                      <div className="font-mono text-base font-black text-amber-300 leading-none">{box.val}</div>
-                      <div className="text-[9px] font-bold uppercase text-white/55 mt-1">{box.lbl}</div>
-                    </div>
-                  ))}
-                </div>
+                <VipCountdownBoxes days={d} hours={h} minutes={m} seconds={s} className="relative z-10" />
 
-                <div className="space-y-2 pt-1">
+                <div className="relative z-10 space-y-2 pt-1">
                   {!selectedVipMatch.isHost && (
                     <div className="rounded-2xl bg-black/45 border border-amber-400/30 px-3.5 py-2.5 text-center text-[11px] text-amber-100/85">
-                      Las tablas asignadas por el anfitrión se sincronizarán automáticamente al entrar al Pre-Lobby VIP.
+                      Asegúrate de tener creadas en Mis Tablas al menos el mínimo de tablas requerido por el anfitrión antes de entrar.
                     </div>
                   )}
 

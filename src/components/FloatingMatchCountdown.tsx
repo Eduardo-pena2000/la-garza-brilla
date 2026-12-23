@@ -9,6 +9,7 @@ import {
   isUserPartOfVipMesa,
   parseScheduledTimestamp,
 } from "@/lib/vipInvites";
+import { VipGoldCardEffects, VipCountdownBoxes } from "@/components/VipCountdownDisplay";
 
 interface ScheduledMatch {
   id: string;
@@ -223,10 +224,11 @@ export function FloatingMatchCountdown() {
       <aside
         aria-label="Contador de partida programada minimizado"
         onClick={handleToggleMinimize}
-        className="fixed bottom-20 right-3 z-40 flex items-center gap-2 rounded-full bg-gradient-to-r from-[#1c123d] via-[#24154e] to-[#160b33] px-3.5 py-2 border-2 border-amber-400 text-amber-300 shadow-[0_4px_25px_rgba(245,158,11,0.55)] cursor-pointer active:scale-95 hover:scale-105 transition-all backdrop-blur-md"
+        className="vip-gold-card fixed bottom-20 right-3 z-40 flex items-center gap-2 rounded-full px-3.5 py-2 text-amber-300 cursor-pointer active:scale-95 hover:scale-105 transition-all backdrop-blur-md"
       >
-        <Crown className="w-4 h-4 fill-amber-300 text-amber-300 animate-pulse shrink-0" />
-        <div className="flex flex-col">
+        <div className="vip-gold-sheen" aria-hidden="true" />
+        <Crown className="relative z-10 w-4 h-4 fill-amber-300 text-amber-300 animate-pulse shrink-0" />
+        <div className="relative z-10 flex flex-col">
           <span className="text-[9px] uppercase font-black text-amber-400 tracking-wider leading-none">
             {isStarted ? "¡EN VIVO!" : "TU PARTIDA"}
           </span>
@@ -245,7 +247,7 @@ export function FloatingMatchCountdown() {
 
         <button
           onClick={handleToggleMinimize}
-          className="ml-1 p-1 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white transition"
+          className="relative z-10 ml-1 p-1 rounded-full bg-white/10 hover:bg-white/20 text-white/70 hover:text-white transition"
           title="Expandir contador"
         >
           <Maximize2 className="w-3 h-3" />
@@ -253,7 +255,7 @@ export function FloatingMatchCountdown() {
 
         <button
           onClick={handleDismiss}
-          className="p-1 rounded-full bg-white/10 hover:bg-red-500/30 text-white/70 hover:text-white transition"
+          className="relative z-10 p-1 rounded-full bg-white/10 hover:bg-red-500/30 text-white/70 hover:text-white transition"
           title="Cerrar contador"
         >
           <X className="w-3 h-3" />
@@ -267,10 +269,9 @@ export function FloatingMatchCountdown() {
     <aside
       aria-label="Contador de partida programada"
       onClick={handleOpenLobby}
-      className="fixed bottom-20 right-3 z-40 w-[calc(100vw-24px)] max-w-[320px] rounded-3xl bg-gradient-to-b from-[#1e1342]/95 via-[#130b2e]/95 to-[#0a051c]/95 border-2 border-amber-400/80 p-3.5 text-white shadow-[0_12px_45px_rgba(245,158,11,0.4)] backdrop-blur-xl cursor-pointer hover:border-amber-300 active:scale-[0.99] transition-all animate-slide-up-soft"
+      className="vip-gold-card fixed bottom-20 right-3 z-40 w-[calc(100vw-24px)] max-w-[320px] rounded-3xl p-3.5 text-white backdrop-blur-xl cursor-pointer hover:border-amber-300 active:scale-[0.99] transition-all animate-slide-up-soft"
     >
-      {/* Decorative ambient gold glow */}
-      <div className="absolute -top-10 -right-10 w-32 h-32 bg-amber-500/25 rounded-full blur-2xl pointer-events-none" />
+      <VipGoldCardEffects />
 
       {/* Top Header Bar */}
       <div className="flex items-center justify-between mb-2 relative z-10">
@@ -327,47 +328,7 @@ export function FloatingMatchCountdown() {
           </span>
         </div>
       ) : (
-        <div className="relative z-10 grid grid-cols-4 gap-1.5 my-2">
-          {/* Days */}
-          <div className="flex flex-col items-center justify-center rounded-2xl bg-black/50 border border-amber-400/35 py-1.5 px-1 shadow-inner">
-            <span className="font-mono text-base font-black text-amber-300 leading-none">
-              {pad(days)}
-            </span>
-            <span className="text-[8px] font-extrabold uppercase text-white/60 tracking-wider mt-1">
-              Días
-            </span>
-          </div>
-
-          {/* Hours */}
-          <div className="flex flex-col items-center justify-center rounded-2xl bg-black/50 border border-amber-400/35 py-1.5 px-1 shadow-inner">
-            <span className="font-mono text-base font-black text-amber-300 leading-none">
-              {pad(hours)}
-            </span>
-            <span className="text-[8px] font-extrabold uppercase text-white/60 tracking-wider mt-1">
-              Horas
-            </span>
-          </div>
-
-          {/* Minutes */}
-          <div className="flex flex-col items-center justify-center rounded-2xl bg-black/50 border border-amber-400/35 py-1.5 px-1 shadow-inner">
-            <span className="font-mono text-base font-black text-amber-300 leading-none">
-              {pad(minutes)}
-            </span>
-            <span className="text-[8px] font-extrabold uppercase text-white/60 tracking-wider mt-1">
-              Min
-            </span>
-          </div>
-
-          {/* Seconds (pulsing live) */}
-          <div className="flex flex-col items-center justify-center rounded-2xl bg-black/60 border-2 border-amber-400/70 py-1.5 px-1 shadow-[0_0_12px_rgba(245,158,11,0.35)]">
-            <span className="font-mono text-base font-black text-yellow-300 leading-none animate-pulse">
-              {pad(seconds)}
-            </span>
-            <span className="text-[8px] font-extrabold uppercase text-amber-400/80 tracking-wider mt-1">
-              Seg
-            </span>
-          </div>
-        </div>
+        <VipCountdownBoxes days={days} hours={hours} minutes={minutes} seconds={seconds} className="relative z-10 my-2" />
       )}
 
       {/* Prize / Rounds pill if available */}

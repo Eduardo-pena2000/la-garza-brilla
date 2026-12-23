@@ -28,7 +28,7 @@ import { setPresenceActivity } from "@/lib/friends";
 import { attachMesaPresence, clampMaxPlayers, getServerNow, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
-  ensureTablasForCount,
+  pickExistingTablas,
   loadTablas,
   MAX_TABLAS,
   shuffleArray as shuffle,
@@ -295,11 +295,11 @@ const WinningBoardSnapshot = memo(function WinningBoardSnapshot({
   }
 
   const markedSet = new Set(victory.markedCards || []);
-  const winningLineSet = new Set(victory.tieBreak?.winningCards || []);
+  const tb = victory.tieBreak?.hadTie ? victory.tieBreak : undefined;
+  const winningLineSet = new Set(tb?.winningCards || []);
   const marker = victory.marker || "/markers/ifrijol.png";
   const skinId = victory.deckSkinId || fallbackDeckSkinId || "classic";
   const cols = victory.size === "4x4" ? 4 : 5;
-  const tb = victory.tieBreak;
 
   return (
     <div className="space-y-2.5 w-full">
@@ -359,41 +359,30 @@ const WinningBoardSnapshot = memo(function WinningBoardSnapshot({
 
       {tb && tb.winningCards.length > 0 && (
         <div className="rounded-2xl bg-amber-500/15 border border-amber-400/40 px-3 py-2 text-[11px] text-amber-100 space-y-1.5">
-          {tb.hadTie ? (
-            <>
-              <div className="font-black text-amber-300 uppercase tracking-wider text-[10px] flex items-center justify-between">
-                <span>⚖️ Desempate VIP por Suma</span>
-                <span className="text-white">{tb.winningSum} pts</span>
+          <div className="font-black text-amber-300 uppercase tracking-wider text-[10px] flex items-center justify-between">
+            <span>⚖️ Desempate VIP por Suma</span>
+            <span className="text-white">{tb.winningSum} pts</span>
+          </div>
+          <div className="space-y-1">
+            {tb.contenders.map((ct, idx) => (
+              <div
+                key={ct.playerKey}
+                className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
+                  idx === 0
+                    ? "bg-amber-400/25 border border-amber-300/50 text-white font-bold"
+                    : "bg-black/30 text-white/70"
+                }`}
+              >
+                <span className="truncate">
+                  {idx === 0 ? "👑 " : ""}
+                  {ct.winnerName} ({ct.patternLabel})
+                </span>
+                <span className="font-mono shrink-0 text-amber-200">
+                  {ct.winningCards.join("+")} = <strong>{ct.winningSum}</strong>
+                </span>
               </div>
-              <div className="space-y-1">
-                {tb.contenders.map((ct, idx) => (
-                  <div
-                    key={ct.playerKey}
-                    className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-[10px] ${
-                      idx === 0
-                        ? "bg-amber-400/25 border border-amber-300/50 text-white font-bold"
-                        : "bg-black/30 text-white/70"
-                    }`}
-                  >
-                    <span className="truncate">
-                      {idx === 0 ? "👑 " : ""}
-                      {ct.winnerName} ({ct.patternLabel})
-                    </span>
-                    <span className="font-mono shrink-0 text-amber-200">
-                      {ct.winningCards.join("+")} = <strong>{ct.winningSum}</strong>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-between gap-2 text-[10px]">
-              <span className="font-bold text-amber-200 truncate">
-                {tb.patternLabel}: {tb.winningCards.join(" + ")}
-              </span>
-              <span className="font-black text-amber-300 shrink-0">{tb.winningSum} pts</span>
-            </div>
-          )}
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -417,6 +406,7 @@ function JugarPage() {
 
   const [mesa, setMesa] = useState<Mesa | null>(null);
   const [tablasActivas, setTablasActivas] = useState<Tabla[]>([]);
+  const [vipMissingTablas, setVipMissingTablas] = useState<{ required: number; size: Size } | null>(null);
   const tablasInitializedRef = useRef(false);
   const [draftTablasCount, setDraftTablasCount] = useState<number>(1);
   const [draftSelectedTablaIds, setDraftSelectedTablaIds] = useState<string[]>([]);
@@ -699,20 +689,26 @@ function JugarPage() {
                   !isMidRoundReconnect &&
                   pickedList.length !== assignedCount
                 ) {
-                  const ensured = ensureTablasForCount(
+                  const picked = pickExistingTablas(
                     data.size,
                     assignedCount,
                     pickedList.map((t) => t.id)
                   );
+                  if (!picked.hasEnough) {
+                    setVipMissingTablas({ required: assignedCount, size: data.size });
+                    return;
+                  }
+                  setVipMissingTablas(null);
                   try {
                     localStorage.setItem(
                       `garza:selectedTablas:${id}`,
-                      JSON.stringify(ensured.selected.map((t) => t.id))
+                      JSON.stringify(picked.selected.map((t) => t.id))
                     );
                     localStorage.setItem(`garza:vip_chosen_count:${id}`, String(assignedCount));
                   } catch {}
-                  setTablasActivas(ensured.selected);
+                  setTablasActivas(picked.selected);
                 } else {
+                  setVipMissingTablas(null);
                   setTablasActivas(pickedList);
                 }
               };
@@ -2293,7 +2289,7 @@ function JugarPage() {
           marker: best.marker,
           deckSkinId: best.deckSkinId,
           timestamp: best.timestamp,
-          tieBreak: summary,
+          ...(summary?.hadTie ? { tieBreak: summary } : {}),
         };
         await claimVictoryAtomic(victoryData, best.playerKey);
       } catch {
@@ -2531,6 +2527,44 @@ function JugarPage() {
     );
   }
   
+  if (mesa && vipMissingTablas) {
+    return (
+      <BrandBackground vipRoom={Boolean(mesa.isVip)}>
+        <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
+          <LayoutGrid className="w-14 h-14 text-amber-400 mb-4" />
+          <h2 className="text-2xl font-black text-white mb-2">Te faltan tablas para esta Sala VIP</h2>
+          <p className="text-white/75 mb-8 max-w-sm text-sm">
+            Esta sala requiere al menos {vipMissingTablas.required}{" "}
+            {vipMissingTablas.required === 1 ? "tabla" : "tablas"} ({vipMissingTablas.size}) creadas en tu colección antes de entrar a jugar.
+          </p>
+          <div className="flex flex-col gap-3 w-full max-w-xs">
+            <button
+              onClick={() =>
+                navigate({
+                  to: "/menu",
+                  search: {
+                    tab: "tablas",
+                    needTablas: vipMissingTablas.required,
+                    returnTo: `/mesa/${id}`,
+                  },
+                })
+              }
+              className="bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black px-8 py-3.5 rounded-full shadow-lg active:scale-95 transition-transform cursor-pointer"
+            >
+              Ir a crear mis tablas
+            </button>
+            <button
+              onClick={() => navigate({ to: "/menu" })}
+              className="bg-white/10 text-white/80 font-bold px-8 py-3 rounded-full border border-white/15 active:scale-95 transition-transform cursor-pointer"
+            >
+              Volver al Menú
+            </button>
+          </div>
+        </div>
+      </BrandBackground>
+    );
+  }
+
   if (!mesa || tablasActivas.length === 0) {
     return (
       <BrandBackground vipRoom={Boolean(mesa?.isVip)}>
@@ -3592,7 +3626,7 @@ function JugarPage() {
 
         {mesa?.isVip && mesa?.vipTieBreak && !mesa?.winner && (
           <div className="w-full bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 text-slate-950 px-3.5 py-2 text-xs font-black text-center z-20 shadow animate-pulse">
-            👑 ¡Lotería cantada! Verificando posibles empates VIP por suma de cartas...
+            👑 ¡Lotería cantada! Verificando ganador...
           </div>
         )}
 
