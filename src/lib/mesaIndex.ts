@@ -197,6 +197,34 @@ export function patchMesaIndex(
 }
 
 const PRUNED_IN_SESSION = new Set<string>();
+const PRUNE_BACKOFF_UNTIL = new Map<string, number>();
+const PRUNE_BACKOFF_MS = 5 * 60 * 1000;
+
+let serverTimeOffsetMs = 0;
+let serverTimeInit = false;
+
+function ensureServerTimeSync(): void {
+  if (typeof window === "undefined" || serverTimeInit) return;
+  serverTimeInit = true;
+  void ensureAuthReady().then(() => {
+    onValue(
+      ref(database, ".info/serverTimeOffset"),
+      (snap) => {
+        serverTimeOffsetMs = Number(snap.val()) || 0;
+      },
+      () => {}
+    );
+  });
+}
+
+/**
+ * Returns the current time adjusted by Firebase RTDB's `.info/serverTimeOffset`
+ * so device clock skew cannot falsely expire live rooms.
+ */
+export function getServerNow(): number {
+  ensureServerTimeSync();
+  return Date.now() + serverTimeOffsetMs;
+}
 
 /**
  * Atomically cleans up all Firebase RTDB paths associated with a room
@@ -210,8 +238,10 @@ export async function removeMesaResources(mesaId: string): Promise<boolean> {
   try {
     await ensureAuthReady();
     await remove(ref(database, `mesas/${mesaId}`));
+    PRUNE_BACKOFF_UNTIL.delete(mesaId);
   } catch {
     PRUNED_IN_SESSION.delete(mesaId);
+    PRUNE_BACKOFF_UNTIL.set(mesaId, Date.now() + PRUNE_BACKOFF_MS);
     return false;
   }
 
@@ -221,6 +251,14 @@ export async function removeMesaResources(mesaId: string): Promise<boolean> {
     remove(ref(database, `mesas_index/${mesaId}`)),
   ]);
   return true;
+}
+
+export function getMesaPlayersCount(m: any): number {
+  if (!m) return 0;
+  if (typeof m.playersCount === "number" && Number.isFinite(m.playersCount)) {
+    return m.playersCount;
+  }
+  return m.players && typeof m.players === "object" ? Object.keys(m.players).length : 0;
 }
 
 export function getMesaOnlineCount(m: any): number {
@@ -247,7 +285,7 @@ export function getMesaLastActivityAt(m: any): number {
  * with zero live connections beyond the TTL (30m abandoned, 15m finished).
  * Never expires future scheduled VIP rooms.
  */
-export function isMesaExpired(m: any, now = Date.now()): boolean {
+export function isMesaExpired(m: any, now = getServerNow()): boolean {
   if (!m || !m.id || !m.name || !m.host || !m.createdAt) return true;
 
   const onlineCount = getMesaOnlineCount(m);
@@ -255,18 +293,6 @@ export function isMesaExpired(m: any, now = Date.now()): boolean {
 
   if (onlineCount > 0) {
     return Boolean(!m.isVip && lastActivity > 0 && now - lastActivity > 4 * 3600 * 1000);
-  }
-
-  if (m.isScheduled) {
-    const scheduledAt =
-      typeof m.scheduledAt === "number" && Number.isFinite(m.scheduledAt)
-        ? m.scheduledAt
-        : parseScheduledTimestamp(m.scheduledDate, m.scheduledTime);
-    if (scheduledAt !== null) {
-      if (now < scheduledAt) return false;
-      const effectiveRef = Math.max(lastActivity, scheduledAt);
-      return now - effectiveRef >= ABANDONED_ROOM_TTL_MS;
-    }
   }
 
   const roundsArr = Array.isArray(m.roundsSummary)
@@ -283,6 +309,19 @@ export function isMesaExpired(m: any, now = Date.now()): boolean {
   if (isFullyFinished && lastActivity > 0 && now - lastActivity >= FINISHED_ROOM_TTL_MS) {
     return true;
   }
+
+  if (m.isScheduled) {
+    const scheduledAt =
+      typeof m.scheduledAt === "number" && Number.isFinite(m.scheduledAt)
+        ? m.scheduledAt
+        : parseScheduledTimestamp(m.scheduledDate, m.scheduledTime);
+    if (scheduledAt !== null) {
+      if (now < scheduledAt) return false;
+      const effectiveRef = Math.max(lastActivity, scheduledAt);
+      return now - effectiveRef >= ABANDONED_ROOM_TTL_MS;
+    }
+  }
+
   if (lastActivity > 0 && now - lastActivity >= ABANDONED_ROOM_TTL_MS) {
     return true;
   }
@@ -293,15 +332,9 @@ export function isMesaExpired(m: any, now = Date.now()): boolean {
  * Returns true if a public room should be hidden from community room listings
  * because it is expired, has 0 players, or has 0 online sessions past the grace period.
  */
-export function isMesaEmptyForListing(m: any, now = Date.now()): boolean {
+export function isMesaEmptyForListing(m: any, now = getServerNow()): boolean {
   if (isMesaExpired(m, now)) return true;
-  const pCount =
-    typeof m.playersCount === "number"
-      ? m.playersCount
-      : m.players
-      ? Object.keys(m.players).length
-      : 0;
-  if (pCount === 0) return true;
+  if (getMesaPlayersCount(m) === 0) return true;
   if (m.online !== undefined || typeof m.lastActivityAt === "number") {
     return getMesaOnlineCount(m) === 0 && now - getMesaLastActivityAt(m) > PUBLIC_EMPTY_LISTING_GRACE_MS;
   }
@@ -315,12 +348,15 @@ export function isMesaEmptyForListing(m: any, now = Date.now()): boolean {
  */
 export function pruneStaleMesas(mesasData: Record<string, any> | null | undefined, maxPerPass = 5): void {
   if (!mesasData) return;
-  const now = Date.now();
+  const now = getServerNow();
+  const localNow = Date.now();
   let pruned = 0;
 
   for (const [id, m] of Object.entries(mesasData)) {
     if (pruned >= maxPerPass) break;
     if (!m || PRUNED_IN_SESSION.has(id)) continue;
+    const backoffUntil = PRUNE_BACKOFF_UNTIL.get(id) ?? 0;
+    if (backoffUntil > localNow) continue;
 
     if (isMesaExpired(m, now)) {
       pruned++;

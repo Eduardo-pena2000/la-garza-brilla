@@ -1,6 +1,5 @@
 import type { FC } from "react";
-
-type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
+import type { Mode } from "@/lib/tablas";
 
 export const MiniBoardIllustration: FC<{ mode: Mode; active: boolean }> = ({ mode, active }) => {
   const isMarked = (r: number, c: number) => {

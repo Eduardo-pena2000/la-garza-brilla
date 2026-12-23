@@ -1,7 +1,21 @@
-import { RewardItem } from "@/lib/chests";
+import {
+  consumeChestFromInventory,
+  getChestInventory,
+  openChest,
+  type ChestConfig,
+  type ChestInventory,
+  type RewardItem,
+} from "@/lib/chests";
 import { WALLPAPERS, type WallpaperConfig } from "@/lib/wallpapers";
 import { isGuestSession } from "@/lib/auth";
-import { addOwnedItems, DEFAULT_OWNED, syncUserProfilePatch } from "@/lib/economy";
+import {
+  addOwnedItems,
+  DEFAULT_OWNED,
+  getLocalCoins,
+  grantCoins,
+  spendCoins,
+  syncUserProfilePatch,
+} from "@/lib/economy";
 
 const OWNED_KEY = "garza:owned";
 const EQUIPPED_MARKER_KEY = "garza:equipped_marker";
@@ -180,4 +194,46 @@ export function setEquippedMarker(marker: { id: string; name: string; image?: st
 
     window.dispatchEvent(new Event("garza:marker-updated"));
   } catch {}
+}
+
+export async function purchaseAndOpenChest(chest: ChestConfig): Promise<{
+  rewards: RewardItem[];
+  nextInventory: ChestInventory;
+  coins: number;
+  ownedItems?: string[];
+} | null> {
+  const inventory = getChestInventory();
+  const hasInInventory = (inventory[chest.id] || 0) > 0;
+
+  if (hasInInventory) {
+    consumeChestFromInventory(chest.id);
+    const nextInv = getChestInventory();
+    void syncUserProfilePatch({ chestInventory: nextInv as any });
+  } else {
+    const paid = await spendCoins(chest.price);
+    if (!paid) return null;
+  }
+
+  const rewards = openChest(chest);
+  const totalCoins = rewards.reduce(
+    (sum, r) => sum + (r.type === "coins" && r.amount ? r.amount : 0),
+    0
+  );
+  const newIds = rewards.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
+
+  if (totalCoins > 0) {
+    await grantCoins(totalCoins);
+  }
+  let ownedItems: string[] | undefined;
+  if (newIds.length > 0) {
+    ownedItems = await addOwnedItems(newIds);
+  }
+  recordLootClaim(rewards, chest.name);
+
+  return {
+    rewards,
+    nextInventory: getChestInventory(),
+    coins: getLocalCoins(),
+    ownedItems,
+  };
 }

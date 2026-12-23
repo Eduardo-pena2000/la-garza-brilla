@@ -5,7 +5,7 @@ import { Menu, Trophy, Link as LinkIcon, LayoutGrid, Check, CircleDot, Zap, Crow
   ArrowLeft, Pause, Play, Settings2, MessageCircle, Users, RotateCcw,
   Timer as TimerIcon, Heart, Image as ImageIcon, Triangle, X, Send, Lock
 } from "lucide-react";
-import logoGarza from "@/assets/logo-garza.png";
+const logoGarza = "/logo-garza.png";
 import { DECK } from "@/lib/deck";
 import { ref, onValue, update, push, set, onDisconnect, remove, runTransaction, get, query, limitToLast, increment, serverTimestamp } from "firebase/database";
 import { auth, database } from "@/lib/firebase";
@@ -25,7 +25,7 @@ import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
 import { getPublicAppOrigin, resolveRoomIdentity } from "@/lib/playerIdentity";
 import { claimPendingPayouts, getLocalCoins, grantCoins, queuePendingPayout, spendCoins } from "@/lib/economy";
 import { setPresenceActivity } from "@/lib/friends";
-import { attachMesaPresence, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
+import { attachMesaPresence, clampMaxPlayers, getServerNow, isMesaExpired, patchMesaIndex, removeMesaResources } from "@/lib/mesaIndex";
 import { soundManager, playSfx } from "@/lib/soundManager";
 import {
   ensureTablasForCount,
@@ -165,7 +165,7 @@ function computeFinalPrize(currentMesa: Mesa | null | undefined): number {
     (sum: number, v: any) => sum + Number(v || 0),
     0
   );
-  return Math.max(0, recordedPool, paidMapTotal);
+  return Math.min(50000, Math.max(0, Math.round(Math.max(recordedPool, paidMapTotal))));
 }
 
 function speedFor(mesa?: { speed?: number } | null): number {
@@ -181,13 +181,7 @@ function getStickerSrc(text: string): string | null {
   return null;
 }
 
-const MODE_META: Record<Mode, { label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = {
-  normal: { label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
-  pozo: { label: "Pozo", hint: "Grupo al centro", icon: CircleDot },
-  esquinas: { label: "4 Esquinas", hint: "Las cuatro esquinas", icon: LayoutGrid },
-  sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
-  modoX: { label: "Modo X", hint: "Forma una X", icon: X },
-};
+import { GAME_MODE_META as MODE_META } from "@/lib/gameModes";
 
 function VictorySunburst() {
   return (
@@ -830,6 +824,16 @@ function JugarPage() {
   );
 
   const isVipAuthorized = roomIdentity.isVipMember;
+  const effectiveMaxPlayers = mesa
+    ? clampMaxPlayers(mesa.maxPlayers, Boolean(mesa.isVip))
+    : 16;
+  const isRoomFullInGame = Boolean(
+    mesa &&
+      !mesa.isVip &&
+      !isHost &&
+      !mesa.players?.[playerKey] &&
+      Object.keys(mesa.players || {}).length >= effectiveMaxPlayers
+  );
   const roomMaxTablas = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
   const isNotWhitelisted = useMemo(() => {
     if (!mesa || isHost || !mesa.whitelistOnly || !mesa.registeredPlayers) return false;
@@ -910,16 +914,16 @@ function JugarPage() {
   const hasMesa = Boolean(mesa);
 
   useEffect(() => {
-    if (!id || !playerKey || !hasMesa || !isVipAuthorized || roomExpired) return;
+    if (!id || !playerKey || !hasMesa || !isVipAuthorized || roomExpired || isRoomFullInGame) return;
     return attachMesaPresence(id, playerKey);
-  }, [id, playerKey, hasMesa, isVipAuthorized, roomExpired]);
+  }, [id, playerKey, hasMesa, isVipAuthorized, roomExpired, isRoomFullInGame]);
   const intentionalExitRef = useRef(false);
   const unmountMetaRef = useRef({ id, playerKey, isHost, isSpectator });
   unmountMetaRef.current = { id, playerKey, isHost, isSpectator };
 
   // Keep-alive presence & bot registration: si el jugador se desconecta, el bot toma el control (espectadores NO usan bot)
   useEffect(() => {
-    if (!id || !playerKey || !hasMesa || tablasActivas.length === 0 || !isVipAuthorized) return;
+    if (!id || !playerKey || !hasMesa || tablasActivas.length === 0 || !isVipAuthorized || isRoomFullInGame) return;
 
     const playerRef = ref(database, `mesas/${id}/players/${playerKey}`);
     const boardRef = ref(database, `mesa_boards/${id}/${playerKey}`);
@@ -1051,11 +1055,20 @@ function JugarPage() {
     const activeEntries = entries.filter(
       ([, p]) => p.status !== "disconnected" && p.role !== "spectator" && p.status !== "spectator"
     );
-    if (activeEntries.length > 0) {
-      const activeHost = activeEntries.find(([k, p]) => k === mesa.hostKey || p.role === "host");
+    const onlineMap = mesa.online;
+    const hasOnlineMap = Boolean(
+      onlineMap && typeof onlineMap === "object" && Object.keys(onlineMap).length > 0
+    );
+    const onlineActiveEntries = hasOnlineMap
+      ? activeEntries.filter(([k]) => Boolean(onlineMap?.[k]))
+      : activeEntries;
+    const candidateEntries =
+      onlineActiveEntries.length > 0 ? onlineActiveEntries : activeEntries;
+    if (candidateEntries.length > 0) {
+      const activeHost = candidateEntries.find(([k, p]) => k === mesa.hostKey || p.role === "host");
       if (activeHost) return activeHost[0];
-      activeEntries.sort(([a], [b]) => a.localeCompare(b));
-      return activeEntries[0][0];
+      candidateEntries.sort(([a], [b]) => a.localeCompare(b));
+      return candidateEntries[0][0];
     }
 
     const hostFallback = entries.find(([k, p]) => k === mesa.hostKey || p.role === "host");
@@ -1218,7 +1231,6 @@ function JugarPage() {
     if (drawnIdx >= mesa.deck.length - 1) return;
 
     const targetIdx = drawnIdx;
-    setPaused(true);
     playSfx("pop");
     if (navigator.vibrate) navigator.vibrate(40);
 
@@ -1229,6 +1241,7 @@ function JugarPage() {
     })
       .then((tx) => {
         if (tx.committed) {
+          setPaused(true);
           update(ref(database, `mesas/${id}`), { serverPaused: true }).catch(() => {});
         }
       })
@@ -1403,6 +1416,7 @@ function JugarPage() {
     const expectedRoundId = currentRoundId;
     paidRoundKeyRef.current = currentRoundKey;
     setRoundPaid(true);
+    if (myCost <= 0) return;
 
     const paidPlayerRef = ref(database, `mesas/${id}/roundPaidPlayers/${playerKey}`);
     runTransaction(paidPlayerRef, (existing) => {
@@ -1540,7 +1554,7 @@ function JugarPage() {
     const roundSnap = currentRoundIdRef.current;
     await runTransaction(ref(database, `mesas/${id}/vipTieBreak`), (existing) => {
       if (existing && existing.roundKey === roundSnap) return existing;
-      const now = Date.now();
+      const now = getServerNow();
       return {
         drawnIdx: claim.drawnIdx,
         openedAt: now,
@@ -1721,6 +1735,17 @@ function JugarPage() {
       setInteraction(null);
     }
   };
+
+  useEffect(() => {
+    if (!interaction) return;
+    const clear = () => setInteraction(null);
+    window.addEventListener("pointerup", clear);
+    window.addEventListener("pointercancel", clear);
+    return () => {
+      window.removeEventListener("pointerup", clear);
+      window.removeEventListener("pointercancel", clear);
+    };
+  }, [Boolean(interaction)]);
   // ------------------------------------
 
 
@@ -1739,47 +1764,51 @@ function JugarPage() {
         serverPaused: true,
       }).catch(() => {});
       patchMesaIndex(id, { status: "terminada" });
+      intentionalExitRef.current = true;
       navigate({ to: "/mesa/$id", params: { id: mesa.id } });
       return;
     }
 
     // Si algún jugador se desconectó y nunca regresó durante la ronda, se desconecta de la sala
-    const boardClearOps: Promise<any>[] = [];
+    const mesaPatch: Record<string, any> = {};
+    const boardPatch: Record<string, any> = {};
     let removedDisconnectedHost = false;
+    let activeCount = 0;
     if (mesa.players) {
-      let activeCount = 0;
       for (const [pKey, pData] of Object.entries<any>(mesa.players)) {
         if (pData.status === "disconnected") {
           if (pKey === mesa.hostKey || pData.role === "host") {
             removedDisconnectedHost = true;
           }
-          boardClearOps.push(remove(ref(database, `mesas/${id}/players/${pKey}`)).catch(() => {}));
-          boardClearOps.push(remove(ref(database, `mesa_boards/${id}/${pKey}`)).catch(() => {}));
+          mesaPatch[`players/${pKey}`] = null;
+          boardPatch[pKey] = null;
         } else {
           activeCount++;
           if (pData.role === "spectator" || pData.status === "spectator") {
-            boardClearOps.push(
-              update(ref(database, `mesas/${id}/players/${pKey}`), {
-                role: "guest",
-                status: "active",
-              }).catch(() => {})
-            );
+            mesaPatch[`players/${pKey}/role`] = "guest";
+            mesaPatch[`players/${pKey}/status`] = "active";
           }
-          boardClearOps.push(
-            update(ref(database, `mesa_boards/${id}/${pKey}`), {
-              marked: null,
-              updatedAt: Date.now(),
-            }).catch(() => {})
-          );
+          boardPatch[`${pKey}/marked`] = null;
+          boardPatch[`${pKey}/updatedAt`] = Date.now();
         }
       }
 
       if (activeCount === 0 && !mesa.isVip) {
-        removeMesaResources(id).catch(() => {});
+        if (isHost) {
+          removeMesaResources(id).catch(() => {});
+        } else {
+          await update(ref(database, `mesas/${id}`), {
+            status: "terminada",
+            serverPaused: true,
+          }).catch(() => {});
+          patchMesaIndex(id, { status: "terminada", playersCount: 0 });
+        }
         return;
       }
     }
-    await Promise.all(boardClearOps);
+    if (Object.keys(boardPatch).length > 0) {
+      await update(ref(database, `mesa_boards/${id}`), boardPatch).catch(() => {});
+    }
     botBoardsCacheRef.current = {};
 
     // Avanzar de ronda (en todas las salas: regulares y VIP)
@@ -1791,6 +1820,7 @@ function JugarPage() {
 
     const newDeck = shuffle(DECK.map((c) => c.n));
     await update(ref(database, `mesas/${id}`), {
+      ...mesaPatch,
       deck: newDeck,
       drawnIdx: -1,
       status: "en-juego",
@@ -1807,7 +1837,12 @@ function JugarPage() {
       mode: nextMode,
       ...(removedDisconnectedHost ? { hostLeft: true } : {}),
     });
-    patchMesaIndex(id, { status: "en-juego", mode: nextMode, currentRound: nextRound });
+    patchMesaIndex(id, {
+      status: "en-juego",
+      mode: nextMode,
+      currentRound: nextRound,
+      playersCount: activeCount,
+    });
     setMarked(new Set());
     setWon(false);
     setWinDismissed(false);
@@ -1833,9 +1868,15 @@ function JugarPage() {
   }
 
   function sendChat(text: string) {
-    if (!text.trim()) return;
+    const clean = text.trim().slice(0, 500);
+    if (!clean) return;
     const chatRef = push(ref(database, `mesa_chat/${id}`));
-    set(chatRef, { id: chatRef.key, text: text.trim(), sender: userName, timestamp: Date.now() });
+    set(chatRef, {
+      id: chatRef.key,
+      text: clean,
+      sender: userName.slice(0, 40),
+      timestamp: Date.now(),
+    }).catch(() => {});
     setChatInput("");
     if (activeModal === "stickers") setActiveModal(null);
   }
@@ -2031,7 +2072,7 @@ function JugarPage() {
 
   // Limpieza automática de la mesa solo cuando NO quedan jugadores humanos activos en sala normal terminada
   useEffect(() => {
-    if (!isCaller || !mesa || mesa.isVip || (mesa.status !== "terminada" && !mesa.winner)) return;
+    if (!isHost || !mesa || mesa.isVip || (mesa.status !== "terminada" && !mesa.winner)) return;
 
     const activeHumanPlayers = Object.values(mesa.players || {}).filter(
       (p: any) => p.status === "active" && !p.isBot && p.role !== "spectator"
@@ -2043,7 +2084,7 @@ function JugarPage() {
       }, 15000);
       return () => clearTimeout(timer);
     }
-  }, [isCaller, mesa?.status, mesa?.winner, mesa?.players, mesa?.isVip, id]);
+  }, [isHost, mesa?.status, mesa?.winner, mesa?.players, mesa?.isVip, id]);
 
   const hostAutoResumedRoundRef = useRef<string>("");
 
@@ -2211,7 +2252,7 @@ function JugarPage() {
     if (!isCaller || !mesa?.isVip || !tieRoundKey || mesa.winner) return;
     if (tieRoundKey !== currentRoundId) return;
 
-    const remaining = (tieClosesAt ?? Date.now() + 2500) - Date.now();
+    const remaining = (tieClosesAt ?? getServerNow() + 2500) - getServerNow();
     const delayMs = Number.isFinite(remaining) ? Math.min(3000, Math.max(800, remaining)) : 2500;
     const timer = setTimeout(async () => {
       if (vipResolveInFlightRef.current) return;
@@ -2226,7 +2267,7 @@ function JugarPage() {
         const allClaims: VipWinClaim[] = rawClaims ? Object.values(rawClaims) : [];
         const currentRoundNum = latest.currentRound || 1;
         const roundClaims = allClaims.filter((c) => c.round === currentRoundNum);
-        const resolved = resolveVipTieBreak(roundClaims.length > 0 ? roundClaims : allClaims);
+        const resolved = resolveVipTieBreak(roundClaims);
         if (!resolved) {
           await update(ref(database, `mesas/${id}`), {
             vipTieBreak: null,
@@ -2325,19 +2366,29 @@ function JugarPage() {
     if (!currentWinner || !currentWinner.timestamp) return;
 
     const prize = Number(currentWinner.prize || 0);
-    const winnerEmailKey =
-      currentWinner.winnerEmailKey ||
-      (currentWinner.winnerKey ? mesa?.players?.[currentWinner.winnerKey]?.emailKey : undefined);
+    const winnerPlayer = currentWinner.winnerKey ? mesa?.players?.[currentWinner.winnerKey] : undefined;
+    const winnerEmailKey = currentWinner.winnerEmailKey || winnerPlayer?.emailKey;
     const myEmailKey = myEmail ? encodeEmailKey(myEmail) : undefined;
     const isMyWin = currentWinner.winnerKey
       ? currentWinner.winnerKey === playerKey
       : currentWinner.name === userName;
 
+    const winnerIsOfflineOrBot = Boolean(
+      currentWinner.isBot ||
+        winnerPlayer?.status === "disconnected" ||
+        (mesa?.online && currentWinner.winnerKey && !mesa.online[currentWinner.winnerKey])
+    );
     const canQueueRemotePayout = Boolean(
-      isCaller && winnerEmailKey && !auth.currentUser?.isAnonymous
+      isCaller &&
+        !isMyWin &&
+        Boolean(currentWinner.winnerEmailKey) &&
+        !auth.currentUser?.isAnonymous &&
+        winnerIsOfflineOrBot
     );
 
-    // 1. Si soy el caller autenticado o el ganador y el premio aún no se ha acreditado atómicamente en nube, ejecutar transacción única
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // 1. Si soy el caller autenticado (solo para ganador offline/bot) o el ganador y el premio aún no se ha acreditado
     if (prize > 0 && !currentWinner.paidOut && (isMyWin || canQueueRemotePayout)) {
       runTransaction(ref(database, `mesas/${id}/winner/paidOut`), (val) => {
         if (val === true) return;
@@ -2357,13 +2408,16 @@ function JugarPage() {
                 window.dispatchEvent(new Event("garza:coins-updated"));
               } catch {}
             } else {
-              await queuePendingPayout(winnerEmailKey, {
+              const queued = await queuePendingPayout(winnerEmailKey, {
                 id: `${id}_${currentWinner.timestamp}`,
                 mesaId: id,
                 amount: prize,
                 round: currentWinner.round || 1,
                 timestamp: currentWinner.timestamp,
               });
+              if (!queued) {
+                await update(ref(database, `mesas/${id}/winner`), { paidOut: false }).catch(() => {});
+              }
             }
           } else if (isMyWin) {
             const claimKey = `garza:win_claimed:${id}:${currentWinner.timestamp}`;
@@ -2384,26 +2438,49 @@ function JugarPage() {
       syncedWinCoinsTsRef.current !== currentWinner.timestamp
     ) {
       syncedWinCoinsTsRef.current = currentWinner.timestamp;
-      void claimPendingPayouts()
-        .then(() => get(ref(database, `users/${myEmailKey}/coins`)))
-        .then((snap) => {
-          if (snap.exists() && typeof snap.val() === "number") {
-            const cloudCoins = Math.max(0, Math.round(snap.val()));
-            localStorage.setItem("garza:coins", String(cloudCoins));
-            window.dispatchEvent(new Event("garza:coins-updated"));
-          }
-        })
-        .catch(() => {});
+      const syncWinnerCoins = () => {
+        void claimPendingPayouts()
+          .then(async (claimed) => {
+            if (claimed === 0) {
+              await new Promise<void>((resolve) => {
+                retryTimer = setTimeout(resolve, 1500);
+              });
+              await claimPendingPayouts();
+            }
+          })
+          .then(() => get(ref(database, `users/${myEmailKey}/coins`)))
+          .then((snap) => {
+            if (snap.exists() && typeof snap.val() === "number") {
+              const cloudCoins = Math.max(0, Math.round(snap.val()));
+              localStorage.setItem("garza:coins", String(cloudCoins));
+              window.dispatchEvent(new Event("garza:coins-updated"));
+            }
+          })
+          .catch(() => {});
+      };
+      syncWinnerCoins();
     }
 
-    if (!isMyWin) return;
-    if (creditedWinTsRef.current === currentWinner.timestamp) return;
+    if (!isMyWin) {
+      return () => {
+        if (retryTimer) clearTimeout(retryTimer);
+      };
+    }
+    if (creditedWinTsRef.current === currentWinner.timestamp) {
+      return () => {
+        if (retryTimer) clearTimeout(retryTimer);
+      };
+    }
     creditedWinTsRef.current = currentWinner.timestamp;
     setWon(true);
 
     if (settings.effects) playSfx("winner");
     if (settings.vibration && navigator.vibrate) navigator.vibrate([500, 200, 500]);
-  }, [mesa?.winner, mesa?.players, id, playerKey, userName, myEmail, isCaller, settings.effects, settings.vibration]);
+
+    return () => {
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [mesa?.winner, mesa?.players, mesa?.online, id, playerKey, userName, myEmail, isCaller, settings.effects, settings.vibration]);
 
   // Asegurar que no haya anuncios automáticos sobre los perdedores en standby
   useEffect(() => {
@@ -2413,6 +2490,26 @@ function JugarPage() {
   }, [isAdFreeRoom]);
 
   if (loading) return <BrandBackground><div className="grid min-h-[100dvh] place-items-center text-white">Cargando...</div></BrandBackground>;
+
+  if (mesa && isRoomFullInGame) {
+    return (
+      <BrandBackground>
+        <div className="flex flex-col min-h-[100dvh] items-center justify-center p-6 text-center">
+          <Users className="w-14 h-14 text-red-400 mb-4" />
+          <h2 className="text-2xl font-black text-white mb-2">Sala llena</h2>
+          <p className="text-white/75 mb-8 max-w-sm text-sm">
+            Esta sala ya alcanzó su capacidad máxima ({effectiveMaxPlayers} jugadores).
+          </p>
+          <button
+            onClick={() => navigate({ to: "/menu" })}
+            className="bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black px-8 py-3.5 rounded-full shadow-lg active:scale-95 transition-transform cursor-pointer"
+          >
+            Volver al Menú
+          </button>
+        </div>
+      </BrandBackground>
+    );
+  }
 
   if (mesa && !isVipAuthorized) {
     return (
@@ -2461,6 +2558,11 @@ function JugarPage() {
   }
 
   const connectedPlayers = mesa.players ? Object.keys(mesa.players) : [];
+
+  const returnToLobby = () => {
+    intentionalExitRef.current = true;
+    navigate({ to: "/mesa/$id", params: { id: mesa.id } });
+  };
 
   const leaveMesaToMenu = () => {
     intentionalExitRef.current = true;
@@ -2678,7 +2780,7 @@ function JugarPage() {
                 {canControl ? (
                   isFinalVipRound ? (
                     <button
-                      onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                      onClick={returnToLobby}
                       className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg shadow-amber-500/20 active:scale-95 hover:brightness-105 transition flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <Trophy className="w-4 h-4" />
@@ -2695,7 +2797,7 @@ function JugarPage() {
                   )
                 ) : isFinalVipRound ? (
                   <button
-                    onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                    onClick={returnToLobby}
                     className="w-full py-3 px-4 rounded-full font-black text-sm bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 shadow-lg active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Trophy className="w-4 h-4" />
@@ -2719,7 +2821,7 @@ function JugarPage() {
                   </button>
                   {(!mesa?.isVip || isFinalVipRound) && (
                     <button
-                      onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa!.id } })}
+                      onClick={returnToLobby}
                       className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white/80 hover:text-white text-xs font-bold transition active:scale-95 border border-white/10 text-center"
                     >
                       Salir a la sala
@@ -3097,6 +3199,7 @@ function JugarPage() {
                           <div className="flex items-center gap-2 pt-3 border-t border-white/10">
                             <input 
                               type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)}
+                              maxLength={500}
                               onKeyDown={(e) => e.key === 'Enter' && sendChat(chatInput)}
                               placeholder="Escribe un mensaje..."
                               autoFocus
@@ -3334,29 +3437,47 @@ function JugarPage() {
         {confirmRestartOpen && (
           <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
             <div className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-6 border border-white/15 shadow-2xl text-center space-y-4">
-              <h3 className="text-lg font-black text-white">¿Reiniciar la ronda actual?</h3>
-              <p className="text-xs text-white/70">
-                La ronda está en curso. Si reinicias ahora, se repartirá una nueva baraja y comenzará la siguiente ronda.
-              </p>
-              <div className="flex gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmRestartOpen(false)}
-                  className="flex-1 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmRestartOpen(false);
-                    restart();
-                  }}
-                  className="flex-1 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs"
-                >
-                  Sí, reiniciar
-                </button>
-              </div>
+              {isGameActive && getEffectiveTableCost(mesa) > 0 ? (
+                <>
+                  <h3 className="text-lg font-black text-white">Ronda con monedas en curso</h3>
+                  <p className="text-xs text-white/70">
+                    Hay monedas apostadas en el pozo de esta ronda. Espera a que haya un ganador o finalice la baraja antes de iniciar una nueva ronda.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRestartOpen(false)}
+                    className="w-full py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs"
+                  >
+                    Entendido
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h3 className="text-lg font-black text-white">¿Reiniciar la ronda actual?</h3>
+                  <p className="text-xs text-white/70">
+                    La ronda está en curso. Si reinicias ahora, se repartirá una nueva baraja y comenzará la siguiente ronda.
+                  </p>
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRestartOpen(false)}
+                      className="flex-1 py-2.5 rounded-xl bg-white/10 text-white font-bold text-xs"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmRestartOpen(false);
+                        restart();
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-amber-400 text-slate-950 font-black text-xs"
+                    >
+                      Sí, reiniciar
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -4083,7 +4204,7 @@ function JugarPage() {
               isFinalVipRound ? (
                 <button
                   type="button"
-                  onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa.id } })}
+                  onClick={returnToLobby}
                   className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.5)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
                 >
                   <Trophy className="w-4 h-4 shrink-0" />
@@ -4142,7 +4263,7 @@ function JugarPage() {
           <div className="bg-[color:var(--brand-navy)] px-4 py-3 flex items-center gap-3 shrink-0 z-30 border-t border-amber-400/25 shadow-inner">
             <button
               type="button"
-              onClick={() => navigate({ to: "/mesa/$id", params: { id: mesa.id } })}
+              onClick={returnToLobby}
               className="flex-1 bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 font-black py-3 px-4 rounded-full shadow-[0_0_20px_rgba(245,158,11,0.45)] active:scale-95 hover:brightness-105 text-sm sm:text-base tracking-wide flex items-center justify-center gap-2 transition cursor-pointer"
             >
               <Trophy className="w-4 h-4 shrink-0" />

@@ -4,7 +4,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { ref, onValue, query, orderByChild, equalTo } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
-import { isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
+import { getServerNow, isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
 import {
   isUserPartOfVipMesa,
   parseScheduledTimestamp,
@@ -76,7 +76,7 @@ export function FloatingMatchCountdown() {
 
           pruneStaleMesas(data, 5);
           const activeList: ScheduledMatch[] = [];
-          const nowMs = Date.now();
+          const nowMs = getServerNow();
 
           Object.values(data).forEach((m: any) => {
             if (!m || !m.id || !m.name) return;

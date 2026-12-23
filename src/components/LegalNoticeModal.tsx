@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ShieldCheck,
   FileText,
@@ -27,12 +28,16 @@ export function LegalNoticeModal({
 }: LegalNoticeModalProps) {
   const [activeTab, setActiveTab] = useState<LegalTab>(initialTab);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (open) setActiveTab(initialTab);
+  }, [open, initialTab]);
 
-  return (
+  if (!open || typeof document === "undefined") return null;
+
+  return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in"
+      className="fixed inset-0 z-[260] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -334,7 +339,8 @@ export function LegalNoticeModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

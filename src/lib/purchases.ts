@@ -50,6 +50,7 @@ export const COINS_BY_PRODUCT: Record<string, number> = {
 };
 
 let _initialized = false;
+let _initPromise: Promise<void> | null = null;
 
 // ─────────────────────────────────────────────────────────────
 //  Inicialización (llamar una vez al arrancar la app)
@@ -60,28 +61,42 @@ export async function initPurchases(userId?: string): Promise<void> {
     return;
   }
   if (_initialized) return;
+  if (_initPromise) return _initPromise;
 
-  try {
-    const platform = Capacitor.getPlatform();
-    const apiKey = platform === "ios" ? REVENUECAT_API_KEY_IOS : REVENUECAT_API_KEY_ANDROID;
+  _initPromise = (async () => {
+    try {
+      const platform = Capacitor.getPlatform();
+      const apiKey = platform === "ios" ? REVENUECAT_API_KEY_IOS : REVENUECAT_API_KEY_ANDROID;
 
-    if (!apiKey || apiKey.includes("XXXX")) {
-      console.warn("[Purchases] RevenueCat API Key pendiente de configurar para plataforma:", platform);
-      return;
+      if (!apiKey || apiKey.includes("XXXX")) {
+        console.warn("[Purchases] RevenueCat API Key pendiente de configurar para plataforma:", platform);
+        return;
+      }
+
+      await Purchases.setLogLevel({ level: LOG_LEVEL.WARN });
+      await Purchases.configure({ apiKey });
+
+      if (userId && userId !== "guest") {
+        await Purchases.logIn({ appUserID: userId });
+        await _flushPendingIapCoins(userId);
+      }
+
+      _initialized = true;
+      console.log("[Purchases] RevenueCat inicializado exitosamente en:", platform);
+    } catch (err) {
+      console.error("[Purchases] Error al inicializar RevenueCat:", err);
+    } finally {
+      _initPromise = null;
     }
+  })();
 
-    await Purchases.setLogLevel({ level: LOG_LEVEL.WARN });
-    await Purchases.configure({ apiKey });
+  return _initPromise;
+}
 
-    if (userId) {
-      await Purchases.logIn({ appUserID: userId });
-    }
-
-    _initialized = true;
-    console.log("[Purchases] RevenueCat inicializado exitosamente en:", platform);
-  } catch (err) {
-    console.error("[Purchases] Error al inicializar RevenueCat:", err);
-  }
+async function _waitForInit(): Promise<boolean> {
+  if (_initialized) return true;
+  if (_initPromise) await _initPromise;
+  return _initialized;
 }
 
 export async function identifyPurchasesUser(userId: string): Promise<void> {
@@ -128,6 +143,7 @@ export async function checkVipStatus(userId?: string): Promise<boolean> {
 
   // 2. Verificar en Firebase RTDB (fuente de verdad en nube)
   if (userId && userId !== "guest") {
+    await _flushPendingIapCoins(userId);
     try {
       await ensureAuthReady();
       const userRef = ref(db, `users/${userId}`);
@@ -154,6 +170,7 @@ export async function checkVipStatus(userId?: string): Promise<boolean> {
 // ─────────────────────────────────────────────────────────────
 export async function getVipOffering(): Promise<PurchasesPackage | null> {
   if (!Capacitor.isNativePlatform()) return null;
+  if (!(await _waitForInit())) return null;
   try {
     const offerings = await Purchases.getOfferings();
     const vipOffering = offerings.all["vip_offering"] ?? offerings.current;
@@ -170,6 +187,7 @@ export async function getVipOffering(): Promise<PurchasesPackage | null> {
 // ─────────────────────────────────────────────────────────────
 export async function getCoinsOffering(): Promise<PurchasesPackage[]> {
   if (!Capacitor.isNativePlatform()) return [];
+  if (!(await _waitForInit())) return [];
   try {
     const offerings = await Purchases.getOfferings();
     const coinsOffering = offerings.all["coins_offering"] ?? offerings.current;
@@ -316,7 +334,10 @@ export async function purchaseCoins(
 
     if (coinsToAdd > 0) {
       if (userId && userId !== "guest") {
-        await _addCoinsToFirebase(userId, coinsToAdd);
+        const synced = await _addCoinsToFirebase(userId, coinsToAdd);
+        if (!synced) {
+          _queuePendingIapCoins(userId, coinsToAdd);
+        }
       }
       const current = parseInt(localStorage.getItem("garza:coins") || "0", 10);
       localStorage.setItem("garza:coins", (current + coinsToAdd).toString());
@@ -407,16 +428,40 @@ async function _syncVipToFirebase(userId: string, vip: boolean): Promise<void> {
   }
 }
 
-async function _addCoinsToFirebase(userId: string, amount: number): Promise<void> {
+async function _addCoinsToFirebase(userId: string, amount: number): Promise<boolean> {
   try {
     await ensureAuthReady();
     const userRef = ref(db, `users/${userId}`);
     await update(userRef, {
       coins: increment(amount),
     });
+    return true;
   } catch (err) {
     console.error("[Purchases] Error acreditando monedas en Firebase:", err);
+    return false;
   }
+}
+
+function _queuePendingIapCoins(userId: string, amount: number): void {
+  if (!userId || userId === "guest" || amount <= 0) return;
+  try {
+    const k = `garza:pending_iap_coins:${userId}`;
+    const prev = parseInt(localStorage.getItem(k) || "0", 10) || 0;
+    localStorage.setItem(k, String(prev + amount));
+  } catch {}
+}
+
+async function _flushPendingIapCoins(userId: string): Promise<void> {
+  if (!userId || userId === "guest") return;
+  try {
+    const k = `garza:pending_iap_coins:${userId}`;
+    const pending = parseInt(localStorage.getItem(k) || "0", 10) || 0;
+    if (pending <= 0) return;
+    const synced = await _addCoinsToFirebase(userId, pending);
+    if (synced) {
+      localStorage.removeItem(k);
+    }
+  } catch {}
 }
 
 function _updateLocalUserCache(patch: { isVip?: boolean; coinsToAdd?: number }): void {

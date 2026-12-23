@@ -15,7 +15,7 @@ import {
   Cloud,
   Sparkles,
 } from "lucide-react";
-import logoGarza from "@/assets/logo-garza.png";
+const logoGarza = "/logo-garza.png";
 import {
   loginWithEmail,
   registerWithEmail,

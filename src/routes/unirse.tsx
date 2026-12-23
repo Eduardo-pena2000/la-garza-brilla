@@ -1,16 +1,15 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, useMemo } from "react";
-import { createPortal } from "react-dom";
-import { ArrowLeft, Users, Search, Lock, X, AlertCircle, LayoutGrid } from "lucide-react";
+import { ArrowLeft, Users, Search, Lock, LayoutGrid } from "lucide-react";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ref, onValue, query, limitToLast, get } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
-import { clampMaxPlayers, isMesaEmptyForListing, pruneStaleMesas } from "@/lib/mesaIndex";
-import { verifyRoomPassword } from "@/lib/security";
+import { clampMaxPlayers, getMesaPlayersCount, getServerNow, isMesaEmptyForListing, pruneStaleMesas } from "@/lib/mesaIndex";
 import { getGameModeLabel } from "@/lib/gameModes";
 import { BrandBackground } from "@/components/BrandBackground";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
+import { PrivateMesaPasswordModal } from "@/components/PrivateMesaPasswordModal";
 
 export const Route = createFileRoute("/unirse")({
   component: LobbyBrowserPage,
@@ -27,8 +26,6 @@ function LobbyBrowserPage() {
   
   // Password Modal
   const [selectedMesa, setSelectedMesa] = useState<any>(null);
-  const [passwordInput, setPasswordInput] = useState("");
-  const [passwordError, setPasswordError] = useState("");
 
   // Table Selection Modal
   const [pendingJoinMesa, setPendingJoinMesa] = useState<any>(null);
@@ -55,7 +52,7 @@ function LobbyBrowserPage() {
           if (data) {
             pruneStaleMesas(data, 5);
             // Obtenemos salas públicas activas desde el índice ligero mesas_index
-            const now = Date.now();
+            const now = getServerNow();
             const activeList = Object.values(data)
               .filter((m: any) => {
                 if (!m || !m.id || !m.name || !m.host || !m.size || !m.createdAt) return false;
@@ -104,8 +101,6 @@ function LobbyBrowserPage() {
   async function handleMesaClick(mesa: any) {
     if (mesa.locked) {
       setSelectedMesa(mesa);
-      setPasswordInput("");
-      setPasswordError("");
       return;
     }
     try {
@@ -118,29 +113,6 @@ function LobbyBrowserPage() {
       setPendingJoinMesa(snap.val());
     } catch {
       setPendingJoinMesa(mesa);
-    }
-  }
-
-  async function handlePasswordSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedMesa) return;
-    try {
-      await ensureAuthReady();
-      const snap = await get(ref(database, `mesas/${selectedMesa.id}`));
-      if (!snap.exists()) {
-        setPasswordError("Esta mesa ya no está disponible.");
-        return;
-      }
-      const liveMesa = snap.val();
-      const ok = await verifyRoomPassword(liveMesa.id || selectedMesa.id, passwordInput, liveMesa.password);
-      if (ok) {
-        setSelectedMesa(null);
-        setPendingJoinMesa(liveMesa);
-      } else {
-        setPasswordError("Contraseña incorrecta");
-      }
-    } catch {
-      setPasswordError("No se pudo verificar la contraseña. Intenta de nuevo.");
     }
   }
 
@@ -199,12 +171,7 @@ function LobbyBrowserPage() {
           ) : filteredMesas.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 animate-slide-up-soft">
               {filteredMesas.map((m) => {
-                const playersCount =
-                  typeof m.playersCount === "number"
-                    ? m.playersCount
-                    : m.players
-                    ? Object.keys(m.players).length
-                    : 0;
+                const playersCount = getMesaPlayersCount(m);
                 const isGameInProgress = m.status === "en-juego";
 
                 return (
@@ -292,60 +259,14 @@ function LobbyBrowserPage() {
         </main>
 
         {/* Password Modal */}
-        {selectedMesa && typeof document !== "undefined" && createPortal(
-          <div 
-            onClick={() => setSelectedMesa(null)}
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 animate-fade-in"
-          >
-            <div 
-              onClick={(e) => e.stopPropagation()}
-              className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-6 ring-1 ring-white/10 shadow-2xl animate-pop-in border border-white/20 relative"
-            >
-              <button 
-                type="button"
-                onClick={() => setSelectedMesa(null)}
-                className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition active:scale-95 touch-manipulation cursor-pointer"
-                aria-label="Cerrar modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              
-              <div className="w-16 h-16 rounded-full bg-[color:var(--brand-gold)]/20 text-[color:var(--brand-gold)] flex items-center justify-center mx-auto mb-4 border border-[color:var(--brand-gold)]/30">
-                <Lock className="w-8 h-8" />
-              </div>
-              
-              <h2 className="text-xl font-black text-white text-center mb-1">Mesa Privada</h2>
-              <p className="text-white/60 text-center text-sm mb-6">Ingresa la contraseña para entrar a <strong>{selectedMesa.name}</strong></p>
-              
-              <form onSubmit={handlePasswordSubmit} className="flex flex-col gap-4">
-                <input
-                  type="password"
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  placeholder="Contraseña..."
-                  autoFocus
-                  className="w-full bg-black/30 border border-white/10 rounded-2xl py-4 px-4 text-center text-xl font-bold text-white placeholder:text-white/20 focus:outline-none focus:border-[color:var(--brand-gold)] transition-colors shadow-inner"
-                />
-                
-                {passwordError && (
-                  <div className="flex items-center justify-center gap-1.5 text-red-400 text-sm font-bold bg-red-500/10 py-2 rounded-lg animate-shake">
-                    <AlertCircle className="w-4 h-4" />
-                    {passwordError}
-                  </div>
-                )}
-                
-                <button
-                  type="submit"
-                  disabled={passwordInput.trim().length === 0}
-                  className="w-full bg-[color:var(--brand-gold)] text-[color:var(--brand-navy-deep)] font-black py-4 rounded-xl hover:scale-[1.02] active:scale-95 transition-all shadow-[0_5px_15px_rgba(255,215,0,0.3)] disabled:opacity-50 disabled:pointer-events-none mt-2 touch-manipulation cursor-pointer"
-                >
-                  Entrar a la mesa
-                </button>
-              </form>
-            </div>
-          </div>,
-          document.body
-        )}
+        <PrivateMesaPasswordModal
+          mesa={selectedMesa}
+          onClose={() => setSelectedMesa(null)}
+          onVerified={(liveMesa) => {
+            setSelectedMesa(null);
+            setPendingJoinMesa(liveMesa);
+          }}
+        />
 
         {/* Modal de Selección de Tablas antes de unirse */}
         <JoinTableSelectionModal

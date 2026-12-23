@@ -13,6 +13,7 @@ import {
 } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
+import { LegalNoticeModal, type LegalTab } from "@/components/LegalNoticeModal";
 import type { PurchasesPackage } from "@revenuecat/purchases-capacitor";
 
 interface VipSubscriptionModalProps {
@@ -31,6 +32,7 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
   const [vipPackage, setVipPackage] = useState<PurchasesPackage | null>(null);
   const [storePrice, setStorePrice] = useState<string>("$99 MXN / mes");
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -85,9 +87,21 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
     setErrorMsg(null);
     try {
       let result: PurchaseResult;
-      if (Capacitor.isNativePlatform() && vipPackage) {
-        // Compra real via App Store / Play Store
-        result = await purchaseVip(getUserId(), vipPackage);
+      if (Capacitor.isNativePlatform()) {
+        let activePkg = vipPackage;
+        if (!activePkg) {
+          activePkg = await getVipOffering();
+          if (activePkg) {
+            setVipPackage(activePkg);
+            setStorePrice(activePkg.product.priceString + " / mes");
+          }
+        }
+        if (!activePkg) {
+          setErrorMsg("No se pudo obtener el precio desde la tienda. Verifica tu conexión e intenta de nuevo.");
+          setLoading(false);
+          return;
+        }
+        result = await purchaseVip(getUserId(), activePkg);
       } else {
         // Simulación en web/dev
         result = await purchaseVip(getUserId(), {} as PurchasesPackage);
@@ -298,7 +312,9 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
           <div className="flex items-baseline justify-between mb-3 px-1">
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider text-white/50 block">Plan Mensual</span>
-              <span className="text-2xl font-black text-amber-300">$99 MXN</span>
+              <span className="text-2xl font-black text-amber-300">
+                {vipPackage?.product?.priceString || "$99 MXN"}
+              </span>
               <span className="text-xs text-white/60"> / mes</span>
             </div>
             <div className="text-right">
@@ -367,9 +383,25 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
               )}
 
               {/* Aviso legal requerido por Apple */}
-              <p className="text-center text-[10px] text-white/30 leading-relaxed px-2">
+              <p className="text-center text-[10px] text-white/40 leading-relaxed px-2">
                 La suscripción se cobra a tu cuenta de {typeof window !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent) ? "App Store" : "Google Play"}.
-                Se renueva automáticamente hasta que canceles. Cancela en cualquier momento desde la configuración de tu cuenta.
+                Se renueva automáticamente hasta que canceles. Cancela en cualquier momento desde la configuración de tu cuenta.{" "}
+                <button
+                  type="button"
+                  onClick={() => setLegalTab("terminos")}
+                  className="underline text-white/70 hover:text-white cursor-pointer"
+                >
+                  Términos de Uso
+                </button>{" "}
+                y{" "}
+                <button
+                  type="button"
+                  onClick={() => setLegalTab("privacidad")}
+                  className="underline text-white/70 hover:text-white cursor-pointer"
+                >
+                  Política de Privacidad
+                </button>
+                .
               </p>
             </div>
           )}
@@ -396,6 +428,12 @@ export function VipSubscriptionModal({ open, onClose, onSuccess }: VipSubscripti
             handleSubscribe();
           }, 50);
         }}
+      />
+
+      <LegalNoticeModal
+        open={Boolean(legalTab)}
+        initialTab={legalTab || "terminos"}
+        onClose={() => setLegalTab(null)}
       />
     </>
   );

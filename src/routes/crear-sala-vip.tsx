@@ -33,6 +33,7 @@ import { auth, database } from "@/lib/firebase";
 import { getPlayerSessionKey, getDeviceId } from "@/lib/playerIdentity";
 import {
   clampMaxPlayers,
+  getServerNow,
   isMesaExpired,
   pruneStaleMesas,
   removeMesaResources,
@@ -43,7 +44,8 @@ import {
 import { parseScheduledTimestamp } from "@/lib/vipInvites";
 import { checkVipStatus } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey, ensureAuthReady } from "@/lib/auth";
-import { ensureTablasForCount } from "@/lib/tablas";
+import { ensureTablasForCount, type Mode, type Size } from "@/lib/tablas";
+import { GAME_MODE_LIST as MODES } from "@/lib/gameModes";
 
 function formatLocalDateISO(d: Date): string {
   const y = d.getFullYear();
@@ -62,8 +64,6 @@ export const Route = createFileRoute("/crear-sala-vip")({
   component: CrearSalaVipPage,
 });
 
-type Size = "4x4" | "5x5";
-type Mode = "normal" | "pozo" | "esquinas" | "sieteLoco" | "modoX";
 type WizardStep = 0 | 1 | 2 | 3;
 
 interface VipRound {
@@ -73,14 +73,6 @@ interface VipRound {
   mode: Mode;
   prize: string;
 }
-
-const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { id: "normal", label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
-  { id: "pozo", label: "Pozo", hint: "Centro de la tabla", icon: CircleDot },
-  { id: "esquinas", label: "4 Esquinas", hint: "Las 4 esquinas", icon: LayoutGrid },
-  { id: "sieteLoco", label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
-  { id: "modoX", label: "Modo X", hint: "Diagonal en X", icon: X },
-];
 
 const QUICK_ROOM_NAMES = [
   "Torneo Estelar VIP",
@@ -241,7 +233,7 @@ function CrearSalaVipPage() {
           const data = snapshot.val();
           if (data) {
             pruneStaleMesas(data, 5);
-            const now = Date.now();
+            const now = getServerNow();
             const myKey = getPlayerSessionKey();
             const hostEmailKey = hostEmail ? encodeEmailKey(hostEmail) : "";
             const list = Object.values(data)
@@ -416,7 +408,6 @@ function CrearSalaVipPage() {
             isVip: true,
           },
         },
-        online: { [hostKey]: true },
         prizePool: 0,
         createdAt,
         lastActivityAt: serverTimestamp(),

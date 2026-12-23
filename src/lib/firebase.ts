@@ -3,6 +3,7 @@ import { initializeApp } from "firebase/app";
 import { getDatabase } from "firebase/database";
 import {
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   getAuth,
   initializeAuth,
   type Auth,
@@ -27,6 +28,7 @@ if (typeof window !== "undefined" && Capacitor.isNativePlatform()) {
   try {
     resolvedAuth = initializeAuth(app, {
       persistence: browserLocalPersistence,
+      popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {
     resolvedAuth = getAuth(app);

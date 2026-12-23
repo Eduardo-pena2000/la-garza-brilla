@@ -2,6 +2,7 @@ import { get, increment, ref, runTransaction, set, update } from "firebase/datab
 import { database } from "@/lib/firebase";
 import {
   applyUserSession,
+  DEFAULT_OWNED,
   encodeEmailKey,
   ensureAuthReady,
   getCurrentUser,
@@ -9,7 +10,7 @@ import {
   type UserAccount,
 } from "@/lib/auth";
 
-export const DEFAULT_OWNED = ["wp_clasico", "deck_clasica", "marker_frijol"] as const;
+export { DEFAULT_OWNED };
 
 export function getLocalCoins(): number {
   if (typeof window === "undefined") return 0;
@@ -84,10 +85,41 @@ export async function adjustCoins(delta: number): Promise<number> {
 
 export async function spendCoins(cost: number): Promise<boolean> {
   if (!Number.isFinite(cost) || cost < 0) return false;
-  if (cost === 0) return true;
+  const cleanCost = Math.round(cost);
+  if (cleanCost === 0) return true;
   const current = getLocalCoins();
-  if (current < cost) return false;
-  await adjustCoins(-cost);
+  if (current < cleanCost) return false;
+
+  const user = getCurrentUser();
+  if (user?.email) {
+    try {
+      await ensureAuthReady();
+      const key = encodeEmailKey(user.email);
+      const coinsRef = ref(database, `users/${key}/coins`);
+      const tx = await runTransaction(coinsRef, (val) => {
+        const cur =
+          typeof val === "number" && Number.isFinite(val) ? Math.max(0, Math.round(val)) : 0;
+        if (cur < cleanCost) return;
+        return cur - cleanCost;
+      });
+      const authoritative =
+        typeof tx.snapshot.val() === "number" && Number.isFinite(tx.snapshot.val())
+          ? Math.max(0, Math.round(tx.snapshot.val()))
+          : undefined;
+      if (authoritative !== undefined) {
+        try {
+          localStorage.setItem("garza:coins", String(authoritative));
+          updateCachedUser({ coins: authoritative });
+          window.dispatchEvent(new Event("garza:coins-updated"));
+        } catch {}
+      }
+      return tx.committed;
+    } catch {
+      return false;
+    }
+  }
+
+  await adjustCoins(-cleanCost);
   return true;
 }
 
@@ -290,6 +322,7 @@ export async function claimPendingPayouts(): Promise<number> {
       let claimedTotal = 0;
 
       const tx = await runTransaction(payoutsRef, (current) => {
+        claimedTotal = 0;
         if (!current || typeof current !== "object") return current;
         let sum = 0;
         Object.values(current as Record<string, { amount?: number }>).forEach((entry) => {

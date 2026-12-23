@@ -49,13 +49,7 @@ const NAME_KEY = "garza:name";
 
 const STEPS = ["Nombre", "Modo", "Tablas", "Acceso", "Elegir"] as const;
 
-const MODES: { id: Mode; label: string; hint: string; icon: React.ComponentType<{ className?: string }>; gradient: string }[] = [
-  { id: "normal", label: "Normal", hint: "Tradicional: línea, cuadro chico, 4 esquinas o llena.", icon: Trophy, gradient: "var(--gradient-card-cyan)" },
-  { id: "pozo", label: "Pozo", hint: "Grupo de cartas en el centro de la tabla.", icon: CircleDot, gradient: "var(--gradient-card-pink)" },
-  { id: "esquinas", label: "4 Esquinas", hint: "Las 4 esquinas de la tabla.", icon: LayoutGrid, gradient: "var(--gradient-card-gold)" },
-  { id: "sieteLoco", label: "7 Loco", hint: "Siete cartas cualesquiera en la tabla.", icon: Zap, gradient: "var(--gradient-card-teal)" },
-  { id: "modoX", label: "Modo X", hint: "Forma una 'X' en la tabla.", icon: X, gradient: "var(--gradient-card-pink)" },
-];
+import { GAME_MODE_LIST as MODES } from "@/lib/gameModes";
 
 function AbrirMesaPage() {
   const navigate = useNavigate();
@@ -155,7 +149,6 @@ function AbrirMesaPage() {
       const hostKey = getPlayerSessionKey();
       const hashedPassword = locked && password.trim() ? await hashRoomPassword(mesaId, password) : "";
       const createdAt = Date.now();
-      const online = { [hostKey]: true };
       const mesa = {
         id: mesaId,
         name: name.trim(),
@@ -182,7 +175,6 @@ function AbrirMesaPage() {
             ready: true,
           },
         },
-        online,
         status: "abierta" as const,
         prizePool: 0,
         createdAt,

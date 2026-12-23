@@ -12,10 +12,11 @@ import { getPlayerSessionKey } from "@/lib/playerIdentity";
 import cardsFan from "@/assets/cards-fan.png";
 import featureJoin from "@/assets/feature-join.png";
 import featureShop from "@/assets/feature-shop.png";
-import logoGarza from "@/assets/logo-garza.png";
+const logoGarza = "/logo-garza.png";
 import { getGameModeLabel } from "@/lib/gameModes";
 import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { JoinTableSelectionModal } from "@/components/JoinTableSelectionModal";
+import { PrivateMesaPasswordModal } from "@/components/PrivateMesaPasswordModal";
 import { CoinAnimation } from "@/components/CoinAnimation";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { ChestPreviewModal } from "@/components/ChestPreviewModal";
@@ -24,15 +25,19 @@ import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { FriendsModal } from "@/components/FriendsModal";
 import { getCurrentUser, ensureAuthReady } from "@/lib/auth";
 import { setPresenceActivity, subscribeFriendRequests } from "@/lib/friends";
-import { addOwnedItems, getLocalCoins, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
-import { recordLootClaim } from "@/lib/loot";
-import { clampMaxPlayers, isMesaEmptyForListing, isMesaExpired, pruneStaleMesas } from "@/lib/mesaIndex";
-import { verifyRoomPassword } from "@/lib/security";
+import { getLocalCoins, grantCoins } from "@/lib/economy";
+import { purchaseAndOpenChest } from "@/lib/loot";
+import {
+  clampMaxPlayers,
+  getMesaPlayersCount,
+  getServerNow,
+  isMesaEmptyForListing,
+  isMesaExpired,
+  pruneStaleMesas,
+} from "@/lib/mesaIndex";
 import {
   CHESTS,
-  openChest,
   getChestInventory,
-  consumeChestFromInventory,
   type ChestConfig,
   type ChestInventory,
   type RewardItem,
@@ -132,8 +137,6 @@ export function InicioView({
 
   // Password Modal State for Locked Mesas
   const [selectedLockedMesa, setSelectedLockedMesa] = useState<any>(null);
-  const [passwordInput, setPasswordInput] = useState("");
-  const [passwordError, setPasswordError] = useState("");
 
   // Seasonal Clash Royale Offers State
   const [selectedPromoOffer, setSelectedPromoOffer] = useState<any>(null);
@@ -185,7 +188,7 @@ export function InicioView({
           const data = snapshot.val();
           if (data) {
             pruneStaleMesas(data, 5);
-            const now = Date.now();
+            const now = getServerNow();
             const communityList = Object.values(data).filter((m: any) => {
               if (!m || !m.id || !m.name || !m.host || !m.createdAt || m.status === "terminada") return false;
               if (m.isVip || m.mode === "VIP" || m.isScheduled) return false;
@@ -194,8 +197,8 @@ export function InicioView({
             });
 
             const ranked = communityList.sort((a: any, b: any) => {
-              const aPlayers = typeof a.playersCount === "number" ? a.playersCount : (a.players ? Object.keys(a.players).length : 0);
-              const bPlayers = typeof b.playersCount === "number" ? b.playersCount : (b.players ? Object.keys(b.players).length : 0);
+              const aPlayers = getMesaPlayersCount(a);
+              const bPlayers = getMesaPlayersCount(b);
               const aMax = clampMaxPlayers(a.maxPlayers, false);
               const bMax = clampMaxPlayers(b.maxPlayers, false);
 
@@ -230,7 +233,7 @@ export function InicioView({
             return;
           }
           pruneStaleMesas(data, 5);
-          const now = Date.now();
+          const now = getServerNow();
           const currentUser = getCurrentUser();
           const userEmail = (currentUser?.email || "").trim().toLowerCase();
           const userName = (currentUser?.name || (typeof window !== "undefined" ? localStorage.getItem("garza:name") : "") || "").trim();
@@ -387,32 +390,12 @@ export function InicioView({
       (document.activeElement as HTMLElement | null)?.blur?.();
     } catch {}
 
-    const ownedCount = chestInventory[chestConfig.id] || 0;
-    if (ownedCount > 0) {
-      consumeChestFromInventory(chestConfig.id);
-      const nextInv = getChestInventory();
-      setChestInventory(nextInv);
-      void syncUserProfilePatch({ chestInventory: nextInv as any });
-    } else {
-      const paid = await spendCoins(chestConfig.price);
-      if (!paid) return;
-      setCoins(getLocalCoins());
-    }
-
-    const generated = openChest(chestConfig);
-    const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
-    const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
-    if (totalCoins > 0) {
-      await grantCoins(totalCoins);
-      setCoins(getLocalCoins());
-    }
-    if (newIds.length > 0) {
-      await addOwnedItems(newIds);
-    }
-    recordLootClaim(generated, chestConfig.name);
-
+    const result = await purchaseAndOpenChest(chestConfig);
+    if (!result) return;
+    setChestInventory(result.nextInventory);
+    setCoins(result.coins);
     setActiveChest(chestConfig);
-    setChestRewards(generated);
+    setChestRewards(result.rewards);
   };
 
   // Ofertas de la Tienda y Especial de Temporada
@@ -476,8 +459,6 @@ export function InicioView({
   async function handleMesaClick(mesa: any) {
     if (mesa.locked) {
       setSelectedLockedMesa(mesa);
-      setPasswordInput("");
-      setPasswordError("");
       return;
     }
     try {
@@ -490,33 +471,6 @@ export function InicioView({
       setPendingJoinMesa(snap.val());
     } catch {
       setPendingJoinMesa(mesa);
-    }
-  }
-
-  async function handlePasswordSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedLockedMesa) return;
-    try {
-      await ensureAuthReady();
-      const snap = await get(ref(database, `mesas/${selectedLockedMesa.id}`));
-      if (!snap.exists()) {
-        setPasswordError("Esta mesa ya no está disponible.");
-        return;
-      }
-      const liveMesa = snap.val();
-      const ok = await verifyRoomPassword(
-        liveMesa.id || selectedLockedMesa.id,
-        passwordInput,
-        liveMesa.password
-      );
-      if (ok) {
-        setSelectedLockedMesa(null);
-        setPendingJoinMesa(liveMesa);
-      } else {
-        setPasswordError("Contraseña incorrecta");
-      }
-    } catch {
-      setPasswordError("No se pudo verificar la contraseña.");
     }
   }
 
@@ -909,12 +863,7 @@ export function InicioView({
         {publicMesas.length > 0 ? (
           <div className="flex overflow-x-auto gap-3 px-4 pb-4 hide-scrollbar snap-x scroll-touch-x">
             {publicMesas.map((m) => {
-              const playersCount =
-                typeof m.playersCount === "number"
-                  ? m.playersCount
-                  : m.players
-                  ? Object.keys(m.players).length
-                  : 0;
+              const playersCount = getMesaPlayersCount(m);
               const isLocked = Boolean(m.locked);
               const maxPlayers = clampMaxPlayers(m.maxPlayers, false);
               const isFull = playersCount >= maxPlayers;
@@ -1335,60 +1284,14 @@ export function InicioView({
       />
 
       {/* Password Modal for Locked Tables */}
-      {selectedLockedMesa && typeof document !== "undefined" && createPortal(
-        <div 
-          onClick={() => setSelectedLockedMesa(null)}
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-fade-in"
-        >
-          <div 
-            onClick={(e) => e.stopPropagation()}
-            className="bg-[color:var(--brand-navy-deep)] w-full max-w-sm rounded-3xl p-6 ring-1 ring-white/10 shadow-2xl animate-pop-in border border-white/20 relative"
-          >
-            <button 
-              type="button"
-              onClick={() => setSelectedLockedMesa(null)}
-              className="absolute top-4 right-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white transition active:scale-95 touch-manipulation cursor-pointer"
-              aria-label="Cerrar modal"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            
-            <div className="w-16 h-16 rounded-full bg-amber-400/20 text-amber-300 flex items-center justify-center mx-auto mb-4 border border-amber-400/30">
-              <Lock className="w-8 h-8" />
-            </div>
-            
-            <h2 className="text-xl font-black text-white text-center mb-1">Mesa Privada</h2>
-            <p className="text-white/60 text-center text-sm mb-6">Ingresa la contraseña para entrar a <strong>{selectedLockedMesa.name}</strong></p>
-            
-            <form onSubmit={handlePasswordSubmit} className="flex flex-col gap-4">
-              <input
-                type="password"
-                value={passwordInput}
-                onChange={(e) => setPasswordInput(e.target.value)}
-                placeholder="Contraseña..."
-                autoFocus
-                className="w-full bg-black/30 border border-white/10 rounded-2xl py-4 px-4 text-center text-xl font-bold text-white placeholder:text-white/20 focus:outline-none focus:border-amber-400 transition-colors shadow-inner"
-              />
-              
-              {passwordError && (
-                <div className="flex items-center justify-center gap-1.5 text-red-400 text-sm font-bold bg-red-500/10 py-2 rounded-lg animate-shake">
-                  <AlertCircle className="w-4 h-4" />
-                  {passwordError}
-                </div>
-              )}
-              
-              <button
-                type="submit"
-                disabled={passwordInput.trim().length === 0}
-                className="w-full bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-black py-4 rounded-xl hover:scale-[1.02] active:scale-95 transition-all shadow-[0_5px_15px_rgba(255,215,0,0.3)] disabled:opacity-50 disabled:pointer-events-none mt-2 touch-manipulation cursor-pointer"
-              >
-                Entrar a la mesa
-              </button>
-            </form>
-          </div>
-        </div>,
-        document.body
-      )}
+      <PrivateMesaPasswordModal
+        mesa={selectedLockedMesa}
+        onClose={() => setSelectedLockedMesa(null)}
+        onVerified={(liveMesa) => {
+          setSelectedLockedMesa(null);
+          setPendingJoinMesa(liveMesa);
+        }}
+      />
 
       {/* VIP Subscription Modal */}
       <VipSubscriptionModal

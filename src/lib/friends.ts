@@ -19,8 +19,10 @@ import {
 import {
   clampVipTablesCount,
   createVipInviteToken,
+  normalizeRegisteredPlayers,
   saveVipInviteTokenToRoom,
 } from "@/lib/vipInvites";
+import { clampMaxPlayers } from "@/lib/mesaIndex";
 
 export interface FriendRecord {
   userKey: string;
@@ -917,6 +919,33 @@ export async function sendRoomInviteToFriend(
   }
 
   await ensureAuthReady();
+  const mesaSnap = await get(ref(database, `mesas/${room.id}`)).catch(() => null);
+  if (!mesaSnap?.exists()) {
+    return { ok: false, error: "Esta sala ya no existe." };
+  }
+  const liveMesa = mesaSnap.val();
+  const cap = clampMaxPlayers(liveMesa.maxPlayers, Boolean(liveMesa.isVip));
+  if (liveMesa.isVip) {
+    const regList = normalizeRegisteredPlayers(liveMesa.registeredPlayers);
+    const isHostTarget = Boolean(
+      liveMesa.hostEmail && encodeEmailKey(liveMesa.hostEmail) === friendKey
+    );
+    const alreadyRegistered = regList.some(
+      (p) => (p.email && encodeEmailKey(p.email) === friendKey) || p.id === friendKey
+    );
+    if (isHostTarget || alreadyRegistered) {
+      return { ok: false, error: "Este jugador ya forma parte de la sala VIP." };
+    }
+    if (regList.length + 1 >= cap) {
+      return { ok: false, error: `Esta Sala VIP alcanzó su capacidad máxima (${cap} jugadores).` };
+    }
+  } else {
+    const playersObj = (liveMesa.players || {}) as Record<string, unknown>;
+    if (!playersObj[friendKey] && Object.keys(playersObj).length >= cap) {
+      return { ok: false, error: `Esta sala alcanzó su capacidad máxima (${cap} jugadores).` };
+    }
+  }
+
   const myKey = encodeEmailKey(me.email);
   let tokenId: string | undefined;
   let assignedCount: number | undefined;

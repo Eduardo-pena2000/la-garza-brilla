@@ -30,6 +30,7 @@ dist-ssr
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+*.code-workspace
 .idea
 .DS_Store
 *.suo
@@ -41,5 +42,6 @@ dist-ssr
 
 # Design, raw documents & duplicate artifacts
 *.pdf
+* 2
 * 2.*
 

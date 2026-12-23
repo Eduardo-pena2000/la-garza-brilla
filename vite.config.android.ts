@@ -10,6 +10,9 @@ const projectRoot = import.meta.dirname ?? path.resolve(".");
 export default defineConfig({
   root: "android-entry",
   publicDir: path.resolve(projectRoot, "public"),
+  define: {
+    "import.meta.env.VITE_MOBILE_SPA": JSON.stringify("true"),
+  },
   plugins: [
     TanStackRouterVite({
       routesDirectory: path.resolve(projectRoot, "src/routes"),

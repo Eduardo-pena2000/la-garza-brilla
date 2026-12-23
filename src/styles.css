@@ -5,20 +5,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/*
- * Design system definition.
- *
- * The @theme inline block maps CSS custom properties to Tailwind utility
- * classes (e.g. --color-primary -> bg-primary, text-primary).
- *
- * The :root and .dark blocks define the actual color values using oklch.
- * All colors MUST use oklch format.
- *
- * To add a new semantic color:
- * 1. Add the variable to :root (light value) and .dark (dark value)
- * 2. Register it in @theme inline as --color-<name>: var(--<name>)
- */
-
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -47,6 +33,9 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-ring-offset-background: var(--background);
+  --color-gold: var(--gold);
+  --color-gold-deep: var(--gold-deep);
+  --color-success: var(--success);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -63,8 +52,7 @@
 }
 
 :root {
-  --radius: 0.625rem;
-  /* Brand palette inspired by Lotería La Garza logo */
+  --radius: 1rem;
   --brand-navy: oklch(0.28 0.13 260);
   --brand-navy-deep: oklch(0.20 0.12 262);
   --brand-navy-dark: oklch(0.14 0.09 262);
@@ -73,33 +61,45 @@
   --brand-gold: oklch(0.82 0.16 85);
   --brand-teal: oklch(0.72 0.13 190);
 
-  --background: oklch(0.98 0.01 240);
-  --foreground: oklch(0.18 0.08 262);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.18 0.08 262);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.18 0.08 262);
-  --primary: var(--brand-navy-deep);
-  --primary-foreground: oklch(0.99 0.005 240);
-  --secondary: var(--brand-cyan);
-  --secondary-foreground: var(--brand-navy-dark);
-  --muted: oklch(0.94 0.02 240);
-  --muted-foreground: oklch(0.45 0.05 260);
-  --accent: var(--brand-pink);
-  --accent-foreground: oklch(0.99 0.005 240);
-  --destructive: oklch(0.6 0.22 25);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.88 0.03 240);
-  --input: oklch(0.92 0.02 240);
-  --ring: var(--brand-cyan);
+  --background: oklch(0.24 0.13 265);
+  --foreground: oklch(0.99 0.005 250);
+  --card: oklch(0.31 0.13 264);
+  --card-foreground: oklch(0.99 0.005 250);
+  --popover: oklch(0.31 0.13 264);
+  --popover-foreground: oklch(0.99 0.005 250);
+  --primary: oklch(0.85 0.17 88);
+  --primary-foreground: oklch(0.25 0.09 265);
+  --secondary: oklch(0.36 0.14 264);
+  --secondary-foreground: oklch(0.99 0.005 250);
+  --muted: oklch(0.33 0.12 264);
+  --muted-foreground: oklch(0.78 0.05 255);
+  --accent: oklch(0.55 0.24 285);
+  --accent-foreground: oklch(0.99 0.005 250);
+  --destructive: oklch(0.62 0.23 25);
+  --destructive-foreground: oklch(0.99 0.005 250);
+  --border: oklch(0.45 0.15 265 / 55%);
+  --input: oklch(0.45 0.15 265 / 55%);
+  --ring: oklch(0.85 0.17 88);
+  --gold: oklch(0.85 0.17 88);
+  --gold-deep: oklch(0.76 0.16 72);
+  --success: oklch(0.75 0.19 150);
 
   --gradient-brand: linear-gradient(160deg, oklch(0.32 0.14 258) 0%, oklch(0.18 0.12 262) 60%, oklch(0.12 0.09 262) 100%);
+  --gradient-app: radial-gradient(
+    120% 80% at 50% 0%,
+    oklch(0.34 0.17 265) 0%,
+    oklch(0.22 0.12 266) 60%,
+    oklch(0.17 0.09 266) 100%
+  );
+  --gradient-gold: linear-gradient(180deg, oklch(0.9 0.16 92), oklch(0.78 0.17 72));
+  --gradient-card: linear-gradient(160deg, oklch(0.35 0.14 264), oklch(0.28 0.12 265));
   --gradient-card-pink: linear-gradient(135deg, oklch(0.72 0.22 5), oklch(0.62 0.24 355));
   --gradient-card-cyan: linear-gradient(135deg, oklch(0.78 0.13 200), oklch(0.55 0.14 220));
   --gradient-card-teal: linear-gradient(135deg, oklch(0.78 0.13 185), oklch(0.55 0.14 200));
   --gradient-card-gold: linear-gradient(135deg, oklch(0.86 0.17 90), oklch(0.72 0.18 70));
   --shadow-brand: 0 10px 30px -10px oklch(0.18 0.12 262 / 0.45);
-  --shadow-card: 0 6px 18px -6px oklch(0.18 0.12 262 / 0.35);
+  --shadow-gold: 0 8px 24px -6px oklch(0.85 0.17 88 / 55%);
+  --shadow-card: 0 10px 26px -14px oklch(0 0 0 / 80%);
 
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
@@ -173,17 +173,19 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    background-image: var(--gradient-app);
+    background-attachment: fixed;
+    overscroll-behavior-y: none;
+    -webkit-overflow-scrolling: touch;
+    -webkit-tap-highlight-color: transparent;
+    font-family: "Baloo 2", ui-rounded, system-ui, sans-serif;
   }
 }
 
-/* ============ Brand animations ============ */
+/* ============ Brand & UI Animations ============ */
 @keyframes float-y {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-8px); }
-}
-@keyframes float-y-lg {
-  0%, 100% { transform: translateY(0) rotate(-2deg); }
-  50% { transform: translateY(-14px) rotate(2deg); }
 }
 @keyframes pop-in {
   0% { transform: scale(0.6) rotate(-8deg); opacity: 0; }
@@ -194,28 +196,15 @@
   0% { transform: translateY(24px); opacity: 0; }
   100% { transform: translateY(0); opacity: 1; }
 }
-@keyframes slide-in-left {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(0); }
-}
 @keyframes shimmer-x {
   0% { transform: translateX(-120%); }
   100% { transform: translateX(220%); }
-}
-@keyframes pulse-ring {
-  0% { transform: scale(0.9); opacity: 0.7; }
-  100% { transform: scale(1.6); opacity: 0; }
 }
 @keyframes confetti-fall {
   0% { transform: translateY(-10vh) rotate(0deg); opacity: 0; }
   10% { opacity: 1; }
   100% { transform: translateY(110vh) rotate(540deg); opacity: 0; }
 }
-@keyframes gradient-shift {
-  0%, 100% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-}
-
 @keyframes fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -228,339 +217,22 @@
   from { opacity: 0; transform: translateY(10px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@keyframes auth-card-float {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-7px); }
-}
-@keyframes auth-card-float-alt {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(7px); }
-}
-
-@utility animate-fade-in { animation: fade-in 0.15s ease-out both; }
-@utility animate-modal-in { animation: modal-in 0.15s cubic-bezier(0.16, 1, 0.3, 1) both; }
-@utility animate-auth-enter { animation: auth-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@utility animate-auth-float { animation: auth-card-float 6.5s ease-in-out infinite; }
-@utility animate-auth-float-alt { animation: auth-card-float-alt 7.5s ease-in-out infinite; }
-@utility animate-float { animation: float-y 4s ease-in-out infinite; }
-@utility animate-float-lg { animation: float-y-lg 6s ease-in-out infinite; }
-@utility animate-pop-in { animation: pop-in 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-@utility animate-slide-up-soft { animation: slide-up-soft 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@utility animate-slide-in-left { animation: slide-in-left 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
-@utility animate-pulse-ring { animation: pulse-ring 2.2s ease-out infinite; }
-@utility animate-gradient-shift {
-  background-size: 200% 200%;
-  animation: gradient-shift 6s ease-in-out infinite;
-}
-
-/* Shimmer overlay used on action cards */
-@utility card-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-@utility card-shimmer-inner {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    100deg,
-    transparent 30%,
-    rgba(255, 255, 255, 0.35) 50%,
-    transparent 70%
-  );
-  animation: shimmer-x 3.5s ease-in-out infinite;
-  pointer-events: none;
-}
-
 @keyframes scratch-hand {
   0%, 100% { transform: translate(-50%, -100%) rotate(0deg); }
   25% { transform: translate(-55%, -95%) rotate(-5deg); }
   50% { transform: translate(-50%, -105%) rotate(0deg); }
   75% { transform: translate(-45%, -95%) rotate(5deg); }
 }
+
+@utility animate-fade-in { animation: fade-in 0.15s ease-out both; }
+@utility animate-modal-in { animation: modal-in 0.15s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@utility animate-auth-enter { animation: auth-enter 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+@utility animate-float { animation: float-y 4s ease-in-out infinite; }
+@utility animate-pop-in { animation: pop-in 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+@utility animate-slide-up-soft { animation: slide-up-soft 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
 .animate-scratch-hand {
   animation: scratch-hand 0.15s ease-in-out infinite;
-}
-
-/* ============ Lotería card background float ============ */
-@keyframes loteria-card-float {
-  0%, 100% { transform: translateY(0) rotate(var(--card-rot, 0deg)); }
-  33% { transform: translateY(-12px) rotate(calc(var(--card-rot, 0deg) + 3deg)); }
-  66% { transform: translateY(6px) rotate(calc(var(--card-rot, 0deg) - 2deg)); }
-}
-
-/* ============ Hero brand title ============ */
-@keyframes title-reveal {
-  0% { transform: translateY(40px) scale(0.8); opacity: 0; filter: blur(8px); }
-  100% { transform: translateY(0) scale(1); opacity: 1; filter: blur(0); }
-}
-@keyframes title-glow-pulse {
-  0%, 100% { text-shadow: 0 0 20px rgba(255, 215, 0, 0.3), 0 0 60px rgba(255, 215, 0, 0.1); }
-  50% { text-shadow: 0 0 30px rgba(255, 215, 0, 0.5), 0 0 80px rgba(255, 215, 0, 0.2), 0 2px 4px rgba(0,0,0,0.8); }
-}
-@keyframes subtitle-shimmer {
-  0% { background-position: -200% center; }
-  100% { background-position: 200% center; }
-}
-
-.brand-hero-title {
-  font-weight: 900;
-  line-height: 1;
-  text-align: center;
-  animation: title-reveal 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.brand-hero-loteria {
-  display: block;
-  font-family: 'Bungee', system-ui, sans-serif;
-  font-size: 4.8rem;
-  font-weight: 400;
-  line-height: 1;
-  letter-spacing: 0.05em;
-  position: relative;
-  /* Gold base text */
-  background: linear-gradient(to bottom, #ffea8c 0%, #ffc107 40%, #f57f17 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  text-shadow:
-    0 4px 12px rgba(255, 180, 0, 0.4),
-    0 0 40px rgba(255, 215, 0, 0.3);
-  animation: title-reveal 0.8s cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: 0.1s;
-}
-
-/* Golden shimmer sweep overlay on LOTERÍA */
-.brand-hero-loteria::after {
-  content: "LOTERÍA";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    105deg,
-    transparent 0%,
-    transparent 35%,
-    rgba(255, 215, 100, 0.7) 45%,
-    rgba(255, 240, 180, 0.9) 50%,
-    rgba(255, 215, 100, 0.7) 55%,
-    transparent 65%,
-    transparent 100%
-  );
-  background-size: 250% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: title-shimmer-sweep 4s ease-in-out 1.5s infinite;
-  pointer-events: none;
-}
-
-@keyframes title-shimmer-sweep {
-  0%, 100% { background-position: 200% center; }
-  50% { background-position: -200% center; }
-}
-
-.brand-hero-la-garza {
-  display: block;
-  font-size: 2.6rem;
-  font-weight: 300;
-  font-style: italic;
-  color: #fff1bd;
-  letter-spacing: 0.08em;
-  text-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.4),
-    0 0 20px rgba(255, 215, 0, 0.2);
-  animation:
-    title-reveal 0.8s cubic-bezier(0.22, 1, 0.36, 1) both,
-    la-garza-gold-glow 3s ease-in-out 2s infinite;
-  animation-delay: 0.3s;
-}
-
-@keyframes la-garza-gold-glow {
-  0%, 100% { text-shadow: 0 2px 6px rgba(0,0,0,0.4), 0 0 20px rgba(255,215,0,0.2); }
-  50% { text-shadow: 0 2px 6px rgba(0,0,0,0.4), 0 0 40px rgba(255,215,0,0.5), 0 0 60px rgba(255,160,0,0.3); }
-}
-
-@keyframes la-garza-glow {
-  0%, 100% { text-shadow: 0 2px 6px rgba(0,0,0,0.4), 0 0 30px rgba(255,255,255,0.1); }
-  50% { text-shadow: 0 2px 6px rgba(0,0,0,0.4), 0 0 50px rgba(255,255,255,0.25), 0 0 80px rgba(100,200,255,0.15); }
-}
-
-.brand-hero-divider {
-  width: 120px;
-  height: 2px;
-  margin: 4px auto 2px;
-  position: relative;
-  animation: title-reveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: 0.2s;
-}
-
-.brand-hero-divider::before,
-.brand-hero-divider::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1.5px;
-  background: linear-gradient(90deg, transparent 5%, rgba(255,255,255,0.7) 30%, rgba(255,255,255,0.9) 50%, rgba(255,255,255,0.7) 70%, transparent 95%);
-  border-radius: 2px;
-}
-.brand-hero-divider::before {
-  top: 0;
-}
-.brand-hero-divider::after {
-  top: 5px;
-}
-
-/* Swoosh lines around LOTERÍA title */
-.brand-hero-swoosh {
-  animation: title-reveal 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
-  animation-delay: 0.15s;
-  filter: drop-shadow(0 0 6px rgba(255, 215, 0, 0.6));
-}
-
-.brand-hero-swoosh path {
-  stroke: url(#gold-gradient);
-}
-
-/* ============ Coin pop animation ============ */
-@keyframes coin-pop {
-  0% { transform: scale(0) translate(0, 0) rotate(0deg); opacity: 0; }
-  20% { opacity: 1; transform: scale(1) translate(var(--tx-1), var(--ty-1)) rotate(45deg); }
-  80% { opacity: 1; transform: scale(1) translate(var(--tx-2), var(--ty-2)) rotate(300deg); }
-  100% { transform: scale(0.5) translate(var(--tx-2), calc(var(--ty-2) + 30px)) rotate(360deg); opacity: 0; }
-}
-
-.coin-particle {
-  position: absolute;
-  width: 24px;
-  height: 24px;
-  background: radial-gradient(circle at 30% 30%, #fff7b0 0%, #ffc107 40%, #ff8f00 80%, #b26a00 100%);
-  border-radius: 50%;
-  box-shadow: 
-    inset 0 0 0 2px rgba(255,255,255,0.4),
-    inset 0 0 4px 4px rgba(200, 140, 0, 0.5),
-    0 4px 8px rgba(0,0,0,0.4),
-    0 0 10px rgba(255, 215, 0, 0.5);
-  pointer-events: none;
-  opacity: 0;
-  z-index: 10;
-  animation: coin-pop 3.5s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
-}
-
-/* ============ NEW PROTOTYPE CSS ============ */
-:root {
-  --radius: 1rem;
-  --background: oklch(0.24 0.13 265);
-  --foreground: oklch(0.99 0.005 250);
-  --card: oklch(0.31 0.13 264);
-  --card-foreground: oklch(0.99 0.005 250);
-  --popover: oklch(0.31 0.13 264);
-  --popover-foreground: oklch(0.99 0.005 250);
-  --primary: oklch(0.85 0.17 88);
-  --primary-foreground: oklch(0.25 0.09 265);
-  --secondary: oklch(0.36 0.14 264);
-  --secondary-foreground: oklch(0.99 0.005 250);
-  --muted: oklch(0.33 0.12 264);
-  --muted-foreground: oklch(0.78 0.05 255);
-  --accent: oklch(0.55 0.24 285);
-  --accent-foreground: oklch(0.99 0.005 250);
-  --destructive: oklch(0.62 0.23 25);
-  --destructive-foreground: oklch(0.99 0.005 250);
-  --border: oklch(0.45 0.15 265 / 55%);
-  --input: oklch(0.45 0.15 265 / 55%);
-  --ring: oklch(0.85 0.17 88);
-  --gold: oklch(0.85 0.17 88);
-  --gold-deep: oklch(0.76 0.16 72);
-  --success: oklch(0.75 0.19 150);
-  --gradient-app: radial-gradient(
-      120% 80% at 50% 0%,
-      oklch(0.34 0.17 265) 0%,
-      oklch(0.22 0.12 266) 60%,
-      oklch(0.17 0.09 266) 100%
-    );
-  --gradient-gold: linear-gradient(180deg, oklch(0.9 0.16 92), oklch(0.78 0.17 72));
-  --gradient-card: linear-gradient(160deg, oklch(0.35 0.14 264), oklch(0.28 0.12 265));
-  --shadow-gold: 0 8px 24px -6px oklch(0.85 0.17 88 / 55%);
-  --shadow-card: 0 10px 26px -14px oklch(0 0 0 / 80%);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.984 0.003 247.858);
-  --sidebar-foreground: oklch(0.129 0.042 264.695);
-  --sidebar-primary: oklch(0.208 0.042 265.755);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.968 0.007 247.896);
-  --sidebar-accent-foreground: oklch(0.208 0.042 265.755);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --sidebar-ring: oklch(0.704 0.04 256.788);
-}
-
-@theme inline {
-  --color-gold: var(--gold);
-  --color-gold-deep: var(--gold-deep);
-  --color-success: var(--success);
-}
-
-.dark {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.208 0.042 265.755);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-accent: oklch(0.279 0.041 260.031);
-  --sidebar-accent-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.551 0.027 264.364);
-}
-
-@layer base {
-  * {
-    border-color: var(--color-border);
-  }
-
-  html {
-    -webkit-text-size-adjust: 100%;
-    touch-action: manipulation;
-  }
-
-  body {
-    background-color: var(--color-background);
-    color: var(--color-foreground);
-    background-image: var(--gradient-app);
-    background-attachment: fixed;
-    overscroll-behavior-y: none;
-    -webkit-overflow-scrolling: touch;
-    -webkit-tap-highlight-color: transparent;
-    font-family:
-      "Baloo 2",
-      ui-rounded,
-      system-ui,
-      sans-serif;
-  }
 }
 
 /* ============ Mobile Momentum & Non-Conflicting Scrolling ============ */
@@ -578,6 +250,13 @@
   touch-action: pan-x pan-y;
 }
 
+.hide-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 
 @utility surface-card {
   background-image: var(--gradient-card);
@@ -591,72 +270,15 @@
   box-shadow: var(--shadow-gold);
 }
 
-@utility logo-blend {
-  -webkit-mask-image: radial-gradient(
-    ellipse 58% 68% at 50% 50%,
-    #000 76%,
-    transparent 97%
-  );
-  mask-image: radial-gradient(
-    ellipse 58% 68% at 50% 50%,
-    #000 76%,
-    transparent 97%
-  );
-}
-
-@keyframes logo-float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
-@keyframes logo-pulse {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.75;
-    transform: scale(1.08);
-  }
-}
-
-@utility animate-logo-float {
-  animation: logo-float 5s ease-in-out infinite;
-}
-
-@utility animate-logo-pulse {
-  animation: logo-pulse 4s ease-in-out infinite;
-}
-
 /* ============ Clash Royale Chest Opening 3D Effects ============ */
 @keyframes chest-idle {
-  0%, 100% {
-    transform: perspective(1000px) rotateX(4deg) rotateY(-3deg) translateY(0) scale(1);
-  }
-  50% {
-    transform: perspective(1000px) rotateX(1deg) rotateY(3deg) translateY(-12px) scale(1.025);
-  }
+  0%, 100% { transform: perspective(1000px) rotateX(4deg) rotateY(-3deg) translateY(0) scale(1); }
+  50% { transform: perspective(1000px) rotateX(1deg) rotateY(3deg) translateY(-12px) scale(1.025); }
 }
-
 @keyframes chest-ground-shadow {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.55;
-    filter: blur(10px);
-  }
-  50% {
-    transform: scale(0.8);
-    opacity: 0.3;
-    filter: blur(16px);
-  }
+  0%, 100% { transform: scale(1); opacity: 0.55; filter: blur(10px); }
+  50% { transform: scale(0.8); opacity: 0.3; filter: blur(16px); }
 }
-
 @keyframes camera-shake {
   0% { transform: translate(0, 0) rotate(0deg); }
   15% { transform: translate(-4px, 3px) rotate(-0.5deg); }
@@ -666,24 +288,11 @@
   85% { transform: translate(-1px, 1px) rotate(-0.1deg); }
   100% { transform: translate(0, 0) rotate(0deg); }
 }
-
 @keyframes shockwave-expand {
-  0% {
-    transform: scale(0.15);
-    opacity: 1;
-    border-width: 8px;
-  }
-  40% {
-    opacity: 0.85;
-    border-width: 5px;
-  }
-  100% {
-    transform: scale(3);
-    opacity: 0;
-    border-width: 1px;
-  }
+  0% { transform: scale(0.15); opacity: 1; border-width: 8px; }
+  40% { opacity: 0.85; border-width: 5px; }
+  100% { transform: scale(3); opacity: 0; border-width: 1px; }
 }
-
 @keyframes lock-core-pulse {
   0%, 100% {
     transform: scale(1);
@@ -696,7 +305,6 @@
     filter: drop-shadow(0 0 25px rgba(251, 191, 36, 1)) drop-shadow(0 0 45px rgba(255, 255, 255, 0.95));
   }
 }
-
 @keyframes chest-shake-intense {
   0% { transform: perspective(1000px) scale(1) translateY(0) rotate(0deg); }
   10% { transform: perspective(1000px) scale(1.15, 0.85) translateY(8px) rotate(-5deg); }
@@ -707,45 +315,19 @@
   85% { transform: perspective(1000px) scale(1.15, 0.88) translateY(8px) rotate(11deg); }
   100% { transform: perspective(1000px) scale(1.26, 0.76) translateY(14px) rotate(0deg); }
 }
-
-@keyframes chest-hit {
-  0% { transform: perspective(1000px) scale(1) translateY(0); }
-  25% { transform: perspective(1000px) scale(1.2, 0.8) translateY(12px); }
-  50% { transform: perspective(1000px) scale(0.9, 1.18) translateY(-22px); }
-  75% { transform: perspective(1000px) scale(1.08, 0.94) translateY(-6px); }
-  100% { transform: perspective(1000px) scale(1) translateY(0); }
-}
-
 @keyframes chest-open-burst {
-  0% {
-    transform: perspective(1000px) scale(1.26, 0.76) translateY(14px);
-    filter: brightness(1.2);
-  }
-  30% {
-    transform: perspective(1000px) scale(0.82, 1.32) translateY(-42px);
-    filter: brightness(2.4);
-  }
-  60% {
-    transform: perspective(1000px) scale(1.12, 0.92) translateY(-4px);
-    filter: brightness(1.4);
-  }
-  80% {
-    transform: perspective(1000px) scale(0.96, 1.05) translateY(-14px);
-    filter: brightness(1.1);
-  }
-  100% {
-    transform: perspective(1000px) scale(1, 1) translateY(0);
-    filter: brightness(1);
-  }
+  0% { transform: perspective(1000px) scale(1.26, 0.76) translateY(14px); filter: brightness(1.2); }
+  30% { transform: perspective(1000px) scale(0.82, 1.32) translateY(-42px); filter: brightness(2.4); }
+  60% { transform: perspective(1000px) scale(1.12, 0.92) translateY(-4px); filter: brightness(1.4); }
+  80% { transform: perspective(1000px) scale(0.96, 1.05) translateY(-14px); filter: brightness(1.1); }
+  100% { transform: perspective(1000px) scale(1, 1) translateY(0); filter: brightness(1); }
 }
-
 @keyframes chest-reaction {
   0% { transform: perspective(1000px) scale(1) translateY(0); }
   30% { transform: perspective(1000px) scale(1.12, 0.88) translateY(8px); }
   65% { transform: perspective(1000px) scale(0.94, 1.06) translateY(-9px); }
   100% { transform: perspective(1000px) scale(1) translateY(0); }
 }
-
 @keyframes reward-emerge {
   0% {
     transform: perspective(1000px) translateY(140px) scale(0.12) rotateX(50deg) rotateY(-180deg);
@@ -767,133 +349,53 @@
     filter: brightness(1);
   }
 }
-
 @keyframes sunburst-spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
 }
-
 @keyframes sunburst-spin-reverse {
   0% { transform: rotate(360deg); }
   100% { transform: rotate(0deg); }
 }
-
 @keyframes screen-flash {
   0% { opacity: 0; }
   20% { opacity: 0.92; }
   100% { opacity: 0; }
 }
-
 @keyframes destello-twinkle {
-  0%, 100% {
-    transform: scale(0.7) rotate(0deg);
-    opacity: 0.25;
-  }
-  50% {
-    transform: scale(1.3) rotate(45deg);
-    opacity: 0.95;
-  }
+  0%, 100% { transform: scale(0.7) rotate(0deg); opacity: 0.25; }
+  50% { transform: scale(1.3) rotate(45deg); opacity: 0.95; }
 }
-
 @keyframes rainbow-glow {
-  0% {
-    filter: drop-shadow(0 0 15px rgba(255, 0, 128, 0.8)) hue-rotate(0deg);
-  }
-  50% {
-    filter: drop-shadow(0 0 25px rgba(0, 255, 255, 0.9)) hue-rotate(180deg);
-  }
-  100% {
-    filter: drop-shadow(0 0 15px rgba(255, 0, 128, 0.8)) hue-rotate(360deg);
-  }
+  0% { filter: drop-shadow(0 0 15px rgba(255, 0, 128, 0.8)) hue-rotate(0deg); }
+  50% { filter: drop-shadow(0 0 25px rgba(0, 255, 255, 0.9)) hue-rotate(180deg); }
+  100% { filter: drop-shadow(0 0 15px rgba(255, 0, 128, 0.8)) hue-rotate(360deg); }
 }
-
 @keyframes pulse-halo {
-  0%, 100% {
-    opacity: 0.35;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.75;
-    transform: scale(1.25);
-  }
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50% { opacity: 0.75; transform: scale(1.25); }
 }
-
-.animate-chest-idle {
-  animation: chest-idle 3s ease-in-out infinite;
-}
-
-.animate-chest-ground-shadow {
-  animation: chest-ground-shadow 3s ease-in-out infinite;
-}
-
-.animate-chest-shake {
-  animation: chest-shake-intense 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
-}
-
-.animate-chest-hit {
-  animation: chest-hit 0.38s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.animate-chest-open-burst {
-  animation: chest-open-burst 0.65s cubic-bezier(0.2, 0.9, 0.3, 1) both;
-}
-
-.animate-chest-reaction {
-  animation: chest-reaction 0.32s ease-out;
-}
-
-.animate-reward-emerge {
-  animation: reward-emerge 0.55s cubic-bezier(0.25, 1.25, 0.5, 1) both;
-}
-
-.animate-camera-shake {
-  animation: camera-shake 0.45s ease-out both;
-}
-
-.animate-shockwave {
-  animation: shockwave-expand 0.75s cubic-bezier(0.1, 0.8, 0.3, 1) forwards;
-}
-
-.animate-lock-pulse {
-  animation: lock-core-pulse 2s ease-in-out infinite;
-}
-
-.animate-sunburst {
-  animation: sunburst-spin 22s linear infinite;
-}
-
-.animate-sunburst-fast {
-  animation: sunburst-spin 8s linear infinite;
-}
-
-.animate-sunburst-reverse {
-  animation: sunburst-spin-reverse 28s linear infinite;
-}
-
-.animate-screen-flash {
-  animation: screen-flash 0.4s ease-out forwards;
-}
-
-.animate-destello {
-  animation: destello-twinkle 2.4s ease-in-out infinite;
-}
-
 @keyframes shimmer-sweep {
   0% { transform: translateX(-150%) rotate(45deg); }
   100% { transform: translateX(150%) rotate(45deg); }
 }
 
-.animate-shimmer {
-  animation: shimmer-sweep 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.animate-rainbow-glow {
-  animation: rainbow-glow 3s linear infinite;
-}
-
-.animate-pulse-halo {
-  animation: pulse-halo 2.2s ease-in-out infinite;
-}
+.animate-chest-idle { animation: chest-idle 3s ease-in-out infinite; }
+.animate-chest-ground-shadow { animation: chest-ground-shadow 3s ease-in-out infinite; }
+.animate-chest-shake { animation: chest-shake-intense 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97) both; }
+.animate-chest-open-burst { animation: chest-open-burst 0.65s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.animate-chest-reaction { animation: chest-reaction 0.32s ease-out; }
+.animate-reward-emerge { animation: reward-emerge 0.55s cubic-bezier(0.25, 1.25, 0.5, 1) both; }
+.animate-camera-shake { animation: camera-shake 0.45s ease-out both; }
+.animate-shockwave { animation: shockwave-expand 0.75s cubic-bezier(0.1, 0.8, 0.3, 1) forwards; }
+.animate-lock-pulse { animation: lock-core-pulse 2s ease-in-out infinite; }
+.animate-sunburst { animation: sunburst-spin 22s linear infinite; }
+.animate-sunburst-reverse { animation: sunburst-spin-reverse 28s linear infinite; }
+.animate-screen-flash { animation: screen-flash 0.4s ease-out forwards; }
+.animate-destello { animation: destello-twinkle 2.4s ease-in-out infinite; }
+.animate-shimmer { animation: shimmer-sweep 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+.animate-rainbow-glow { animation: rainbow-glow 3s linear infinite; }
+.animate-pulse-halo { animation: pulse-halo 2.2s ease-in-out infinite; }
 
 /* =========================================================
    AUTHENTIC VIDEO GAME UI TYPOGRAPHY & 3D BUTTONS
@@ -906,7 +408,7 @@
 .game-title {
   font-family: 'Lilita One', 'Bungee', cursive, sans-serif;
   letter-spacing: 0.04em;
-  text-shadow: 
+  text-shadow:
     0 2px 0 #0f172a,
     0 4px 0 #000000,
     0 6px 12px rgba(0, 0, 0, 0.85);
@@ -918,108 +420,68 @@
   background: linear-gradient(180deg, #fffbeb 0%, #fef08a 25%, #facc15 50%, #eab308 75%, #ca8a04 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 3px 0 #713f12) drop-shadow(0 6px 8px rgba(0,0,0,0.85));
+  filter: drop-shadow(0 3px 0 #713f12) drop-shadow(0 6px 8px rgba(0, 0, 0, 0.85));
 }
 
-.game-text-stroke {
-  font-family: 'Lilita One', 'Bungee', cursive, sans-serif;
-  -webkit-text-stroke: 1.5px #000000;
-  text-shadow: 0 3px 0 #000000, 0 5px 8px rgba(0, 0, 0, 0.9);
-}
-
-.btn-clash-yellow {
+.btn-clash-yellow,
+.btn-clash-green {
   font-family: 'Lilita One', 'Bungee', cursive, sans-serif;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   border-radius: 9999px;
-  background: linear-gradient(180deg, #fffbeb 0%, #fde047 18%, #eab308 55%, #ca8a04 88%, #a16207 100%);
   border-top: 1.5px solid rgba(255, 255, 255, 0.85);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
+  user-select: none;
+}
+
+.btn-clash-yellow:hover,
+.btn-clash-green:hover {
+  filter: brightness(1.06);
+}
+
+.btn-clash-yellow:active,
+.btn-clash-green:active {
+  transform: translateY(3px);
+  border-bottom-width: 1px;
+}
+
+.btn-clash-yellow {
+  background: linear-gradient(180deg, #fffbeb 0%, #fde047 18%, #eab308 55%, #ca8a04 88%, #a16207 100%);
   border-left: 1px solid #fde047;
   border-right: 1px solid #ca8a04;
   border-bottom: 4px solid #78350f;
   color: #3b1800;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
-  box-shadow: 
+  box-shadow:
     inset 0 2px 1px rgba(255, 255, 255, 0.8),
     inset 0 -2px 2px rgba(0, 0, 0, 0.2),
     0 4px 0 #78350f,
     0 8px 18px rgba(245, 158, 11, 0.4);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
-  user-select: none;
-}
-.btn-clash-yellow:hover {
-  filter: brightness(1.06);
 }
 .btn-clash-yellow:active {
-  transform: translateY(3px);
-  border-bottom-width: 1px;
-  box-shadow: 
+  box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.6),
     0 1px 0 #78350f,
     0 4px 8px rgba(0, 0, 0, 0.35);
 }
 
 .btn-clash-green {
-  font-family: 'Lilita One', 'Bungee', cursive, sans-serif;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  border-radius: 9999px;
   background: linear-gradient(180deg, #f0fdf4 0%, #86efac 18%, #22c55e 55%, #16a34a 88%, #14532d 100%);
-  border-top: 1.5px solid rgba(255, 255, 255, 0.85);
   border-left: 1px solid #86efac;
   border-right: 1px solid #16a34a;
   border-bottom: 4px solid #064e3b;
   color: #ffffff;
   text-shadow: 0 2px 0 #052e16, 0 0 6px rgba(0, 0, 0, 0.4);
-  box-shadow: 
+  box-shadow:
     inset 0 2px 1px rgba(255, 255, 255, 0.8),
     inset 0 -2px 2px rgba(0, 0, 0, 0.2),
     0 4px 0 #064e3b,
     0 8px 18px rgba(34, 197, 94, 0.4);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
-  user-select: none;
-}
-.btn-clash-green:hover {
-  filter: brightness(1.06);
 }
 .btn-clash-green:active {
-  transform: translateY(3px);
-  border-bottom-width: 1px;
-  box-shadow: 
+  box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.6),
     0 1px 0 #064e3b,
-    0 4px 8px rgba(0, 0, 0, 0.35);
-}
-
-.btn-clash-purple {
-  font-family: 'Lilita One', 'Bungee', cursive, sans-serif;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  border-radius: 9999px;
-  background: linear-gradient(180deg, #faf5ff 0%, #f0abfc 18%, #c026d3 55%, #9333ea 88%, #581c87 100%);
-  border-top: 1.5px solid rgba(255, 255, 255, 0.85);
-  border-left: 1px solid #f0abfc;
-  border-right: 1px solid #9333ea;
-  border-bottom: 4px solid #3b0764;
-  color: #ffffff;
-  text-shadow: 0 2px 0 #3b0764, 0 0 6px rgba(0, 0, 0, 0.4);
-  box-shadow: 
-    inset 0 2px 1px rgba(255, 255, 255, 0.8),
-    inset 0 -2px 2px rgba(0, 0, 0, 0.2),
-    0 4px 0 #3b0764,
-    0 8px 18px rgba(192, 38, 211, 0.4);
-  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.08s ease;
-  user-select: none;
-}
-.btn-clash-purple:hover {
-  filter: brightness(1.06);
-}
-.btn-clash-purple:active {
-  transform: translateY(3px);
-  border-bottom-width: 1px;
-  box-shadow: 
-    inset 0 1px 1px rgba(255, 255, 255, 0.6),
-    0 1px 0 #3b0764,
     0 4px 8px rgba(0, 0, 0, 0.35);
 }
 
@@ -1033,7 +495,7 @@
   border-left: 2px solid rgba(255, 255, 255, 0.12);
   border-right: 2px solid rgba(0, 0, 0, 0.35);
   border-bottom: 4px solid rgba(0, 0, 0, 0.6);
-  box-shadow: 
+  box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.18),
     inset 0 -2px 4px rgba(0, 0, 0, 0.4),
     0 8px 16px rgba(0, 0, 0, 0.6);
@@ -1051,7 +513,7 @@
 
 .clash-slot-comun {
   border-color: #64748b;
-  box-shadow: inset 0 2px 2px rgba(255,255,255,0.2), 0 4px 12px rgba(100, 116, 139, 0.25);
+  box-shadow: inset 0 2px 2px rgba(255, 255, 255, 0.2), 0 4px 12px rgba(100, 116, 139, 0.25);
 }
 .clash-slot-especial {
   border-color: #f59e0b;
@@ -1080,5 +542,3 @@
   opacity: 0.85;
   filter: grayscale(0.4);
 }
-
-

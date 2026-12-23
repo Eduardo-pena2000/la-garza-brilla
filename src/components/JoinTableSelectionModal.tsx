@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "@tanstack/react-router";
 import { X, Check, Plus, LayoutGrid, Users, Trophy, Play, Clock, Sparkles } from "lucide-react";
-import { ref, update, set } from "firebase/database";
+import { ref, runTransaction, set } from "firebase/database";
 import { database } from "@/lib/firebase";
 import { getThemedCard } from "@/lib/deckSkins";
 import { soundManager } from "@/lib/soundManager";
@@ -31,6 +31,7 @@ export function JoinTableSelectionModal({
   const [desiredCount, setDesiredCount] = useState<number>(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
 
   const roomSize: Size = (mesa?.size as Size) || "4x4";
   const limit: number = Math.max(1, Math.min(MAX_TABLAS, Number(mesa?.perPlayer) || MAX_TABLAS));
@@ -38,6 +39,7 @@ export function JoinTableSelectionModal({
   // Load user boards & initialize
   useEffect(() => {
     if (!open || !mesa) return;
+    setJoinError(null);
 
     const userTablas = loadTablas();
     const matching = userTablas.filter((t) => t.size === roomSize);
@@ -149,25 +151,58 @@ export function JoinTableSelectionModal({
     }
 
     // 2. Register/Update lightweight player metadata in mesas/ & full boards in mesa_boards/
+    setJoinError(null);
     try {
       const isGameInProgress = mesa.status === "en-juego";
       const isSpectator = isGameInProgress && !isHostJoining;
-      const playerRef = ref(database, `mesas/${mesa.id}/players/${playerKey}`);
-      await update(playerRef, {
+      const playerPayload = {
         id: playerKey,
         name: userName,
         role: isHostJoining ? "host" : (isSpectator ? "spectator" : "guest"),
         status: isSpectator ? "spectator" : "active",
         tablesCount: selectedIds.length,
         ready: true,
-      });
+      };
+
+      let nextCount = currentPlayersObj[playerKey] ? activePlayerCount : activePlayerCount + 1;
+      if (!mesa.isVip && !isHostJoining) {
+        let txFull = false;
+        const playersRef = ref(database, `mesas/${mesa.id}/players`);
+        const tx = await runTransaction(playersRef, (current) => {
+          const map = (current && typeof current === "object" ? current : {}) as Record<string, any>;
+          if (!map[playerKey] && Object.keys(map).length >= maxPlayers) {
+            txFull = true;
+            return;
+          }
+          return {
+            ...map,
+            [playerKey]: {
+              ...(map[playerKey] || {}),
+              ...playerPayload,
+            },
+          };
+        });
+        if (!tx.committed && txFull) {
+          setJoinError(`Esta sala alcanzó su capacidad máxima (${maxPlayers} jugadores).`);
+          setIsJoining(false);
+          return;
+        }
+        const committedMap = (tx.snapshot.val() || {}) as Record<string, any>;
+        nextCount = Object.keys(committedMap).length;
+      } else {
+        const playerRef = ref(database, `mesas/${mesa.id}/players/${playerKey}`);
+        await set(playerRef, {
+          ...(currentPlayersObj[playerKey] || {}),
+          ...playerPayload,
+        });
+      }
+
       await set(ref(database, `mesa_boards/${mesa.id}/${playerKey}`), {
         tablas: selectedTablaObjects,
         updatedAt: Date.now(),
       }).catch((err) => {
         console.warn("Could not sync mesa_boards:", err);
       });
-      const nextCount = currentPlayersObj[playerKey] ? activePlayerCount : activePlayerCount + 1;
       patchMesaIndex(mesa.id, { playersCount: nextCount });
     } catch (e) {
       console.warn("Could not register player state in Firebase", e);
@@ -438,9 +473,9 @@ export function JoinTableSelectionModal({
               )}
             </div>
 
-            {isRoomFull && (
+            {(isRoomFull || joinError) && (
               <div className="rounded-xl bg-red-500/20 border border-red-400/40 px-3 py-2 text-center text-xs font-bold text-red-200">
-                Esta sala alcanzó su capacidad máxima ({activePlayerCount}/{maxPlayers} jugadores).
+                {joinError || `Esta sala alcanzó su capacidad máxima (${activePlayerCount}/${maxPlayers} jugadores).`}
               </div>
             )}
 

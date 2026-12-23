@@ -148,13 +148,7 @@ interface Mesa {
   serverPaused?: boolean;
 }
 
-const MODE_META: Record<Mode, { label: string; hint: string; icon: React.ComponentType<{ className?: string }> }> = {
-  normal: { label: "Normal", hint: "Línea, cuadro chico, 4 esquinas o llena", icon: Trophy },
-  pozo: { label: "Pozo", hint: "Grupo al centro", icon: CircleDot },
-  esquinas: { label: "4 Esquinas", hint: "Las cuatro esquinas", icon: LayoutGrid },
-  sieteLoco: { label: "7 Loco", hint: "7 cartas cualesquiera", icon: Zap },
-  modoX: { label: "Modo X", hint: "Forma una X", icon: X },
-};
+import { GAME_MODE_META as MODE_META } from "@/lib/gameModes";
 
 const STATUS_META: Record<Status, { label: string; color: string }> = {
   abierta: { label: "Abierta", color: "var(--brand-cyan)" },
@@ -354,6 +348,9 @@ function MesaPage() {
     }
 
     if (isRegisteredVipMember) {
+      if (search.inviteId) {
+        void dismissRoomInvite(search.inviteId);
+      }
       setInviteState((prev) => (prev === "accepted_scheduled" ? prev : "in_lobby"));
       return;
     }
@@ -375,7 +372,11 @@ function MesaPage() {
   }, [mesa, isHostInLobby, isRegisteredVipMember, isInviteLink, inviteToken, search.inviteId]);
 
   useEffect(() => {
-    if (!mesa || mesa.isVip || !mesa.locked || search.friendInvite !== "1" || !search.inviteId || !myEmail) return;
+    if (!mesa || mesa.isVip || search.friendInvite !== "1" || !search.inviteId || !myEmail) return;
+    if (!mesa.locked) {
+      void dismissRoomInvite(search.inviteId);
+      return;
+    }
     let active = true;
     const myKey = encodeEmailKey(myEmail);
     void ensureAuthReady()
@@ -383,7 +384,20 @@ function MesaPage() {
       .then((snap) => {
         if (!active || !snap.exists()) return;
         const val = snap.val();
-        if (val && val.mesaId === id) {
+        const isSenderHost = Boolean(
+          (mesa.hostEmail && encodeEmailKey(mesa.hostEmail) === val?.fromKey) ||
+            (mesa.hostKey && mesa.hostKey === val?.fromKey)
+        );
+        const isSenderInPlayers = Object.values(mesa.players || {}).some(
+          (p: any) => p?.emailKey === val?.fromKey
+        );
+        if (
+          val &&
+          val.mesaId === id &&
+          typeof val.fromKey === "string" &&
+          val.fromKey !== myKey &&
+          (isSenderHost || isSenderInPlayers)
+        ) {
           setVerifiedFriendInvite(true);
           void dismissRoomInvite(search.inviteId!);
         }
@@ -482,6 +496,16 @@ function MesaPage() {
     return attachMesaPresence(id, myPlayerKey);
   }, [shouldTrackLobbyPresence, id, myPlayerKey]);
 
+  const lobbyPlayersCount = Object.keys(mesa?.players || {}).length;
+  useEffect(() => {
+    if (!id || !mesa?.id || !shouldTrackLobbyPresence) return;
+    if (!isHostInLobby) {
+      const onlineKeys = Object.keys(mesa.online || {}).filter((k) => Boolean(mesa.online?.[k])).sort();
+      if (onlineKeys[0] !== myPlayerKey) return;
+    }
+    patchMesaIndex(id, { playersCount: lobbyPlayersCount });
+  }, [id, mesa?.id, shouldTrackLobbyPresence, isHostInLobby, mesa?.online, myPlayerKey, lobbyPlayersCount]);
+
   // Register player in room (only when inside the lobby and authorized)
   useEffect(() => {
     if (inviteState !== "in_lobby") return;
@@ -523,6 +547,7 @@ function MesaPage() {
         name: myName,
         role: isGameAlreadyActiveInLobby ? "spectator" : (isHostInLobby ? "host" : "guest"),
         status: isGameAlreadyActiveInLobby ? "spectator" : "active",
+        ...(!isGameAlreadyActiveInLobby ? { botActive: null } : {}),
         ready: true,
         ...(picked.length > 0 ? { tablesCount: picked.length } : {}),
         ...(myEmail ? { emailKey: encodeEmailKey(myEmail) } : {}),
@@ -985,14 +1010,13 @@ function MesaPage() {
       return;
     }
     try {
-      const boardsSnap = await get(ref(database, `mesa_boards/${id}`)).catch(() => null);
-      if (boardsSnap?.exists()) {
-        const boardKeys = Object.keys(boardsSnap.val() || {});
-        await Promise.all(
-          boardKeys.map((k) =>
-            update(ref(database, `mesa_boards/${id}/${k}`), { marked: null }).catch(() => {})
-          )
-        );
+      const playerKeys = Object.keys(mesa.players || {});
+      if (playerKeys.length > 0) {
+        const boardPatch: Record<string, null> = {};
+        playerKeys.forEach((k) => {
+          boardPatch[`${k}/marked`] = null;
+        });
+        await update(ref(database, `mesa_boards/${id}`), boardPatch).catch(() => {});
       }
       const mesaRef = ref(database, `mesas/${id}`);
       const initialDeck = shuffleCards(DECK.map((c) => c.n));
@@ -1013,7 +1037,11 @@ function MesaPage() {
         hostLeft: null,
         roundNonce: Date.now(),
       });
-      patchMesaIndex(id, { status: "en-juego" });
+      patchMesaIndex(id, {
+        status: "en-juego",
+        currentRound: 1,
+        playersCount: playerKeys.length,
+      });
       navigate({ to: "/mesa/$id/jugar", params: { id: mesa.id } });
     } catch (e) {
       console.error(e);

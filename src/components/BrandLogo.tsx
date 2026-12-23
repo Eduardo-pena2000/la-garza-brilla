@@ -1,4 +1,4 @@
-import logoGarza from "@/assets/logo-garza.png";
+const logoGarza = "/logo-garza.png";
 
 interface BrandLogoProps {
   size?: number;

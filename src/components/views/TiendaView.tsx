@@ -22,7 +22,7 @@ import { VipSubscriptionModal } from "@/components/VipSubscriptionModal";
 import { ChestOpeningModal } from "@/components/ChestOpeningModal";
 import { ChestPreviewModal } from "@/components/ChestPreviewModal";
 import { RewardedAdModal, getDailyRewardedAdState } from "@/components/RewardedAdModal";
-import { addOwnedItems, getLocalCoins, getLocalOwned, grantCoins, spendCoins, syncUserProfilePatch } from "@/lib/economy";
+import { addOwnedItems, getLocalCoins, getLocalOwned, grantCoins, spendCoins } from "@/lib/economy";
 import { EmailAuthModal } from "@/components/EmailAuthModal";
 import { Capacitor } from "@capacitor/core";
 import {
@@ -32,7 +32,7 @@ import {
   restorePurchases,
 } from "@/lib/purchases";
 import { getCurrentUser, encodeEmailKey } from "@/lib/auth";
-import { recordLootClaim } from "@/lib/loot";
+import { purchaseAndOpenChest, recordLootClaim } from "@/lib/loot";
 import type { PurchasesPackage } from "@revenuecat/purchases-capacitor";
 import {
   CHESTS,
@@ -209,35 +209,15 @@ export function TiendaView({ onBack }: { onBack?: () => void }) {
     try {
       (document.activeElement as HTMLElement | null)?.blur?.();
     } catch {}
-    const hasInInventory = (chestInventory[chest.id] || 0) > 0;
-
-    if (hasInInventory) {
-      consumeChestFromInventory(chest.id);
-      const nextInv = getChestInventory();
-      setChestInventory(nextInv);
-      void syncUserProfilePatch({ chestInventory: nextInv as any });
-    } else {
-      const paid = await spendCoins(chest.price);
-      if (!paid) return;
-      setCoins(getLocalCoins());
+    const result = await purchaseAndOpenChest(chest);
+    if (!result) return;
+    setChestInventory(result.nextInventory);
+    setCoins(result.coins);
+    if (result.ownedItems) {
+      setOwnedItems(result.ownedItems);
     }
-
-    const generated = openChest(chest);
-    // Acreditar recompensas atómicamente al abrir para no perder botín si se cierra el modal
-    const totalCoins = generated.reduce((s, r) => s + (r.type === "coins" && r.amount ? r.amount : 0), 0);
-    const newIds = generated.filter((r) => r.type !== "coins" && r.id).map((r) => r.id);
-    if (totalCoins > 0) {
-      await grantCoins(totalCoins);
-      setCoins(getLocalCoins());
-    }
-    if (newIds.length > 0) {
-      const merged = await addOwnedItems(newIds);
-      setOwnedItems(merged);
-    }
-    recordLootClaim(generated, chest.name);
-
     setActiveChest(chest);
-    setChestRewards(generated);
+    setChestRewards(result.rewards);
   };
 
   const handleRewardedAdClaimed = async (amount: number) => {

@@ -44,7 +44,7 @@ export interface UserAccount {
 }
 
 const CURRENT_USER_KEY = "garza:user";
-const DEFAULT_OWNED = ["wp_clasico", "deck_clasica", "marker_frijol"];
+export const DEFAULT_OWNED = ["wp_clasico", "deck_clasica", "marker_frijol"] as const;
 
 export function encodeEmailKey(email: string): string {
   return email
@@ -532,17 +532,6 @@ export async function registerWithEmail(
   }
 
   const firebaseUid = cred.user.uid;
-  const reserved = await reserveUniqueUsernameForUser(key, cleanName);
-  if (!reserved.ok) {
-    await deleteUser(cred.user).catch(() => {});
-    throw new Error(reserved.error || "Ese nombre de usuario ya está en uso. Elige otro.");
-  }
-
-  const friendCode = await claimUniqueFriendCode(key, cleanName, usernameKey);
-  await update(ref(database, `usernames/${usernameKey}`), {
-    friendCode,
-    ownerUid: firebaseUid,
-  }).catch(() => {});
 
   let guestTablas: any[] | undefined;
   let guestCoins = 0;
@@ -562,12 +551,12 @@ export async function registerWithEmail(
     } catch {}
   }
 
-  const newAccount: UserAccount = {
+  const initialAccount: UserAccount = {
     id: firebaseUid,
     email: cleanEmail,
     name: cleanName,
-    usernameKey,
-    friendCode,
+    usernameKey: "",
+    friendCode: "",
     isVip: false,
     coins: guestCoins,
     owned: [...DEFAULT_OWNED],
@@ -580,7 +569,35 @@ export async function registerWithEmail(
     lastLogin: Date.now(),
   };
 
-  await set(userRef, newAccount);
+  try {
+    await set(userRef, initialAccount);
+  } catch {
+    await deleteUser(cred.user).catch(() => {});
+    throw new Error("No se pudo crear tu perfil en la nube. Intenta de nuevo.");
+  }
+
+  const reserved = await reserveUniqueUsernameForUser(key, cleanName);
+  if (!reserved.ok) {
+    await remove(userRef).catch(() => {});
+    await deleteUser(cred.user).catch(() => {});
+    throw new Error(reserved.error || "Ese nombre de usuario ya está en uso. Elige otro.");
+  }
+
+  const friendCode = await claimUniqueFriendCode(key, cleanName, usernameKey);
+  await update(ref(database, `usernames/${usernameKey}`), {
+    friendCode,
+    ownerUid: firebaseUid,
+  }).catch(() => {});
+  await update(userRef, {
+    usernameKey,
+    friendCode,
+  }).catch(() => {});
+
+  const newAccount: UserAccount = {
+    ...initialAccount,
+    usernameKey,
+    friendCode,
+  };
   applyUserSession(newAccount);
   return newAccount;
 }
@@ -610,16 +627,19 @@ export function logoutUser(): void {
  * Eliminar cuenta y todos los datos asociados del usuario
  */
 export async function deleteUserAccount(email?: string): Promise<void> {
+  if (auth.currentUser) {
+    await auth.currentUser.reload().catch(() => {});
+  }
   if (auth.currentUser?.metadata?.lastSignInTime) {
     const lastSignInMs = Date.parse(auth.currentUser.metadata.lastSignInTime);
-    if (Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs > 4 * 60 * 1000) {
+    if (Number.isFinite(lastSignInMs) && Date.now() - lastSignInMs > 3 * 60 * 1000) {
       throw new Error(
         "Por seguridad, cierra sesión e inicia sesión nuevamente justo antes de eliminar tu cuenta."
       );
     }
   }
 
-  stopPresenceTracking();
+  await stopPresenceTracking().catch(() => {});
   logoutPurchasesUser().catch(() => {});
 
   const targetEmail = auth.currentUser?.email || email || getCurrentUser()?.email;
@@ -627,6 +647,7 @@ export async function deleteUserAccount(email?: string): Promise<void> {
   let capturedUsernameKey = getCurrentUser()?.usernameKey || "";
   let capturedFriendCode = getCurrentUser()?.friendCode || "";
   let friendKeys: string[] = [];
+  let backupUserData: unknown = null;
 
   if (key) {
     try {
@@ -637,6 +658,7 @@ export async function deleteUserAccount(email?: string): Promise<void> {
       ]);
       if (userSnap.exists()) {
         const data = userSnap.val();
+        backupUserData = data;
         if (typeof data?.usernameKey === "string") capturedUsernameKey = data.usernameKey;
         if (typeof data?.friendCode === "string") capturedFriendCode = data.friendCode;
       }
@@ -671,6 +693,9 @@ export async function deleteUserAccount(email?: string): Promise<void> {
     try {
       await deleteUser(auth.currentUser);
     } catch (err: any) {
+      if (key && backupUserData) {
+        await set(ref(database, `users/${key}`), backupUserData).catch(() => {});
+      }
       if (err?.code === "auth/requires-recent-login") {
         throw new Error(
           "Por seguridad, cierra sesión e inicia sesión nuevamente justo antes de eliminar tu cuenta."
